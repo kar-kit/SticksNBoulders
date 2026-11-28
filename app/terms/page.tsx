@@ -27,6 +27,10 @@ export const viewport = publicViewport;
  * deliberate: there is no scheduled database backup and no billing, so the
  * terms promise neither. Do not tighten "we do not guarantee" into a service
  * level until the thing behind it exists.
+ *
+ * 2026-11-28: Joey's decisions applied (sole trader, 18 and over confirmed by
+ * a tick at sign-up with no date of birth). The age sentence is true once the
+ * sign-up tick branch merges; do not turn the pages on before it does.
  */
 
 const mail = (
@@ -42,8 +46,8 @@ const SECTIONS: LegalSection[] = [
     body: (
       <>
         <P>
-          These terms are between you and {LEGAL.entityName ?? <Gap>legal entity name and registered address</Gap>} (&ldquo;we&rdquo;),
-          who run {SITE_NAME} at www.sticksnboulders.co.uk. By creating an account or using the service you agree to them.
+          These terms are between you and {LEGAL.entityName ?? <Gap>legal entity name</Gap>} (&ldquo;we&rdquo;). We run{" "}
+          {SITE_NAME} at www.sticksnboulders.co.uk. By creating an account or using the service you agree to these terms.
           If you do not agree, do not use it.
         </P>
         <P>
@@ -77,7 +81,9 @@ const SECTIONS: LegalSection[] = [
     title: "Your account",
     body: (
       <UL>
-        <LI>You must be 18 or over. <Gap>decision: confirm 18+, or allow junior athletes with a parent&apos;s consent; sign-up does not check age today</Gap></LI>
+        <LI>
+          You must be 18 or over. You confirm this with a tick when you sign up. We do not ask for your date of birth.
+        </LI>
         <LI>Give accurate details and keep your password to yourself. You are responsible for what happens on your account.</LI>
         <LI>One account per person. Tell us straight away if someone else has used yours.</LI>
         <LI>We can suspend or close an account that breaks these terms or puts the service or other people at risk.</LI>

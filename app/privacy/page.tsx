@@ -23,6 +23,12 @@ export const viewport = publicViewport;
  * yet decided, is a Gap. Do not "improve" a sentence into a promise the
  * product cannot keep (backups, erasure times, encryption at rest, a full
  * export): those are the ones the audit flagged.
+ *
+ * 2026-11-28: Joey's decisions applied. Controller is a sole trader; 18 and
+ * over, confirmed by a tick at sign-up (true once that branch merges); no
+ * standing AI-tool access to athlete data; retention is clips 90 days,
+ * inactive accounts 24 months, waiting list 12 months, audit logs as they
+ * are. None of the three deletions is built, so each carries a Gap until it is.
  */
 
 const mail = (
@@ -43,7 +49,7 @@ const SECTIONS: LegalSection[] = [
         </P>
         <P>
           The controller of your personal data is{" "}
-          {LEGAL.entityName ?? <Gap>legal entity name and registered address</Gap>}
+          {LEGAL.entityName ?? <Gap>legal entity name</Gap>}
           {LEGAL.icoNumber ? <>, ICO registration {LEGAL.icoNumber}</> : <>, <Gap>ICO registration number, if a data protection fee is payable</Gap></>}. Write to us
           at {mail}.
         </P>
@@ -158,8 +164,8 @@ const SECTIONS: LegalSection[] = [
           </LI>
           <LI>
             <Strong>The people who run the service.</Strong> The operator can reach all data in order to run, secure and
-            support it, including through software tools used for administration, which can include AI assistants.{" "}
-            <Gap>decision: whether AI-assistant access to production data continues, and on what terms</Gap>
+            support it. The operator has no standing access to athlete data through AI tools, and any developer access for
+            debugging is logged.
           </LI>
         </UL>
         <P>
@@ -213,12 +219,18 @@ const SECTIONS: LegalSection[] = [
       <>
         <UL>
           <LI>
-            <Strong>Waiting-list emails</Strong> until founding places have opened and you have been invited, or for{" "}
-            <Gap>retention period, for example 12 months</Gap> if you are not, or until you ask us to delete it.
+            <Strong>Waiting-list emails</Strong> until founding places have opened and you have been invited, or for 12 months
+            if you are not, or until you ask us to delete it.{" "}
+            <Gap>automatic deletion after 12 months ships after the alpha; until then nothing is deleted automatically</Gap>
           </LI>
           <LI>
-            <Strong>Account and training data</Strong> for as long as your account exists. We do not yet delete inactive accounts
-            automatically. <Gap>inactivity rule</Gap>
+            <Strong>Account and training data</Strong> for as long as you use your account. If you do not sign in for 24
+            months, we delete or anonymise it.{" "}
+            <Gap>automatic deletion of inactive accounts ships after the alpha; until then nothing is deleted for inactivity</Gap>
+          </LI>
+          <LI>
+            <Strong>Video</Strong> for 90 days after you upload a clip, then we delete it.{" "}
+            <Gap>automatic clip deletion ships after the alpha; until then clips are kept</Gap>
           </LI>
           <LI>
             <Strong>Audit logs</Strong> in our database for about two weeks. Vercel and Cloudflare keep their own logs under
@@ -283,8 +295,8 @@ const SECTIONS: LegalSection[] = [
     title: "Children",
     body: (
       <P>
-        The service is for people aged 18 or over. If we learn that someone younger has an account we will close it.{" "}
-        <Gap>decision: 18 and over, or allow junior lifters with a parent&apos;s consent. The sign-up does not check age today, and a junior athlete is a realistic case in powerlifting</Gap>
+        The service is for people aged 18 or over. When you sign up you confirm with a tick that you are. We do not ask for
+        your date of birth. If we learn that someone younger has an account we will close it.
       </P>
     ),
   },
