@@ -82,7 +82,11 @@ Every existing account sees the re-consent screen once, on its next online open.
 
 ## Measured: the flag off changes nothing for current users
 
-`next build --webpack`, `SNB_BUILD_ID=measure` for both, compared with plain `dev` (8245a2c) built the same way. Numbers in the PR body; `scripts/sw-precache.ts` is the extraction the worker itself uses.
+`next build --webpack`, `SNB_BUILD_ID=measure`, against plain `dev` (8245a2c) built the same way, using the worker's own extraction (`scripts/sw-precache.ts`), 28 Nov 2026:
+
+- `/` HTML 12,249 B and 15 assets on both; every other shell page byte-identical; 41 unique precached assets on both, no new chunk (34 JS chunk files on both).
+- What differs: the shared stylesheet +524 B (Tailwind collects the new components' classes), and +35 B of JS (`"consents"` in `SERVER_ONLY_TABLES`, an unused `react` import and a `null` child left by the folded branches). Three shared chunks change hash at the same size.
+- Flag on: still 41 precached assets; the screens are three async chunks, never precached.
 
 ## Files
 
