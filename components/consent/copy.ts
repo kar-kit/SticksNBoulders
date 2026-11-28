@@ -1,0 +1,54 @@
+/**
+ * The words on the consent screens, in one place so the welcome steps, the
+ * re-consent screen, Me, the tests and the e2e script all say the same thing.
+ * Plain on purpose: these are read once, one-handed, by someone who wants to
+ * get to their training.
+ */
+
+export const TERMS_COPY = {
+  welcomeHeading: "Before you start",
+  reconsentHeading: "Before you carry on",
+  reconsentLead: "Please confirm these to keep using Sticks N Boulders.",
+  age: "I am 18 or over",
+  ageHint: "Sticks N Boulders is for adults only.",
+  /** Rendered with "Terms" and "Privacy Policy" as links. */
+  documentsBefore: "I accept the ",
+  terms: "Terms",
+  documentsMiddle: " and have read the ",
+  privacy: "Privacy Policy",
+  missing: "Tick both boxes to carry on.",
+  stale: "These have just been updated. Reload the app to see the latest version.",
+  failed: "Couldn’t save that. Check your connection and try again.",
+  submit: "Continue",
+} as const;
+
+export const HEALTH_COPY = {
+  heading: "Health information",
+  body: "Bodyweight, training notes, injury or pain you write, and video can reveal health information.",
+  agree: "I agree to SNB storing and showing it to my linked coach",
+  optional: "Optional. You can change this any time on Me.",
+  submit: "Continue",
+  skip: "Skip for now",
+} as const;
+
+export const ALPHA_COPY = {
+  heading: "Private alpha",
+  body: "SNB is in private alpha. Nothing is guaranteed, including backups: export your log if you need your own copy. Your coach sees what you log.",
+  submit: "Got it",
+} as const;
+
+export const PRIVACY_COPY = {
+  heading: "Privacy",
+  documents: "Terms and Privacy Policy",
+  age: "18 or over",
+  health: "Health information",
+  healthHint: "Bodyweight, notes, injury or pain, and video, shown to your linked coach.",
+  outdated: "The wording changed since you agreed. Turn it on again to agree to the new version.",
+  unavailable: "Couldn’t load your privacy choices. Check your connection.",
+  failed: "Couldn’t save that. Check your connection and try again.",
+} as const;
+
+/** "28 Nov 2026" from an ISO instant, in the reader's zone. */
+export function consentDate(iso: string): string {
+  return new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+}

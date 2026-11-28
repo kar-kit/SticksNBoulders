@@ -52,6 +52,11 @@ const nextConfig: NextConfig = {
   deploymentId: BUILD_ID,
   env: {
     NEXT_PUBLIC_SNB_BUILD_ID: BUILD_ID ?? "unversioned",
+    // Always defined, "" when unset, so `process.env.NEXT_PUBLIC_CONSENT_FLOW
+    // === "on"` is a literal the bundler can fold. Left undefined, Next would
+    // not substitute it, the consent screens' lazy imports would be followed,
+    // and a flag-off build would carry their chunks (lib/legal/flag.ts).
+    NEXT_PUBLIC_CONSENT_FLOW: process.env.NEXT_PUBLIC_CONSENT_FLOW ?? "",
   },
   // The public site's home page. With NEXT_PUBLIC_PUBLIC_SITE unset (production
   // today) there is no rewrite and `/` is app/page.tsx, byte for byte as before.

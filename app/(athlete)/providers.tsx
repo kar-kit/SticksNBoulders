@@ -1,5 +1,6 @@
 "use client";
 
+import { lazy, Suspense } from "react";
 import { useRecordMode, useSession } from "@/lib/auth/session-context";
 import { ExerciseLibraryProvider } from "@/lib/exercises/library-context";
 import { TrainingSessionProvider } from "@/lib/logging/session-context";
@@ -18,6 +19,15 @@ import { UnitsProvider } from "@/lib/profile/units-context";
  * Also where the athlete side records itself as the side in use, so the next
  * sign-in opens here (last-used wins; lib/auth/mode.ts).
  */
+/**
+ * The re-consent screen (docs/consent.md), only when NEXT_PUBLIC_CONSENT_FLOW
+ * is "on". The condition is written out here, not behind a helper, so the
+ * bundler folds it at build time and, with the flag unset, the import below
+ * is never followed: no chunk, nothing new in /today's precache.
+ */
+const ConsentGate =
+  process.env.NEXT_PUBLIC_CONSENT_FLOW === "on" ? lazy(() => import("@/components/consent/consent-gate")) : null;
+
 export function AthleteProviders({ children }: { children: React.ReactNode }) {
   const { state } = useSession();
   useRecordMode("athlete");
@@ -26,7 +36,14 @@ export function AthleteProviders({ children }: { children: React.ReactNode }) {
   return (
     <UnitsProvider userId={athleteId}>
       <ExerciseLibraryProvider userId={athleteId}>
-        <TrainingSessionProvider athleteId={athleteId}>{children}</TrainingSessionProvider>
+        <TrainingSessionProvider athleteId={athleteId}>
+          {children}
+          {ConsentGate && athleteId ? (
+            <Suspense fallback={null}>
+              <ConsentGate userId={athleteId} />
+            </Suspense>
+          ) : null}
+        </TrainingSessionProvider>
       </ExerciseLibraryProvider>
     </UnitsProvider>
   );

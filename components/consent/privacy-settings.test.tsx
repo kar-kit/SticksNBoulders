@@ -1,0 +1,81 @@
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { resetConsentStore } from "@/lib/legal/consent-store";
+import { HEALTH_CONSENT_VERSION, PRIVACY_VERSION, TERMS_VERSION } from "@/lib/legal/versions";
+import { PRIVACY_COPY } from "./copy";
+import PrivacySettings from "./privacy-settings";
+import { consentServer, fakeFetch, resetConsentServer, seedConsent } from "./test-kit";
+
+/** Me, Privacy. Store and screen real; network faked. */
+
+vi.mock("@/appwrite/browser-client", async () => (await import("./test-kit")).fakeBrowserClient);
+
+beforeEach(() => {
+  resetConsentServer();
+  resetConsentStore();
+  vi.stubGlobal("fetch", vi.fn(fakeFetch));
+  seedConsent({ user_id: "u1", kind: "age18", version: TERMS_VERSION });
+  seedConsent({ user_id: "u1", kind: "terms", version: TERMS_VERSION });
+  seedConsent({ user_id: "u1", kind: "privacy", version: PRIVACY_VERSION });
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const healthSwitch = () => screen.findByRole("switch", { name: new RegExp(PRIVACY_COPY.health) });
+
+describe("Me, Privacy", () => {
+  it("shows what has been agreed, and health off for someone who skipped it", async () => {
+    render(<PrivacySettings userId="u1" />);
+    expect(await healthSwitch()).not.toBeChecked();
+    expect(screen.getByText(/^Accepted /)).toBeInTheDocument();
+    expect(screen.getByText("Confirmed")).toBeInTheDocument();
+  });
+
+  it("withdraws health in one tap, as a new settings row, keeping the grant in the history", async () => {
+    seedConsent({ user_id: "u1", kind: "health", version: HEALTH_CONSENT_VERSION });
+    const user = userEvent.setup();
+    render(<PrivacySettings userId="u1" />);
+    const toggle = await healthSwitch();
+    expect(toggle).toBeChecked();
+    await user.click(toggle);
+    await waitFor(() => expect(toggle).not.toBeChecked());
+    expect(consentServer.posts).toEqual([
+      { source: "settings", consents: [{ kind: "health", version: HEALTH_CONSENT_VERSION, granted: false }] },
+    ]);
+    expect(consentServer.rows.filter((r) => r.kind === "health").map((r) => r.granted)).toEqual([true, false]);
+  });
+
+  it("grants health from settings when it was off", async () => {
+    const user = userEvent.setup();
+    render(<PrivacySettings userId="u1" />);
+    await user.click(await healthSwitch());
+    await waitFor(async () => expect(await healthSwitch()).toBeChecked());
+    expect(consentServer.posts[0].consents[0]).toMatchObject({ kind: "health", granted: true });
+  });
+
+  it("says so when a grant was to older wording, and shows the switch off", async () => {
+    seedConsent({ user_id: "u1", kind: "health", version: "2026-01-01" });
+    render(<PrivacySettings userId="u1" />);
+    expect(await healthSwitch()).not.toBeChecked();
+    expect(screen.getByText(PRIVACY_COPY.outdated)).toBeInTheDocument();
+  });
+
+  it("keeps the switch where it was and says why when the save fails", async () => {
+    const user = userEvent.setup();
+    render(<PrivacySettings userId="u1" />);
+    const toggle = await healthSwitch();
+    consentServer.reachable = false;
+    await user.click(toggle);
+    expect(await screen.findByRole("alert")).toHaveTextContent(PRIVACY_COPY.failed);
+    expect(toggle).not.toBeChecked();
+  });
+
+  it("says it could not load rather than showing a switch it cannot vouch for", async () => {
+    consentServer.readFails = true;
+    render(<PrivacySettings userId="u1" />);
+    expect(await screen.findByText(PRIVACY_COPY.unavailable)).toBeInTheDocument();
+    expect(screen.queryByRole("switch")).toBeNull();
+  });
+});
