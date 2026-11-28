@@ -53,6 +53,13 @@ const nextConfig: NextConfig = {
   env: {
     NEXT_PUBLIC_SNB_BUILD_ID: BUILD_ID ?? "unversioned",
   },
+  // The public site's home page. With NEXT_PUBLIC_PUBLIC_SITE unset (production
+  // today) there is no rewrite and `/` is app/page.tsx, byte for byte as before.
+  // See app/public-home/page.tsx for why it is a route of its own.
+  async rewrites() {
+    if (process.env.NEXT_PUBLIC_PUBLIC_SITE !== "on") return [];
+    return { beforeFiles: [{ source: "/", destination: "/public-home" }], afterFiles: [], fallback: [] };
+  },
   async headers() {
     return [
       {
