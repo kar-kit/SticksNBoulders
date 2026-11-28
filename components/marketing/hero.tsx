@@ -115,7 +115,7 @@ export function Hero() {
 
           <dl className="hero-rise m-0 mt-6 grid max-w-xl grid-cols-3 gap-4" style={rise(640)}>
             {[
-              [`£${FOUNDING_PRICE}`, "a month, locked for life"],
+              [`£${FOUNDING_PRICE}`, "a month for as long as you stay subscribed"],
               ["Free", "for every athlete"],
               ["Offline", "logging in the gym"],
             ].map(([figure, label]) => (

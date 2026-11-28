@@ -10,7 +10,7 @@ import { RequestAccessForm } from "@/components/marketing/request-access-form";
 
 export const metadata = pageMetadata({
   title: "Pricing",
-  description: `One flat price per powerlifting coach: £${FOUNDING_PRICE} a month for founding coaches, locked for life, with athletes free. What is included and what is not built yet.`,
+  description: `One flat price per powerlifting coach: £${FOUNDING_PRICE} a month for founding coaches, held for as long as they stay subscribed, with athletes free. What is included and what is not built yet.`,
   path: "/pricing",
 });
 
@@ -38,7 +38,7 @@ export default function PricingPage() {
         <PricingCards />
         <p className="m-0 mt-6 max-w-3xl text-body text-muted">
           Founding places are for the first coaches in. If you join as one, your price stays at £{FOUNDING_PRICE} for as
-          long as you stay.
+          long as you stay subscribed.
         </p>
       </Section>
 
@@ -86,8 +86,8 @@ export default function PricingPage() {
       </Section>
 
       <JoinBlock
-        title="Founding places are limited."
-        lead={`Leave your email and we will tell you when they open. £${FOUNDING_PRICE} a month, locked for life.`}
+        title="Founding places are for the first coaches in."
+        lead={`Leave your email and we will tell you when they open. Your price stays at £${FOUNDING_PRICE} for as long as you stay subscribed.`}
       >
         <RequestAccessForm source="pricing" className="mt-8 max-w-xl" />
       </JoinBlock>

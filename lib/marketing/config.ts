@@ -1,8 +1,8 @@
 /**
  * Public-page facts that are decisions, not code. Change them here, once.
  *
- * Prices are Build Plan section 13 as of 2026-11-27: founding rate locked for
- * life, list price after. [Unverified] until the coach platform Ruairi named
+ * Prices are Build Plan section 13 as of 2026-11-27: founding rate held while the
+ * subscription runs without a break (Terms, Fees), list price after. [Unverified] until the coach platform Ruairi named
  * as the ~GBP 100 anchor has been identified and its real price checked, which
  * is why no page quotes a competitor price.
  */

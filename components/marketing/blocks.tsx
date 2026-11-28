@@ -151,7 +151,7 @@ export function PricingCards({ stacked = false }: { stacked?: boolean }) {
           <span className="text-body text-muted">per month</span>
         </p>
         <p className="m-0 mt-3 text-ui text-muted">
-          Locked for as long as you stay. For the first coaches in, while the product is still being shaped around them.
+          Your price stays at £{FOUNDING_PRICE} for as long as you stay subscribed. For the first coaches in, while the product is still being shaped around them.
         </p>
       </div>
       <div className="rounded-card border border-border bg-surface p-7">
@@ -160,7 +160,7 @@ export function PricingCards({ stacked = false }: { stacked?: boolean }) {
           <span className="text-[56px] font-semibold leading-none tracking-[-0.02em]">£{LIST_PRICE}</span>
           <span className="text-body text-muted">per month</span>
         </p>
-        <p className="m-0 mt-3 text-ui text-muted">The standard price for new coaches once founding places are gone.</p>
+        <p className="m-0 mt-3 text-ui text-muted">The standard price for coaches who join after the founding coaches.</p>
       </div>
     </div>
   );

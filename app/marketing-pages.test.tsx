@@ -58,6 +58,8 @@ const NOT_PROMISED = [
   /delete your account (and|&) (all )?your data/i,
   /\bunder-?18s? (are )?(welcome|supported)\b/i,
   /trusted by|thousands of coaches|\b#1\b/i,
+  /locked for life/i, // the Terms say: while the subscription runs without a break
+  /founding places are limited/i, // no number of places is decided
   /—/, // house style: no em dashes in page copy
 ];
 
