@@ -3,6 +3,7 @@ import { DATABASE_ID, schema } from "./index";
 import type { TableSpec } from "./types";
 import { LOGGED_RPE_VALUES } from "@/lib/logging/set";
 import { REACTION_EMOJI_MAX, REACTION_EMOJIS } from "@/appwrite/documents/reaction";
+import { CONSENT_KINDS, CONSENT_SOURCES } from "@/lib/legal/versions";
 
 const table = (id: string): TableSpec => {
   const found = schema.tables.find((t) => t.id === id);
@@ -27,6 +28,7 @@ describe("schema shape", () => {
       "bodyweight_entries",
       "coach_athlete_links",
       "comment_reactions",
+      "consents",
       "exercises",
       "invite_codes",
       "prescriptions",
@@ -717,7 +719,7 @@ describe("push subscriptions (v25, F27)", () => {
     expect(schema.version).toBeGreaterThanOrEqual(25);
     const ids = schema.tables.map((t) => t.id);
     // Everything before it predates v25; only later versions come after.
-    expect(ids.slice(ids.indexOf("push_subscriptions") + 1)).toEqual(["api_tokens", "api_requests", "sick_days"]);
+    expect(ids.slice(ids.indexOf("push_subscriptions") + 1)).toEqual(["api_tokens", "api_requests", "sick_days", "consents"]);
   });
 
   it("carries the owner, the endpoint and its hash, both keys, a label, the two switches and two times", () => {
@@ -805,9 +807,11 @@ describe("read API tokens and audit trail (v26, F29)", () => {
 describe("sick days (v27, F31)", () => {
   const sick = () => table("sick_days");
 
-  it("is v27, one new table appended last, so applying it rewrites no existing row", () => {
-    expect(schema.version).toBe(27);
-    expect(schema.tables.at(-1)?.id).toBe("sick_days");
+  it("is v27, one new table appended after v26's, so applying it rewrites no existing row", () => {
+    expect(schema.version).toBeGreaterThanOrEqual(27);
+    const ids = schema.tables.map((t) => t.id);
+    // Only later versions come after it.
+    expect(ids.slice(ids.indexOf("sick_days") + 1)).toEqual(["consents"]);
   });
 
   it("carries the athlete, a run of days, an optional note, a time and an idempotency key", () => {
@@ -842,5 +846,44 @@ describe("sick days (v27, F31)", () => {
     expect(columnKeys("push_subscriptions")).not.toContain("notify_sick");
     expect(columnKeys("sessions")).not.toContain("sick");
     expect(columnKeys("program_days").some((k) => /sick/.test(k))).toBe(false);
+  });
+});
+
+describe("consents (v28, GDPR)", () => {
+  const consents = () => table("consents");
+
+  it("is v28, one new table appended last, so applying it rewrites no existing row", () => {
+    expect(schema.version).toBe(28);
+    expect(schema.tables.at(-1)?.id).toBe("consents");
+  });
+
+  it("carries who, what, which wording, yes or no, which screen, and the server's time", () => {
+    expect(columnKeys("consents")).toEqual(["user_id", "kind", "version", "granted", "source", "accepted_at"]);
+    for (const column of consents().columns) expect(column.required, column.key).toBe(true);
+    expect(consents().columns.find((c) => c.key === "granted")).toMatchObject({ type: "boolean", required: true });
+    expect(consents().columns.find((c) => c.key === "accepted_at")).toMatchObject({ type: "datetime" });
+  });
+
+  it("refuses, in the database, a kind or a source the app does not know", () => {
+    expect(consents().columns.find((c) => c.key === "kind")).toMatchObject({ type: "enum", elements: [...CONSENT_KINDS] });
+    expect(consents().columns.find((c) => c.key === "source")).toMatchObject({ type: "enum", elements: [...CONSENT_SOURCES] });
+  });
+
+  it("is indexed by user, which is how every reader asks", () => {
+    expect(consents().indexes).toEqual([{ key: "idx_user", type: "key", columns: ["user_id"] }]);
+  });
+
+  it("is stamped per row and written by no session, the owner included", () => {
+    expect(consents().rowSecurity).toBe(true);
+    expect(consents().permissions).toEqual([]);
+    expect(SERVER_ONLY_TABLES).toContain("consents");
+    expect(USER_WRITABLE_TABLES).not.toContain("consents");
+    expect(consents().purpose).toMatch(/append-only/i);
+  });
+
+  it("collects no date of birth: 18+ is a tick, by decision", () => {
+    for (const t of schema.tables) {
+      expect(t.columns.some((c) => /birth|dob|age$/i.test(c.key)), t.id).toBe(false);
+    }
   });
 });

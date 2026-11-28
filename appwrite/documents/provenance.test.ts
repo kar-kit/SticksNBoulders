@@ -69,6 +69,11 @@ describe("the proof of authorship", () => {
     for (const table of SERVER_ONLY_TABLES) expect(ownerProof(table, { athlete_id: A })).toEqual([]);
   });
 
+  it("expects a consent row to carry its owner's read and nothing else (v28)", () => {
+    expect(expectedStamp("consents", { user_id: A, kind: "health" })).toEqual([`read("user:${A}")`]);
+    expect(expectedStamp("consents", { kind: "health" })).toBeNull();
+  });
+
   it("is null for a row with no owner, and for a table it does not know", () => {
     expect(ownerProof("sets", {})).toBeNull();
     expect(ownerProof("widgets", { athlete_id: A })).toBeNull();

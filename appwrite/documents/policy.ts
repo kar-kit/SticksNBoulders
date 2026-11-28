@@ -31,6 +31,7 @@ export type ServerTable =
   | "push_subscriptions"
   | "api_tokens"
   | "api_requests"
+  | "consents"
   | ProgramTable;
 
 /** The five tables a program is made of. One policy covers all of them. */
@@ -567,6 +568,23 @@ export function apiRequestPermissions({ ownerId }: { ownerId: string }): string[
   return [];
 }
 
+/**
+ * One row of consent evidence (schema v28, docs/consent.md).
+ *
+ * Read by its owner and nobody else. What someone agreed to, and especially
+ * whether they agreed to health data, is theirs: a coach never reads it, and
+ * nothing a coach sees is decided by it in this version.
+ *
+ * Written by nobody from a session, the owner included. A row here is the
+ * evidence a consent was given; a session that could create one could record
+ * a consent in somebody else's name, and one that could update or delete could
+ * rewrite the history the table exists to keep. POST /api/consent writes it
+ * with the API key, the user from the JWT; nothing updates or deletes it.
+ */
+export function consentPermissions({ userId }: { userId: string }): string[] {
+  return [read(user(requireId(userId, "userId")))];
+}
+
 /** Every policy in one place, so a table can never be added without one. */
 export const POLICIES = {
   profiles: profilePermissions,
@@ -586,6 +604,7 @@ export const POLICIES = {
   push_subscriptions: pushSubscriptionPermissions,
   api_tokens: apiTokenPermissions,
   api_requests: apiRequestPermissions,
+  consents: consentPermissions,
   programs: programPermissions,
   program_blocks: programPermissions,
   program_weeks: programPermissions,
@@ -623,5 +642,6 @@ export const SERVER_ONLY_TABLES: readonly ServerTable[] = [
   "push_subscriptions",
   "api_tokens",
   "api_requests",
+  "consents",
   ...PROGRAM_TABLES,
 ];
