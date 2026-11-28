@@ -227,6 +227,23 @@ ex-coach cannot read A's call-in. [Unverified] until Joey runs it against an
 instance with v27 applied and `validate-row` redeployed: it has not been run
 against any instance.
 
+## Consent evidence (schema v28)
+
+`consents` is server-only and owner-read, like `push_subscriptions`: each row
+is stamped `read("user:<user_id>")` and nothing else (`consentPermissions`).
+The audited target is **A's** Terms acceptance, written through
+`POST /api/consent` from A's JWT (with `NEXT_PUBLIC_CONSENT_FLOW` set to "on"
+for that call only, as the route is 404 without it). The rule reads: read A
+only, never the coach; create, update and delete nobody from a session, A
+included, because the table is append-only evidence. The forgeries record a
+health consent under A's `user_id` stamped `read("users")` (A's own attempt
+included); the raw update rewrites the version. Beside the matrix: no session
+gets 401; B posting a body that names A writes nothing of A's; the Terms
+without 18+ is a 400. The stamp scan checks kind, source and `granted` as the
+rule's `invariant`. `appwrite:probe` adds the same read and refusal checks
+with the coach linked. [Unverified] until Joey runs both against an instance
+with v28 applied: neither has been run against any instance.
+
 ## Adding a table
 
 A new table without a rule fails both the audit and `npm test`
