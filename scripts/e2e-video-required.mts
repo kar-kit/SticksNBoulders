@@ -185,12 +185,11 @@ try {
   const squatOnly = await poll(lines, (r) => r.length === 1);
   check("the extra line comes off again", squatOnly.length === 1 && squatOnly[0].exercise_id === squat.$id, `${squatOnly.length} lines`);
 
-  // --- the keyboard walk: Note -> Backoff -> the toggle -------------------------
+  // --- the keyboard walk: Note -> the toggle ------------------------------------
+  // Backoff is an option on a line (F34), not a column, so Note is followed by Video.
   await day.getByRole("textbox", { name: "Note, line 1" }).focus();
   await coachPage.keyboard.press("ArrowRight");
-  check("ArrowRight from the Note cell lands on Backoff", await focused(day.getByRole("textbox", { name: "Backoff, line 1" })));
-  await coachPage.keyboard.press("ArrowRight");
-  check("and once more lands on the toggle", await focused(toggle));
+  check("ArrowRight from the Note cell lands on the toggle", await focused(toggle));
 
   // Off and back on, so neither direction can pass because it started there.
   await coachPage.keyboard.press("Space");
