@@ -202,39 +202,25 @@ describe("the Program Editor grid", () => {
     expect(store.send).not.toHaveBeenCalled();
   });
 
-  it("prescribes warm-ups and a pause (v15) in their own cells, one field each", async () => {
+  it("prescribes warm-ups in their own cell, ahead of Sets", async () => {
     const user = userEvent.setup();
     await ready();
     const headers = screen.getAllByRole("columnheader").map((h) => h.textContent);
-    expect(headers.slice(0, 6)).toEqual(["Exercise", "Warm-up", "Sets", "Reps", "Pause", "Load"]);
+    // Pause and backoff are options, not columns (F34).
+    expect(headers.slice(0, 8)).toEqual(["Exercise", "Warm-up", "Sets", "Reps", "Load", "Rest", "Note", "Video"]);
     const warmup = screen.getByRole("textbox", { name: "Warm-up, line 1" });
     expect(warmup).toHaveValue("");
     await user.click(warmup);
     await user.keyboard("2");
-    // Tab walks warm-up -> sets -> reps -> pause, the order the line reads.
     await user.tab();
     expect(screen.getByRole("textbox", { name: "Sets, line 1" })).toHaveFocus();
     await waitFor(() =>
       expect(store.send).toHaveBeenCalledWith({ op: "updatePrescription", prescriptionId: "l1", warmupSets: 2 }),
     );
-    await user.click(screen.getByRole("textbox", { name: "Pause, line 1" }));
-    await user.keyboard("2 sec");
+    // Tab walks sets -> reps -> load: with no pause on the line, nothing sits between.
     await user.tab();
-    await waitFor(() =>
-      expect(store.send).toHaveBeenCalledWith({ op: "updatePrescription", prescriptionId: "l1", pauseSeconds: 2 }),
-    );
+    await user.tab();
     expect(screen.getByRole("textbox", { name: "Load, line 1" })).toHaveFocus();
-    await waitFor(() => expect(screen.getByRole("textbox", { name: "Pause, line 1" })).toHaveValue("2s"));
-  });
-
-  it("refuses a tempo string in the pause cell, sending nothing", async () => {
-    const user = userEvent.setup();
-    await ready();
-    await user.click(screen.getByRole("textbox", { name: "Pause, line 1" }));
-    await user.keyboard("3-0-0");
-    await user.tab();
-    expect(await screen.findByRole("alert")).toHaveTextContent("Pause is whole seconds");
-    expect(store.send).not.toHaveBeenCalled();
   });
 
   it("flags a line video-required from the keyboard, sending only that field", async () => {
@@ -242,8 +228,8 @@ describe("the Program Editor grid", () => {
     await ready();
     const toggle = screen.getByRole("checkbox", { name: "Video required, line 2" });
     expect(toggle).not.toBeChecked();
-    // Backoff (Order 21) sits between Note and Video.
-    await user.click(screen.getByRole("textbox", { name: "Backoff, line 2" }));
+    // Video is the last cell, straight after Note.
+    await user.click(screen.getByRole("textbox", { name: "Note, line 2" }));
     await user.keyboard("{ArrowRight}");
     expect(toggle).toHaveFocus();
     await user.keyboard(" ");
@@ -253,30 +239,6 @@ describe("the Program Editor grid", () => {
     await waitFor(() => expect(screen.getByRole("checkbox", { name: "Video required, line 2" })).toBeChecked());
     await user.keyboard("{ArrowUp}");
     expect(screen.getByRole("checkbox", { name: "Video required, line 1" })).toHaveFocus();
-  });
-
-  it("saves a backoff rule in its canonical spelling and says what it does (Order 21)", async () => {
-    const user = userEvent.setup();
-    await ready();
-    const cell = screen.getByRole("textbox", { name: "Backoff, line 1" });
-    await user.click(cell);
-    await user.keyboard("-10%x3");
-    await user.tab();
-    await waitFor(() =>
-      expect(store.send).toHaveBeenCalledWith({ op: "updatePrescription", prescriptionId: "l1", backoff: "3 x 90%" }),
-    );
-    expect(await screen.findByText("3 sets at 90% of today's top set")).toBeInTheDocument();
-  });
-
-  it("refuses a backoff it cannot execute on the cell, sending nothing", async () => {
-    const user = userEvent.setup();
-    await ready();
-    store.send.mockClear();
-    await user.click(screen.getByRole("textbox", { name: "Backoff, line 1" }));
-    await user.keyboard("drop a bit");
-    await user.tab();
-    expect(await screen.findByRole("alert")).toHaveTextContent("Backoff is like");
-    expect(store.send).not.toHaveBeenCalled();
   });
 
   it("puts a cell back when the server refuses it", async () => {
@@ -432,6 +394,280 @@ describe("the Program Editor grid", () => {
     store.tree = null;
     render(<ProgramEditor programId="nope" />);
     expect(await screen.findByText("No such program")).toBeInTheDocument();
+  });
+});
+
+/** Lines 1 and 2 of the squat day, with these fields set on them. */
+const withOptions = (first: Record<string, unknown>, second: Record<string, unknown> = {}) => {
+  const t = tree();
+  const lines = t.blocks[0].weeks[0].days[0].prescriptions;
+  Object.assign(lines[0], first);
+  Object.assign(lines[1], second);
+  store.tree = t;
+};
+
+const chooseOption = async (user: ReturnType<typeof userEvent.setup>, line: number, item: string) => {
+  await user.click(screen.getByRole("button", { name: `Options for line ${line}` }));
+  await user.click(await screen.findByRole("menuitem", { name: item }));
+};
+
+describe("pause and backoff are options on a line (F34)", () => {
+  it("draws neither on a line that has neither, and keeps them out of the headers", async () => {
+    await ready();
+    expect(screen.queryByRole("textbox", { name: /^Pause,/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: /^Backoff,/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "Pause" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "Backoff" })).not.toBeInTheDocument();
+  });
+
+  it("offers both from the line's menu, to add", async () => {
+    const user = userEvent.setup();
+    await ready();
+    await user.click(screen.getByRole("button", { name: "Options for line 1" }));
+    expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Add pause", "Add backoff"]);
+  });
+
+  it("adds a pause: the field appears on that line only, with the keyboard in it, and saves like the cell did", async () => {
+    const user = userEvent.setup();
+    await ready();
+    await chooseOption(user, 1, "Add pause");
+    const pause = screen.getByRole("textbox", { name: "Pause, line 1" });
+    expect(pause).toHaveFocus();
+    expect(pause).toHaveValue("");
+    expect(screen.queryByRole("textbox", { name: "Pause, line 2" })).not.toBeInTheDocument();
+    // Nothing is written by adding it.
+    expect(store.send).not.toHaveBeenCalled();
+    await user.keyboard("2 sec");
+    await user.tab();
+    await waitFor(() =>
+      expect(store.send).toHaveBeenCalledWith({ op: "updatePrescription", prescriptionId: "l1", pauseSeconds: 2 }),
+    );
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Pause, line 1" })).toHaveValue("2s"));
+    // Now it is there, the menu offers to take it away instead.
+    await user.click(screen.getByRole("button", { name: "Options for line 1" }));
+    expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Remove pause", "Add backoff"]);
+  });
+
+  it("refuses a tempo string in the pause field, sending nothing", async () => {
+    const user = userEvent.setup();
+    await ready();
+    await chooseOption(user, 1, "Add pause");
+    await user.keyboard("3-0-0");
+    await user.tab();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Pause is whole seconds");
+    expect(store.send).not.toHaveBeenCalled();
+  });
+
+  it("shows a pause the line already holds, without being asked -- 0s included", async () => {
+    withOptions({ pauseSeconds: 3 }, { pauseSeconds: 0 });
+    await ready();
+    expect(screen.getByRole("textbox", { name: "Pause, line 1" })).toHaveValue("3s");
+    expect(screen.getByRole("textbox", { name: "Pause, line 2" })).toHaveValue("0s");
+  });
+
+  it("removes a pause: clears it to null and takes the field away", async () => {
+    withOptions({ pauseSeconds: 3 });
+    const user = userEvent.setup();
+    await ready();
+    await chooseOption(user, 1, "Remove pause");
+    await waitFor(() =>
+      expect(store.send).toHaveBeenCalledWith({ op: "updatePrescription", prescriptionId: "l1", pauseSeconds: null }),
+    );
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Pause, line 1" })).not.toBeInTheDocument());
+  });
+
+  it("never hides a pause the save of its removal did not clear", async () => {
+    withOptions({ pauseSeconds: 3 });
+    store.send.mockRejectedValueOnce(new Error("not-allowed"));
+    const user = userEvent.setup();
+    await ready();
+    await chooseOption(user, 1, "Remove pause");
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Pause, line 1" })).toHaveValue("3s");
+  });
+
+  it("removes a pause that was added and never filled in without writing anything", async () => {
+    const user = userEvent.setup();
+    await ready();
+    await chooseOption(user, 1, "Add pause");
+    await chooseOption(user, 1, "Remove pause");
+    expect(screen.queryByRole("textbox", { name: "Pause, line 1" })).not.toBeInTheDocument();
+    expect(store.send).not.toHaveBeenCalled();
+  });
+
+  it("puts a pause away when its text is emptied: no pause is null", async () => {
+    withOptions({ pauseSeconds: 3 });
+    const user = userEvent.setup();
+    await ready();
+    await user.clear(screen.getByRole("textbox", { name: "Pause, line 1" }));
+    await user.tab();
+    await waitFor(() =>
+      expect(store.send).toHaveBeenCalledWith({ op: "updatePrescription", prescriptionId: "l1", pauseSeconds: null }),
+    );
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Pause, line 1" })).not.toBeInTheDocument());
+  });
+
+  it("adds a backoff the same way, saved in its canonical spelling with what it does", async () => {
+    const user = userEvent.setup();
+    await ready();
+    expect(screen.queryByRole("textbox", { name: "Backoff, line 1" })).not.toBeInTheDocument();
+    await chooseOption(user, 1, "Add backoff");
+    expect(screen.getByRole("textbox", { name: "Backoff, line 1" })).toHaveFocus();
+    await user.keyboard("-10%x3");
+    await user.tab();
+    await waitFor(() =>
+      expect(store.send).toHaveBeenCalledWith({ op: "updatePrescription", prescriptionId: "l1", backoff: "3 x 90%" }),
+    );
+    expect(await screen.findByText("3 sets at 90% of today's top set")).toBeInTheDocument();
+  });
+
+  it("refuses a backoff it cannot execute, sending nothing", async () => {
+    const user = userEvent.setup();
+    await ready();
+    await chooseOption(user, 1, "Add backoff");
+    await user.keyboard("drop a bit");
+    await user.tab();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Backoff is like");
+    expect(store.send).not.toHaveBeenCalled();
+  });
+
+  it("shows a backoff the line already holds, and what it does", async () => {
+    withOptions({}, { backoff: "3 x 90%" });
+    await ready();
+    expect(screen.queryByRole("textbox", { name: "Backoff, line 1" })).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Backoff, line 2" })).toHaveValue("3 x 90%");
+    expect(screen.getByText("3 sets at 90% of today's top set")).toBeInTheDocument();
+  });
+
+  it("removes a backoff: clears it to null and takes the field away, leaving the pause", async () => {
+    withOptions({ pauseSeconds: 2, backoff: "3 x 90%" });
+    const user = userEvent.setup();
+    await ready();
+    await chooseOption(user, 1, "Remove backoff");
+    await waitFor(() =>
+      expect(store.send).toHaveBeenCalledWith({ op: "updatePrescription", prescriptionId: "l1", backoff: null }),
+    );
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Backoff, line 1" })).not.toBeInTheDocument());
+    expect(screen.getByRole("textbox", { name: "Pause, line 1" })).toHaveValue("2s");
+  });
+
+  it("is not offered on a read-only program, though a value it holds still shows", async () => {
+    viewer.id = "someone-else";
+    withOptions({ pauseSeconds: 2 });
+    await ready();
+    expect(screen.queryByRole("button", { name: /^Options for line/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Pause, line 1" })).toBeDisabled();
+  });
+
+  it("walks an option down the lines that show it, and out to the grid from its edge", async () => {
+    withOptions({ pauseSeconds: 2 }, { pauseSeconds: 4 });
+    const user = userEvent.setup();
+    await ready();
+    await user.click(screen.getByRole("textbox", { name: "Pause, line 1" }));
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByRole("textbox", { name: "Pause, line 2" })).toHaveFocus();
+    await user.keyboard("{ArrowUp}");
+    expect(screen.getByRole("textbox", { name: "Pause, line 1" })).toHaveFocus();
+    // Enter saves and goes down, like any cell.
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("textbox", { name: "Pause, line 2" })).toHaveFocus();
+    await user.keyboard("{ArrowRight}");
+    expect(screen.getByRole("textbox", { name: "Warm-up, line 2" })).toHaveFocus();
+  });
+
+  it("skips a line without the option when walking down, and stays put at the last", async () => {
+    withOptions({ pauseSeconds: 2 }, {});
+    const user = userEvent.setup();
+    await ready();
+    await user.click(screen.getByRole("textbox", { name: "Pause, line 1" }));
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByRole("textbox", { name: "Pause, line 1" })).toHaveFocus();
+  });
+
+  it("keeps an option with its line when the line moves", async () => {
+    withOptions({ pauseSeconds: 2 });
+    const user = userEvent.setup();
+    await ready();
+    await user.click(screen.getByRole("textbox", { name: "Pause, line 1" }));
+    await user.keyboard("{Alt>}{ArrowDown}{/Alt}");
+    await waitFor(() =>
+      expect(store.send).toHaveBeenCalledWith({
+        op: "reorder",
+        level: "prescriptions",
+        parentId: "d1",
+        orderedIds: ["l2", "l1"],
+      }),
+    );
+  });
+});
+
+describe("the day's note and the program's name (F33, F34)", () => {
+  it("gives the day's note room for several lines, and keeps what is typed across them", async () => {
+    const user = userEvent.setup();
+    await ready();
+    const note = screen.getByRole("textbox", { name: "Squat day note" });
+    expect(note.tagName).toBe("TEXTAREA");
+    expect(Number(note.getAttribute("rows"))).toBeGreaterThanOrEqual(3);
+    await user.click(note);
+    await user.keyboard("Belt on{Enter}Brace first");
+    // Enter is a new line, not a save.
+    expect(store.send).not.toHaveBeenCalled();
+    expect(note).toHaveValue("Belt on\nBrace first");
+    await user.tab();
+    await waitFor(() =>
+      expect(store.send).toHaveBeenCalledWith({ op: "updateDay", dayId: "d1", notes: "Belt on\nBrace first" }),
+    );
+  });
+
+  it("saves the note from the keyboard with Ctrl+Enter, and puts it back on Escape", async () => {
+    const user = userEvent.setup();
+    await ready();
+    const note = screen.getByRole("textbox", { name: "Squat day note" });
+    await user.click(note);
+    await user.keyboard("Drop the speed work");
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("textbox", { name: "Squat day note" })).toHaveValue("");
+    expect(store.send).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("textbox", { name: "Squat day note" }));
+    await user.keyboard("Drop the speed work{Control>}{Enter}{/Control}");
+    await waitFor(() =>
+      expect(store.send).toHaveBeenCalledWith({ op: "updateDay", dayId: "d1", notes: "Drop the speed work" }),
+    );
+  });
+
+  it("clears the note by saving it empty", async () => {
+    const t = tree();
+    t.blocks[0].weeks[0].days[0].notes = "belt";
+    store.tree = t;
+    const user = userEvent.setup();
+    await ready();
+    await user.clear(screen.getByRole("textbox", { name: "Squat day note" }));
+    await user.tab();
+    await waitFor(() => expect(store.send).toHaveBeenCalledWith({ op: "updateDay", dayId: "d1", notes: "" }));
+  });
+
+  it("holds a long program name whole, in a field that wraps instead of clipping", async () => {
+    const long = "Rubble Needs to Be Carried Through a Twelve Week Peak Before the December Meet";
+    const t = tree();
+    t.name = long;
+    store.tree = t;
+    await ready();
+    const name = screen.getByRole("textbox", { name: "Program name" });
+    expect(name.tagName).toBe("TEXTAREA");
+    expect(name).toHaveValue(long);
+    // The header gives the title the room the tabs leave, rather than a fixed width.
+    expect(name.className).toContain("w-full");
+    expect(name.parentElement?.className).toContain("flex-1");
+  });
+
+  it("renames the program on Enter, which saves rather than starting a second line", async () => {
+    const user = userEvent.setup();
+    await ready();
+    const name = screen.getByRole("textbox", { name: "Program name" });
+    await user.clear(name);
+    await user.type(name, "Peak block{Enter}");
+    expect(name).not.toHaveValue(expect.stringContaining("\n"));
+    await waitFor(() => expect(store.send).toHaveBeenCalledWith({ op: "updateProgram", programId: "p1", name: "Peak block" }));
   });
 });
 
@@ -1357,6 +1593,8 @@ describe("motion", () => {
       // Nothing to write to yet: no exercise swap, no video toggle.
       expect(within(row).getByRole("button", { name: /Bench Press/ })).toBeDisabled();
       expect(within(row).getByRole("checkbox")).toBeDisabled();
+      // Nor an option to add to it.
+      expect(within(row).getByRole("button", { name: "Options for line 3" })).toBeDisabled();
     });
 
     it("holds what is typed into it, then sends it once the line has an id, in the same row", async () => {
@@ -1370,7 +1608,6 @@ describe("motion", () => {
       await user.clear(sets);
       await user.type(sets, "4");
       await user.tab(); // reps
-      await user.tab(); // pause
       await user.tab(); // load
       await user.keyboard("75%");
       await user.tab(); // rest
