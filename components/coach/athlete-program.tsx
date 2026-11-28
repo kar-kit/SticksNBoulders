@@ -163,7 +163,7 @@ function Glance({ shown, week }: { shown: ShownProgram; week: WeekGlance | null 
                   ))}
                 </ul>
               )}
-              {day.notes ? <p className="m-0 border-t border-border pt-2 text-caption text-muted">{day.notes}</p> : null}
+              {day.notes ? <p className="m-0 border-t border-border pt-2 text-caption whitespace-pre-line text-muted">{day.notes}</p> : null}
             </li>
           ))}
         </ol>

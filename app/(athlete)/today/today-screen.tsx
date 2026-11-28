@@ -188,7 +188,7 @@ function PrescribedPreview({ state }: { state: Extract<PrescribedState, { status
       )}
       {day.notes ? (
         // The closest the app gets to the coach being in the room.
-        <p className="m-0 border-t border-border pt-3 text-ui" aria-label="Coach's note">
+        <p className="m-0 border-t border-border pt-3 text-ui whitespace-pre-line" aria-label="Coach's note">
           {day.notes}
         </p>
       ) : null}

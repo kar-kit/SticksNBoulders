@@ -281,7 +281,7 @@ function DayDetail({
         </ul>
       )}
       {day.notes ? (
-        <p className="m-0 border-t border-border pt-3 text-ui" aria-label="Coach's note">
+        <p className="m-0 border-t border-border pt-3 text-ui whitespace-pre-line" aria-label="Coach's note">
           {day.notes}
         </p>
       ) : null}

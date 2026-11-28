@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, type InputHTMLAttributes } from "react";
+import { useEffect, useLayoutEffect, useRef, type InputHTMLAttributes } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 
@@ -95,6 +95,103 @@ export function InlineText({
       className={cn(
         "min-w-0 rounded-control border border-transparent bg-transparent px-1 text-foreground transition-control",
         "placeholder:text-muted-2 hover:border-border focus:border-accent-line focus:outline-none",
+        className,
+      )}
+    />
+  );
+}
+
+/** Grow a textarea to its text. */
+function fitHeight(el: HTMLTextAreaElement) {
+  el.style.height = "auto";
+  // No layout (a test's DOM) reads 0: leave the rows to size it.
+  // scrollHeight leaves out the border, which border-box sizing counts.
+  if (el.scrollHeight > 0) el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`;
+}
+
+/**
+ * A text that wraps and grows with what is in it, and saves when left: the
+ * program's name, which an input clips at its own width, and a day's note,
+ * which is prose. Escape puts it back.
+ *
+ * `multiline` is the note: Enter is a new line and Ctrl/Cmd+Enter saves, as in
+ * the comment box. Without it the text is a single line that happens to wrap,
+ * so Enter saves and a pasted line break becomes a space.
+ */
+export function InlineTextArea({
+  label,
+  value,
+  placeholder,
+  disabled,
+  className,
+  framed = false,
+  minRows = 1,
+  multiline = false,
+  onCommit,
+}: {
+  label: string;
+  value: string;
+  placeholder?: string;
+  disabled?: boolean;
+  /** Size, padding and type; the colours are `framed`'s. */
+  className?: string;
+  /** A box at rest, for prose, rather than text that shows its edges on hover. */
+  framed?: boolean;
+  /** The least it shows, however little is in it. */
+  minRows?: number;
+  multiline?: boolean;
+  onCommit: (value: string) => unknown;
+}) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  // Re-keyed on every save, so the element is new each time `value` moves.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    fitHeight(el);
+    if (typeof ResizeObserver === "undefined") return;
+    // The width moving re-wraps the text.
+    let width = el.clientWidth;
+    const watch = new ResizeObserver(() => {
+      if (el.clientWidth === width) return;
+      width = el.clientWidth;
+      fitHeight(el);
+    });
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [value]);
+  return (
+    <textarea
+      ref={ref}
+      aria-label={label}
+      defaultValue={value}
+      key={value}
+      rows={minRows}
+      placeholder={placeholder}
+      disabled={disabled}
+      onInput={(e) => {
+        if (!multiline && e.currentTarget.value.includes("\n")) {
+          e.currentTarget.value = e.currentTarget.value.replace(/\s*\n\s*/g, " ");
+        }
+        fitHeight(e.currentTarget);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" && (!multiline || e.metaKey || e.ctrlKey)) {
+          e.preventDefault();
+          e.currentTarget.blur();
+        }
+        if (e.key === "Escape") {
+          e.currentTarget.value = value;
+          e.currentTarget.blur();
+        }
+      }}
+      onBlur={(e) => {
+        const next = e.target.value.trim();
+        if (next !== value.trim()) void onCommit(next);
+      }}
+      className={cn(
+        "block min-w-0 resize-none rounded-control border text-foreground transition-control",
+        "placeholder:text-muted-2 focus:border-accent-line focus:outline-none",
+        framed ? "border-border bg-surface-2" : "border-transparent bg-transparent hover:border-border",
         className,
       )}
     />
