@@ -43,11 +43,16 @@ export const REQUEST_ACCESS_HREF =
  * stopping an unreviewed contract going out under the product's name.
  */
 export const LEGAL_REVIEWED = false;
-export const LEGAL_UPDATED = "27 November 2026";
+export const LEGAL_UPDATED = "28 November 2026";
 
 export const LEGAL = {
-  /** Who contracts with the customer and is the data controller. */
-  entityName: null as string | null,
+  /**
+   * Who contracts with the customer and is the data controller. Joey's
+   * decision (2026-11-28): a sole trader, no company. A sole trader has no
+   * registered office, so `address` stays null until he picks a postal
+   * address for notices.
+   */
+  entityName: "Joey Pang, a sole trader trading as Sticks N Boulders" as string | null,
   /** Registered office or a postal address for notices. */
   address: null as string | null,
   /** ICO registration number, if a data protection fee is payable. */

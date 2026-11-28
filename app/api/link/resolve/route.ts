@@ -10,7 +10,8 @@ import { normaliseInviteCode } from "@/lib/coach/invite-code";
  * Names the coach a code belongs to, so the athlete can be asked to confirm.
  *
  * The blueprint requires the consent step to name the person: "Ruairi will be
- * able to see your sessions, your videos and your bodyweight." Under UK GDPR
+ * able to see your sessions, your videos and your bodyweight." (The shipped
+ * sentence lists more; see `linkConsentSentence`.) Under UK GDPR
  * that is the moment consent actually happens, so the name has to be on screen
  * before anything is written -- which means a read that resolves a code
  * without linking.

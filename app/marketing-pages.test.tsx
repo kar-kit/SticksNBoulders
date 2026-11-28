@@ -8,7 +8,12 @@ import PrivacyPage, { metadata as privacyMeta } from "./privacy/page";
 import TermsPage, { metadata as termsMeta } from "./terms/page";
 import robots from "./robots";
 import sitemap from "./sitemap";
+import { notFound } from "next/navigation";
+import SignInPage from "./sign-in/page";
+import MePage from "./(athlete)/me/page";
+import { LegalLinks } from "@/components/legal/legal-links";
 import { MarketingPage } from "@/components/marketing/marketing-page";
+import { COACH_SEES, linkConsentSentence } from "@/lib/coach/link";
 import { LEGAL_REVIEWED } from "@/lib/marketing/config";
 import { FAQS } from "@/lib/marketing/faq";
 
@@ -20,6 +25,14 @@ import { FAQS } from "@/lib/marketing/faq";
  */
 
 vi.stubEnv("NEXT_PUBLIC_PUBLIC_SITE", "on");
+
+// Only notFound is replaced, so a test can see the 404 being asked for.
+vi.mock("next/navigation", async (original) => ({
+  ...(await original<typeof import("next/navigation")>()),
+  notFound: vi.fn(() => {
+    throw new Error("NEXT_NOT_FOUND");
+  }),
+}));
 
 vi.mock("@/lib/auth/session-context", () => ({
   useSession: () => ({ state: { status: "signed-out" }, recordMode: vi.fn() }),
@@ -70,6 +83,26 @@ describe("the legal pages", () => {
     }
     expect(termsMeta.robots).toEqual({ index: false, follow: false });
     expect(privacyMeta.robots).toEqual({ index: false, follow: false });
+  });
+
+  it("cannot be marked reviewed while any Gap remains in either page", () => {
+    // Flipping LEGAL_REVIEWED drops the draft banner and the noindex. A page
+    // with a "[To confirm: ...]" left in it is not reviewed, whatever the flag says.
+    let gaps = 0;
+    for (const page of [PAGES.terms, PAGES.privacy]) {
+      const { container, unmount } = render(page());
+      gaps += (container.textContent ?? "").match(/\[To confirm:/g)?.length ?? 0;
+      unmount();
+    }
+    if (LEGAL_REVIEWED) expect(gaps, "LEGAL_REVIEWED is true but Gaps remain").toBe(0);
+    else expect(gaps).toBeGreaterThan(0);
+  });
+
+  it("list exactly what the link confirmation tells an athlete their coach will see", () => {
+    expect(linkConsentSentence("Ruairi")).toContain(COACH_SEES);
+    const { container } = render(PAGES.privacy());
+    expect((container.textContent ?? "").replace(/\s+/g, " ")).toContain(COACH_SEES);
+    expect(container.textContent).not.toMatch(/this is the full list/i);
   });
 
   it("do not promise billing, a cap or a backup that does not exist", () => {
@@ -136,5 +169,68 @@ describe("structured data and crawling", () => {
     const urls = sitemap().map((s) => new URL(s.url).pathname);
     expect(urls).toContain("/pricing");
     if (!LEGAL_REVIEWED) expect(urls).not.toContain("/terms");
+  });
+});
+
+describe("which flags serve the legal pages", () => {
+  const set = (publicSite: string, legal: string) => {
+    vi.stubEnv("NEXT_PUBLIC_PUBLIC_SITE", publicSite);
+    vi.stubEnv("NEXT_PUBLIC_LEGAL_PAGES", legal);
+    vi.mocked(notFound).mockClear();
+  };
+  afterEach(() => set("on", ""));
+
+  it("with both flags unset, /terms and /privacy call notFound", () => {
+    set("", "");
+    expect(() => TermsPage()).toThrow("NEXT_NOT_FOUND");
+    expect(() => PrivacyPage()).toThrow("NEXT_NOT_FOUND");
+    expect(notFound).toHaveBeenCalledTimes(2);
+    expect(sitemap()).toEqual([]);
+  });
+
+  it("with only the legal flag on, they render in a shell that links nowhere that 404s", () => {
+    set("", "on");
+    const allowed = /^(\/|\/terms|\/privacy|\/sign-in|#[a-z-]+|mailto:.+)$/;
+    for (const page of [PAGES.terms, PAGES.privacy]) {
+      const { container, unmount } = render(page());
+      expect(container.querySelectorAll("h1")).toHaveLength(1);
+      expect(container.textContent).toMatch(/Draft\. Not yet reviewed by a solicitor/);
+      const hrefs = [...container.querySelectorAll("a")].map((a) => a.getAttribute("href") ?? "");
+      expect(hrefs).toEqual(expect.arrayContaining(["/", "/terms", "/privacy"]));
+      for (const href of hrefs) expect(href, href).toMatch(allowed);
+      expect(container.textContent).not.toMatch(/Request access/);
+      unmount();
+    }
+    expect(notFound).not.toHaveBeenCalled();
+    // Unreviewed, so still out of the sitemap, and noindex either way.
+    expect(sitemap()).toEqual([]);
+    expect(termsMeta.robots).toEqual({ index: false, follow: false });
+  });
+
+  it("with the public site on, they keep the full marketing header and footer", () => {
+    set("on", "");
+    const { container } = render(PAGES.terms());
+    const hrefs = [...container.querySelectorAll("a")].map((a) => a.getAttribute("href"));
+    expect(hrefs).toContain("/pricing");
+    expect(notFound).not.toHaveBeenCalled();
+  });
+
+  it("leave sign-in and Me exactly as they were with both flags unset", () => {
+    set("", "");
+    // The precached pages: <main> keeps its single child and Me is the bare panel.
+    const signIn = SignInPage();
+    expect(Array.isArray(signIn.props.children)).toBe(false);
+    expect(signIn.props.children.type).not.toBe(LegalLinks);
+    const me = MePage();
+    expect(me.props).toEqual({});
+    expect(LegalLinks({})).toBeNull();
+  });
+
+  it("add Terms and Privacy links to sign-in and Me when the legal flag is on", () => {
+    set("", "on");
+    const { container } = render(<LegalLinks />);
+    expect([...container.querySelectorAll("a")].map((a) => a.getAttribute("href"))).toEqual(["/terms", "/privacy"]);
+    const me = MePage();
+    expect(me.props.children[1].type).toBe(LegalLinks);
   });
 });

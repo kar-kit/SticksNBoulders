@@ -147,7 +147,7 @@ const consent = (await page.locator("section[aria-label='Coach']").innerText()).
 check("names the coach before anything is written", consent.includes("Link with Ruairi Deane?"));
 check(
   "states exactly what linking shares",
-  consent.includes("see your sessions, your videos and your bodyweight"),
+  consent.includes("see your sessions and sets with their notes and videos"),
 );
 check("and has written nothing at the point of asking", (await linkRows(athlete.$id)).length === 0);
 

@@ -84,8 +84,17 @@ describe("deciding what a redeemed code does", () => {
 describe("the sentence consent is given to", () => {
   it("names the coach and says what they will see", () => {
     expect(linkConsentSentence("Ruairi")).toBe(
-      "Ruairi will be able to see your sessions, your videos and your bodyweight, and set your training program.",
+      "Ruairi will be able to see your sessions and sets with their notes and videos, including everything you logged before linking, your maxes, your bodyweight, any sick days you call in, and your name, photo and sex. They will also be able to set your training program and your maxes.",
     );
+  });
+
+  it("names every kind of data the coach's circle membership can read", () => {
+    // Each of these is a table or bucket stamped read("team:<circle>") in
+    // appwrite/documents/policy.ts. Drop one only when its stamp drops the circle.
+    const sentence = linkConsentSentence("Ruairi");
+    for (const thing of ["sessions", "sets", "notes", "videos", "before linking", "maxes", "bodyweight", "sick days", "name", "photo", "sex"]) {
+      expect(sentence, thing).toContain(thing);
+    }
   });
 
   it("stays a sentence when the coach has no name set", () => {

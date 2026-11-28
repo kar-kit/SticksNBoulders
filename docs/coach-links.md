@@ -12,9 +12,36 @@ happens. So redemption is two steps and the first one writes nothing:
 
 1. `POST /api/link/resolve` — names the coach the code belongs to.
 2. The athlete sees **"Link with Ruairi Deane?"** and the sentence from
-   `linkConsentSentence`: *will be able to see your sessions, your videos and
-   your bodyweight, and set your training program.*
+   `linkConsentSentence`: *will be able to see your sessions and sets with
+   their notes and videos, including everything you logged before linking,
+   your maxes, your bodyweight, any sick days you call in, and your name,
+   photo and sex. They will also be able to set your training program and
+   your maxes.*
 3. `POST /api/link` — only after they tap Link.
+
+### The sentence and the Privacy Policy say the same thing (2026-11-28)
+
+The list in that sentence is `COACH_SEES` in `lib/coach/link.ts`, and the
+Privacy Policy's "Who can see your data" prints the same constant, so the
+consent screen and the policy cannot drift. It used to name only sessions,
+videos and bodyweight while the policy listed more and called the short list
+"the full list".
+
+The list is what the coach's circle membership can read, checked against the
+read stamps in `appwrite/documents/policy.ts`: profiles (name, sex, units,
+photo), sessions, sets and their notes, clips (with posters and proxies),
+reference maxes, rollups, bodyweight, sick days and their note, and custom
+exercises. Circle stamps are on every row, so it includes everything logged
+before the link. Units, rollups and custom exercise names are left out of the
+sentence as derived or trivial; add them if a reviewer disagrees. The unlink
+sentence mirrors the same list. If a table's read stamp gains or loses the
+circle, change `COACH_SEES` in the same commit; `link.test.ts` names each item.
+
+[Unverified] The circle team is named after the athlete's account name, or
+their email when the account has no name (`app/api/circle/route.ts`), and a
+team member may be able to read the team's name. Whether a coach can see an
+unnamed athlete's email that way has not been checked against the live
+instance.
 
 A code that linked on submit would be one round trip faster and would not be
 consent. The e2e asserts that no link row exists at the moment of asking.
