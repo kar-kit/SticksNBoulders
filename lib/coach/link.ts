@@ -87,8 +87,26 @@ export function decideUnlink(athleteId: string, existing: readonly ExistingLink[
  */
 export function linkConsentSentence(coachName: string): string {
   const who = coachName.trim() || "Your coach";
-  return `${who} will be able to see your sessions, your videos and your bodyweight, and set your training program.`;
+  return `${who} will be able to see ${COACH_SEES}. They will also be able to ${COACH_CAN_SET}.`;
 }
+
+/**
+ * Everything a linked coach can read, as one phrase, shared word for word by
+ * the confirmation sentence and the Privacy Policy so the two cannot drift.
+ *
+ * Checked against `appwrite/documents/policy.ts` on 2026-11-28: the circle
+ * team (which the coach joins on linking) reads profiles (display name, sex,
+ * units, avatar), sessions and sets with their notes, clips with their
+ * posters and proxies, reference maxes, rollups, bodyweight entries, sick
+ * days with their note, and custom exercises. Circle stamps are on every
+ * row, old and new, which is why "before linking" is in it. Change this when
+ * a table's read stamp gains or loses the circle.
+ */
+export const COACH_SEES =
+  "your sessions and sets with their notes and videos, including everything you logged before linking, your maxes, your bodyweight, any sick days you call in, and your name, photo and sex";
+
+/** What a linked coach can write for the athlete: programs, and reference maxes through /api/reference-max. */
+export const COACH_CAN_SET = "set your training program and your maxes";
 
 /**
  * What stops, naming the coach. The mirror of the linking sentence.
@@ -99,7 +117,7 @@ export function linkConsentSentence(coachName: string): string {
  */
 export function unlinkConsequenceSentence(coachName: string): string {
   const who = coachName.trim() || "Your coach";
-  return `${who} will no longer see your sessions, your videos or your bodyweight, and won't be able to set your training program. Your own training stays exactly as it is.`;
+  return `${who} will no longer see your sessions, sets, videos, maxes, bodyweight, sick days or profile, and won't be able to set your training program or your maxes. Your own training stays exactly as it is.`;
 }
 
 /** "linked 2 Sep", per the blueprint. */

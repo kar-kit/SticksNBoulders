@@ -60,7 +60,7 @@ describe("an athlete with no coach", () => {
 
     expect(await screen.findByText("Link with Ruairi Deane?")).toBeInTheDocument();
     expect(
-      screen.getByText(/Ruairi Deane will be able to see your sessions, your videos and your bodyweight/),
+      screen.getByText(/Ruairi Deane will be able to see your sessions and sets with their notes and videos/),
     ).toBeInTheDocument();
     expect(store.redeemCode).not.toHaveBeenCalled();
   });

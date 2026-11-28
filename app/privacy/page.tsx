@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { legalPagesOn } from "@/lib/marketing/flag";
 import Link from "next/link";
+import { COACH_CAN_SET, COACH_SEES } from "@/lib/coach/link";
 import { CONTACT_EMAIL, LEGAL, LEGAL_REVIEWED, SITE_NAME } from "@/lib/marketing/config";
 import { pageMetadata, publicViewport } from "@/lib/marketing/seo";
 import { Gap, LegalPage, LI, P, Strong, UL, type LegalSection } from "@/components/marketing/legal";
@@ -74,7 +75,7 @@ const SECTIONS: LegalSection[] = [
           </LI>
           <LI>
             <Strong>Training.</Strong> Sessions and sets with load, reps, RPE and flags, notes you write, estimated and
-            recorded maxes, custom exercises, and bodyweight entries.
+            recorded maxes, custom exercises, bodyweight entries, and days you call in sick, with an optional note.
           </LI>
           <LI>
             <Strong>Video.</Strong> Clips you attach to a set. They show whoever is in the shot and can include your voice.
@@ -147,9 +148,9 @@ const SECTIONS: LegalSection[] = [
             <Strong>You</Strong> see your own data.
           </LI>
           <LI>
-            <Strong>Your coach</Strong>, once you have entered their invite code and confirmed. They can see your name and
-            sex, your sessions, sets and notes, your bodyweight, your maxes, comments, clips and photo, and everything you
-            logged before you linked. The confirmation screen names sessions, videos and bodyweight; this is the full list.
+            <Strong>Your coach</Strong>, once you have entered their invite code and confirmed. They can see {COACH_SEES}, and
+            the replies and reactions you leave on their comments. They can also {COACH_CAN_SET}. The confirmation screen
+            shows you the same list before you link.
           </LI>
           <LI>
             <Strong>Nobody else on the service.</Strong> The shared exercise library, which any signed-in user can read,
@@ -162,8 +163,8 @@ const SECTIONS: LegalSection[] = [
           </LI>
         </UL>
         <P>
-          <Strong>Unlinking from a coach.</Strong> You can unlink at any time. It ends your coach&apos;s view of your sessions,
-          sets, clips and photo. It does not delete anything. Your coach keeps the programs they wrote for you, which include
+          <Strong>Unlinking from a coach.</Strong> You can unlink at any time. It ends your coach&apos;s view of everything listed
+          above, including what you logged while linked. It does not delete anything. Your coach keeps the programs they wrote for you, which include
           your account reference and the notes they wrote, and a record that the link existed. Linking again restores their view.
         </P>
         <P>We do not sell personal data and we do not use it for advertising.</P>
