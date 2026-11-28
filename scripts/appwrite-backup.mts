@@ -113,7 +113,10 @@ for (const bucket of backup.manifest.buckets) {
       (bucket.incomplete.length > 0 ? `, ${bucket.incomplete.length} still uploading (not copied)` : ""),
   );
 }
-console.log(`  clips    ${buckets.downloaded} copied, ${buckets.reused} already held`);
+console.log(
+  `  clips    ${buckets.downloaded} copied, ${buckets.reused} already held, ` +
+    `${buckets.adopted} adopted from an unfinished run`,
+);
 if (buckets.vanished.length > 0) {
   console.log(`  clips    ${buckets.vanished.length} deleted while the dump ran: ${buckets.vanished.join(", ")}`);
 }

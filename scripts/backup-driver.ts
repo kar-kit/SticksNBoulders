@@ -12,11 +12,9 @@
  * exactly that. It replays permissions recorded in a dump rather than stamping
  * new ones, so it must not go near the policy.
  */
-import { Readable } from "node:stream";
-import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { AppwriteException, Query, Storage, TablesDB, Teams, Users, type Models } from "node-appwrite";
 import { InputFile } from "node-appwrite/file";
-import type { BucketSource } from "../appwrite/backup/bucket";
+import { TransientDownloadError, type BucketSource } from "../appwrite/backup/bucket";
 import { cursorSafe, type BackupSource, type PageStart } from "../appwrite/backup/dump";
 import { blobPath } from "../appwrite/backup/files";
 import type { RestoreTarget, Outcome } from "../appwrite/backup/restore";
@@ -137,6 +135,36 @@ export interface BucketOptions {
   projectId: string;
   apiKey: string;
   bucketIds: readonly string[];
+  /** Abort a download that sends nothing for this long. Default: idleTimeoutMs(). */
+  idleTimeoutMs?: number;
+  /** For tests. */
+  fetch?: typeof fetch;
+}
+
+export const DEFAULT_IDLE_TIMEOUT_MS = 60_000;
+
+/**
+ * `SNB_BACKUP_IDLE_TIMEOUT_MS`, or 60s. Well under undici's own 300s header
+ * and body timeouts, which is how long a stalled clip used to hold the dump
+ * before failing it outright.
+ */
+export function idleTimeoutMs(env: Record<string, string | undefined> = process.env): number {
+  const raw = env.SNB_BACKUP_IDLE_TIMEOUT_MS;
+  if (raw === undefined || raw === "") return DEFAULT_IDLE_TIMEOUT_MS;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value <= 0) {
+    throw new Error(`SNB_BACKUP_IDLE_TIMEOUT_MS must be a whole number of milliseconds above zero, not ${JSON.stringify(raw)}.`);
+  }
+  return value;
+}
+
+const describe = (error: unknown) =>
+  error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+
+/** Where a 206 body starts, from `Content-Range: bytes <start>-<end>/<size>`. */
+function rangeStart(header: string | null): number | null {
+  const match = /^bytes (\d+)-\d+\/(\d+|\*)$/.exec(header?.trim() ?? "");
+  return match ? Number(match[1]) : null;
 }
 
 /**
@@ -149,7 +177,7 @@ export interface BucketOptions {
  * order.
  */
 export function appwriteBucketSource(storage: Storage, options: BucketOptions): BucketSource {
-  return {
+  const source: BucketSource = {
     bucketIds: () => options.bucketIds,
 
     async filePage(bucketId, start, limit) {
@@ -176,30 +204,126 @@ export function appwriteBucketSource(storage: Storage, options: BucketOptions): 
      * Streamed, not `storage.getFileDownload`: the SDK buffers the whole file
      * into an ArrayBuffer, and a 200MB clip in memory per download is the kind
      * of thing that works in testing and falls over on the real bucket.
-     *
-     * The key goes in a header and nowhere else. Errors name the file and the
-     * status, never the request.
      */
     async download(bucketId, fileId) {
-      const url =
-        `${options.endpoint}/storage/buckets/${encodeURIComponent(bucketId)}` +
-        `/files/${encodeURIComponent(fileId)}/download`;
-      const response = await fetch(url, {
+      const got = await downloadFrom(bucketId, fileId, 0);
+      return got ? got.body : null;
+    },
+
+    downloadFrom,
+  };
+  return source;
+
+  /**
+   * One request, watched by an idle timer: it is armed before the request
+   * and re-armed on every chunk, so a server that goes quiet for
+   * `idleTimeoutMs` (before the headers or mid-body) is aborted and reported
+   * as transient for the caller to retry. Stalls on the live instance were
+   * transient and on a different clip each run; every clip fetched alone
+   * answered in under 50ms.
+   *
+   * The key goes in a header and nowhere else. Errors name the file and the
+   * status, never the request.
+   */
+  async function downloadFrom(bucketId: string, fileId: string, from: number) {
+    const label = `${bucketId}/${fileId}`;
+    const url =
+      `${options.endpoint}/storage/buckets/${encodeURIComponent(bucketId)}` +
+      `/files/${encodeURIComponent(fileId)}/download`;
+    const idle = options.idleTimeoutMs ?? idleTimeoutMs();
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stop = () => clearTimeout(timer);
+    const arm = () => {
+      stop();
+      timer = setTimeout(() => controller.abort(new Error(`no bytes for ${idle}ms`)), idle);
+      // A timer must never be what keeps the process alive.
+      timer.unref?.();
+    };
+
+    arm();
+    let response: Response;
+    try {
+      response = await (options.fetch ?? fetch)(url, {
         headers: {
           "x-appwrite-project": options.projectId,
           "x-appwrite-key": options.apiKey,
           // The bytes as stored, so the size check compares like with like.
           "accept-encoding": "identity",
+          ...(from > 0 ? { range: `bytes=${from}-` } : {}),
         },
         cache: "no-store",
+        signal: controller.signal,
       });
-      if (response.status === 404) return null;
-      if (!response.ok || !response.body) {
-        throw new Error(`Download of ${bucketId}/${fileId} failed: HTTP ${response.status}.`);
+    } catch (error) {
+      stop();
+      throw new TransientDownloadError(`Download of ${label} failed before a response: ${describe(controller.signal.reason ?? error)}`, {
+        cause: error,
+      });
+    }
+
+    const discard = async () => {
+      stop();
+      await response.body?.cancel().catch(() => {});
+    };
+    if (response.status === 404) {
+      await discard();
+      return null;
+    }
+    // 5xx covers Cloudflare's 524 (origin took over 100s). 416 means the range
+    // asked for is no good, so the next attempt starts again from zero.
+    if (response.status >= 500 || response.status === 408 || response.status === 429 || response.status === 416) {
+      await discard();
+      throw new TransientDownloadError(`Download of ${label} failed: HTTP ${response.status}.`, {
+        restart: response.status === 416,
+      });
+    }
+    if (!response.ok || !response.body) {
+      await discard();
+      throw new Error(`Download of ${label} failed: HTTP ${response.status}.`);
+    }
+
+    let start = 0;
+    if (response.status === 206) {
+      const parsed = rangeStart(response.headers.get("content-range"));
+      if (parsed === null) {
+        await discard();
+        throw new TransientDownloadError(`Download of ${label} answered 206 with no usable Content-Range.`, {
+          restart: true,
+        });
       }
-      return Readable.fromWeb(response.body as unknown as NodeReadableStream<Uint8Array>);
-    },
-  };
+      start = parsed;
+    }
+
+    // Raced against the abort rather than trusting the fetch implementation
+    // to error the body when its signal fires, so a stall ends on our timer
+    // whatever is underneath.
+    const reader = response.body.getReader();
+    const aborted = new Promise<never>((_resolve, reject) => {
+      controller.signal.addEventListener("abort", () => reject(controller.signal.reason), { once: true });
+    });
+    aborted.catch(() => {});
+    async function* watched(): AsyncGenerator<Uint8Array> {
+      try {
+        for (;;) {
+          const { done, value } = await Promise.race([reader.read(), aborted]);
+          if (done) return;
+          arm();
+          yield value;
+        }
+      } catch (error) {
+        throw new TransientDownloadError(
+          `Download of ${label} stalled or dropped mid-body: ${describe(controller.signal.reason ?? error)}`,
+          { cause: error },
+        );
+      } finally {
+        stop();
+        // Releases the connection, whether the body ended, failed or was abandoned.
+        await reader.cancel().catch(() => {});
+      }
+    }
+    return { body: watched(), start };
+  }
 }
 
 /** The write helper's view of storage, for the orphan sweep. */
