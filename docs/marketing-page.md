@@ -39,7 +39,9 @@ Shared: `page-shell.tsx` (header, footer, phone sticky CTA), `blocks.tsx`, `lega
 
 ### Before the legal pages go live
 
-`LEGAL_REVIEWED` in `lib/marketing/config.ts` is `false`: both pages carry a draft banner and `noindex`, and stay out of the sitemap. Flip it only after a solicitor has read them and every `Gap` is filled. `app/marketing-pages.test.tsx` fails if copy promises a backup, a full export, encryption at rest, or deletion on demand, because the 2026-11-27 data audit found none of those true. Facts it flagged that need a product decision first: no scheduled database backup and nothing offsite, no in-app account deletion, CSV covers sets and sessions only, nothing stops under-18s signing up, no 90-day retention, billing and the 30-athlete cap are not built.
+`LEGAL_REVIEWED` in `lib/marketing/config.ts` is `false`: both pages carry a draft banner and `noindex`, and stay out of the sitemap. Flip it only after a solicitor has read them and every `Gap` is filled; `app/marketing-pages.test.tsx` fails if it is `true` while any `Gap` still renders. The same test fails if copy promises a backup, a full export, encryption at rest, or deletion on demand, because the 2026-11-27 data audit found none of those true. Facts it flagged that need a product decision first: no scheduled database backup and nothing offsite, no in-app account deletion, CSV covers sets and sessions only, billing and the 30-athlete cap are not built.
+
+Decided 2026-11-28 (Joey) and written into the drafts: sole trader (`LEGAL.entityName`), 18 and over confirmed by a tick at sign-up with no date of birth (true once that branch merges), no standing AI-tool access to athlete data with developer debugging access logged, and retention of clips 90 days, inactive accounts 24 months, waiting list 12 months, audit logs as now. None of the three deletions is built, so each carries a `Gap` saying enforcement ships after the alpha. Still open: postal address, ICO number, controller/processor split, special category status, transfer mechanisms, server location and Cloud region, the health-data consent record, backups.
 
 ## Live screenshots and page rhythm (2026-11-28)
 
@@ -78,7 +80,7 @@ Same motion rules as the app screenshots: `Live` starts them when seen, everythi
 
 Production is promoted by fast-forwarding `prod` to `dev`, so everything merged to `dev` goes live on the next promotion. The public site therefore ships behind `NEXT_PUBLIC_PUBLIC_SITE` (`lib/marketing/flag.ts`):
 
-- **Unset (production's setting):** `app/page.tsx` is untouched, so `/` is the old `Landing`. `/about`, `/pricing`, `/contact`, `/terms`, `/privacy`, `/public-home` and `POST /api/request-access` answer 404. The sitemap is empty and robots.txt carries no rules; those two return 200 with those empty bodies where they used to 404.
+- **Unset (production's setting):** `app/page.tsx` is untouched, so `/` is the old `Landing`. `/about`, `/pricing`, `/contact`, `/terms`, `/privacy`, `/public-home` and `POST /api/request-access` answer 404 (`/terms` and `/privacy` are served if `NEXT_PUBLIC_LEGAL_PAGES` is on; see below). The sitemap is empty and robots.txt carries no rules; those two return 200 with those empty bodies where they used to 404.
 - **`on`:** a rewrite in `next.config.ts` serves `/` from `app/public-home/page.tsx` (the public page plus `RootGate`, which still sends anyone with an account, or the installed app, where they belong), and everything above is live.
 
 Why the home page is its own route and not a branch in `app/page.tsx`: `/` is precached by the service worker for every installed athlete, and Next lists every client component reachable from a route in that route's chunks, even behind a dynamic import. A branch (tried first, with a lazy import) hid the page but still added two chunks, about 14 KB gzipped, to `/` for everyone. The rewrite leaves `/` exactly as it was. Measured against plain `dev` built the same way: same root HTML bytes, same 14 assets, +3.8 KB gzipped overall, which is Tailwind's shared stylesheet picking up the marketing classes.
@@ -92,3 +94,23 @@ The flag is read at build time (`NEXT_PUBLIC_`, and `rewrites()` runs at build),
 - a check of the installed-PWA cold start and a push tap to `/` with the flag on (`root-gate.test.tsx` covers the redirect rules; nobody has run it on a real device).
 
 The forge preview is built with it on. `app/public-site-flag.test.tsx` holds the "off" half of the promise.
+
+### The legal pages on their own: NEXT_PUBLIC_LEGAL_PAGES (2026-11-28)
+
+The Terms and the Privacy Policy can go live before the marketing site, so the app can link to them from sign-in and Me. `legalPagesOn()` in `lib/marketing/flag.ts` is true when either flag is `on`. Both flags are build-time, like the first.
+
+| | Both unset (production today) | `NEXT_PUBLIC_LEGAL_PAGES=on` only | `NEXT_PUBLIC_PUBLIC_SITE=on` (either way) |
+| --- | --- | --- | --- |
+| `/` | `app/page.tsx`, the old `Landing` | same | rewritten to `/public-home` |
+| `/about`, `/pricing`, `/contact`, `/public-home`, `POST /api/request-access` | 404 | 404 | live |
+| `/terms`, `/privacy` | 404 (`notFound`) | live, in `LegalShell` | live, in the marketing `PageShell` |
+| Terms · Privacy links on `/sign-in` and `/me` | absent, tree unchanged | shown | shown |
+| Legal pages `noindex` | n/a | yes while `LEGAL_REVIEWED` is false | same |
+| Sitemap | empty | empty while unreviewed, then the two legal pages | marketing pages, plus the legal pages once reviewed |
+| robots.txt | no rules | no rules | full rules |
+
+`LegalShell` (`components/marketing/legal-shell.tsx`) is the wordmark, a "Back to the app" link to `/` (the app's entry, which sends a signed-out visitor to sign-in), and a footer with the two documents. It links to nothing else, because with the public site off every other marketing page 404s; a test fails if a legal-only page links anywhere but `/`, the two documents, its own anchors or mail.
+
+The app-side links are `components/legal/legal-links.tsx`: a server component with plain anchors, so no client chunk. `app/sign-in/page.tsx` and `app/(athlete)/me/page.tsx` branch on the flag at the page level and return their previous tree untouched when it is off, because both pages are in the service worker's precache. Measured on 2026-11-28 against plain `dev` (8245a2c), both built with `next build --webpack` and `SNB_BUILD_ID=measure`, flags unset: see the PR for the byte counts; `/`, `/sign-in` and `/me` HTML and the `check:sw` asset count are identical.
+
+Turning on the legal pages alone needs: the sign-up tick for 18 and over merged (the text says it exists), the postal address decision, and Joey's read of the drafts. The draft banner and `noindex` stay until `LEGAL_REVIEWED`.
