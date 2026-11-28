@@ -13,7 +13,7 @@ vi.mock("node-appwrite", async (actual) =>
 );
 vi.mock("@/appwrite/env", async () => (await import("@/app/api/route-test-kit")).fakeEnv);
 
-const { POST } = await import("./route");
+const { POST, GET, OPTIONS } = await import("./route");
 
 const ME = "athlete_joey";
 const OTHER = "athlete_sam";
@@ -47,8 +47,19 @@ afterEach(() => {
 describe("POST /api/consent", () => {
   it("answers 404 with the flag off, as it did before it existed, and writes nothing", async () => {
     delete process.env.NEXT_PUBLIC_CONSENT_FLOW;
-    expect((await post(ACCEPT, jwtFor(ME))).status).toBe(404);
+    const response = await post(ACCEPT, jwtFor(ME));
+    expect(response.status).toBe(404);
+    expect(await response.text()).toBe("");
     expect(appwrite.writes).toEqual([]);
+  });
+
+  it("answers every other method 404, flag on or off, so the path looks absent", async () => {
+    for (const flag of ["on", undefined]) {
+      if (flag) process.env.NEXT_PUBLIC_CONSENT_FLOW = flag;
+      else delete process.env.NEXT_PUBLIC_CONSENT_FLOW;
+      expect((await GET()).status).toBe(404);
+      expect((await OPTIONS()).status).toBe(404);
+    }
   });
 
   it("401 with no token, and with one Appwrite does not recognise", async () => {

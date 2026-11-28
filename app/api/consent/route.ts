@@ -42,8 +42,17 @@ function callerKey(request: Request): string {
   return forwarded?.split(",")[0]?.trim() || request.headers.get("x-real-ip") || "unknown";
 }
 
+/**
+ * Every other method answers 404, flag on or off. Without these, Next would
+ * answer a GET with 405 and an OPTIONS with 204 just because the file exists,
+ * and with the flag unset this path must answer as it did before it existed.
+ * A bare 404 with no body, as app/api/request-access does.
+ */
+const absent = () => new NextResponse(null, { status: 404 });
+export { absent as GET, absent as PUT, absent as PATCH, absent as DELETE, absent as OPTIONS };
+
 export async function POST(request: Request) {
-  if (!consentFlowOn()) return NextResponse.json({ error: "not-found" }, { status: 404 });
+  if (!consentFlowOn()) return absent();
 
   const callerId = await callerFrom(request);
   if (!callerId) return NextResponse.json({ error: "unauthenticated" }, { status: 401 });
