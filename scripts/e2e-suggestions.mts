@@ -115,7 +115,7 @@ const browser = await chromium.launch();
 
 try {
   // --- a linked pair, and a coach who used to be linked ----------------------
-  await ensureCircle(teams, athlete.$id, "Joey Pang");
+  await ensureCircle(teams, athlete.$id);
   await addCoachToCircle(teams, athlete.$id, coach.$id);
   await db.createRow({
     databaseId: D,

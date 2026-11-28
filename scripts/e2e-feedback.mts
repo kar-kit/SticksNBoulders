@@ -113,9 +113,9 @@ let failure: unknown = null;
 const browser = await chromium.launch();
 
 try {
-  await ensureCircle(teams, athlete.$id, "Feedback Athlete");
-  await ensureCircle(teams, coach.$id, "Ruairi Feedback");
-  await ensureCircle(teams, solo.$id, "Solo Athlete");
+  await ensureCircle(teams, athlete.$id);
+  await ensureCircle(teams, coach.$id);
+  await ensureCircle(teams, solo.$id);
   await addCoachToCircle(teams, athlete.$id, coach.$id);
 
   // The link row is server-only in the app; the admin key stands in for the

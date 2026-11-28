@@ -192,6 +192,29 @@ describe("redeeming a code", () => {
     expect(members[circle]).toContain(COACH);
   });
 
+  it("never puts the athlete's name or email on the circle the coach joins", async () => {
+    // The coach is about to become a member, and members read the team name.
+    const { tables } = harness();
+    const names: string[] = [];
+    const lookedUp: string[] = [];
+    tables.teams.get = async () => {
+      throw new Error("team_not_found");
+    };
+    tables.teams.create = async ({ teamId, name }) => {
+      names.push(name);
+      return { $id: teamId };
+    };
+    const userName = tables.userName;
+    tables.userName = async (userId) => {
+      lookedUp.push(userId);
+      return userId === ATHLETE ? "athlete@example.com" : userName(userId);
+    };
+
+    await redeemInviteCode(tables, DB, ATHLETE, CODE);
+    expect(names).toEqual([circle]);
+    expect(lookedUp).not.toContain(ATHLETE);
+  });
+
   it("says so when the link landed but the access did not", async () => {
     const { tables, links } = harness({ teamsThrowOnAdd: true });
     const result = await redeemInviteCode(tables, DB, ATHLETE, CODE);

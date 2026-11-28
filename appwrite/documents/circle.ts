@@ -25,6 +25,21 @@ export function circleTeamId(athleteId: string): string {
   return id;
 }
 
+/**
+ * The circle team's display name: the team id again, and nothing else.
+ *
+ * Every member of a team can read its name (client `teams.get`, `teams.list`,
+ * and `teamName` on every membership), and a linked coach is a member. The
+ * name used to be the athlete's account name, or their email address when
+ * they had none, so an unnamed athlete's email reached their coach through a
+ * channel no consent sentence mentions. Derived from the user id only, so it
+ * can never carry anything the coach was not already given. Nothing in the
+ * app reads it back. docs/permission-audit.md, "Circle team names".
+ */
+export function circleTeamName(athleteId: string): string {
+  return circleTeamId(athleteId);
+}
+
 export function isCircleTeamId(teamId: string): boolean {
   return teamId.startsWith(CIRCLE_PREFIX);
 }

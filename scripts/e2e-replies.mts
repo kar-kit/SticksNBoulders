@@ -122,8 +122,8 @@ let failure: unknown = null;
 const browser = await chromium.launch();
 
 try {
-  await ensureCircle(teams, athlete.$id, "Replies Athlete");
-  await ensureCircle(teams, coach.$id, "Ruairi Replies");
+  await ensureCircle(teams, athlete.$id);
+  await ensureCircle(teams, coach.$id);
   await addCoachToCircle(teams, athlete.$id, coach.$id);
 
   // The inbox names a thread from the athlete's profile, as e2e:athlete-view

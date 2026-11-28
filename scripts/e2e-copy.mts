@@ -115,7 +115,7 @@ const browser = await chromium.launch();
 try {
   // --- the coach, linked to two athletes ------------------------------------
   for (const u of everyone) {
-    await ensureCircle(teams, u.$id, u.name);
+    await ensureCircle(teams, u.$id);
     await db.createRow({
       databaseId: D,
       tableId: "profiles",

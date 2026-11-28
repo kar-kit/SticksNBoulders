@@ -116,8 +116,8 @@ try {
   athlete = await mkUser("a", "Joey Pang");
   coach = await mkUser("c", "Ruairi Deane");
   stranger = await mkUser("s", "Louis Stranger");
-  await ensureCircle(teams, athlete.$id, "Joey Pang");
-  await ensureCircle(teams, coach.$id, "Ruairi Deane");
+  await ensureCircle(teams, athlete.$id);
+  await ensureCircle(teams, coach.$id);
   await addCoachToCircle(teams, athlete.$id, coach.$id);
   for (const [user, name] of [[athlete, "Joey Pang"], [coach, "Ruairi Deane"], [stranger, "Louis Stranger"]] as const) {
     await db.createRow({

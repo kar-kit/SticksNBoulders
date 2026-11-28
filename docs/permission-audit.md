@@ -418,3 +418,48 @@ onboarding check creates his circle first, as the app does -- the profile's
 read stamp names the circle team, and Appwrite refuses a stamp for a team the
 writer is not in.
 
+
+## Finding, 28 Nov 2026: a coach could read an unnamed athlete's email
+
+**The leak.** `/api/circle` named a new circle `"<account name> — circle"`,
+falling back to the account **email** when the athlete had no name. The coach
+joins that team on linking, and Appwrite gives every member read on the team
+itself: the client SDK's `teams.get` ("All team members have read access"),
+`teams.list` ("all the teams in which the current user is a member") and the
+`teamName` field on every membership. The app calls `teams.get` on the circle
+from the coach's own browser session (`canSeeCircle`,
+`lib/coach/coach-links-store.ts`), so the name was already in the coach's
+network tab, and any coach could call `teams.list()` from the console. The
+consent sentence (`COACH_SEES`, `lib/coach/link.ts`) promises name, photo and
+sex, never an email. The link path (`link-admin.ts`) used name-or-"Athlete"
+and never the email, so only circles first created by `/api/circle` leaked.
+Nothing in the app renders, returns or pushes the team name: no route, no
+roster or athlete-view field, no push payload, no F29 read API response.
+
+**The fix.** `ensureCircle` takes no display name. Every new circle is named
+`circleTeamName(athleteId)`, which is the team id (`circle_<athleteId>`), so
+it carries nothing the coach does not already hold. Pinned in
+`circle-admin.test.ts` and `link-admin.test.ts`.
+
+**Existing circles.** `npm run circles:rename` (dry run) and
+`npm run circles:rename -- --yes` rename every `circle_` team whose name
+contains an email to the opaque name. It never prints the old names, skips a
+team renamed between plan and apply, and is safe to re-run. Logic and tests:
+`scripts/circle-rename-plan.ts`. Circles named after the athlete's display
+name are left alone: the coach is shown that name anyway.
+
+**Backups.** `appwrite/backup` dumps team names, so backups taken before the
+rename still hold those emails. They age out with backup retention.
+
+**Still open: membership privacy.** The same member read covers
+`teams.listMemberships` and `getMembership`, whose rows carry `userEmail`,
+`userName` and `userPhone` for every member unless the project's
+**membership privacy** policy hides them (Console, or
+`project.updateMembershipPrivacyPolicy` in node-appwrite 28). So a coach can
+list the circle's memberships and read the athlete's email directly, whatever
+the team is called, and the athlete can read their coach's. The repo never
+sets this policy (`scripts/appwrite-setup.mts` does not call it), and whether
+the live instance hides `userEmail` can only be checked on the instance. Set
+`userEmail: false` and `userPhone: false` there, then add it to setup so the
+Cloud migration keeps it. `listCircleCoaches` and the audit only need
+`userId` and `roles`.

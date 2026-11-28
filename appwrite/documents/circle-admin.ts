@@ -1,4 +1,4 @@
-import { circleTeamId, CIRCLE_ROLES } from "./circle";
+import { circleTeamId, circleTeamName, CIRCLE_ROLES } from "./circle";
 
 /**
  * Managing an athlete's circle.
@@ -29,17 +29,16 @@ export interface TeamAdmin {
  * Idempotent. Called at onboarding, and safe to call again -- an athlete who
  * somehow has no circle has no coach-visible data, so repairing it silently is
  * better than failing.
+ *
+ * Takes no display name on purpose: the team name is readable by every member,
+ * coaches included, so it is derived from the id alone (circleTeamName).
  */
-export async function ensureCircle(
-  teams: TeamAdmin,
-  athleteId: string,
-  displayName: string,
-): Promise<string> {
+export async function ensureCircle(teams: TeamAdmin, athleteId: string): Promise<string> {
   const teamId = circleTeamId(athleteId);
   try {
     await teams.get({ teamId });
   } catch {
-    await teams.create({ teamId, name: `${displayName} — circle` });
+    await teams.create({ teamId, name: circleTeamName(athleteId) });
   }
   // The athlete's own membership is also repaired, not assumed.
   await addMember(teams, teamId, athleteId, CIRCLE_ROLES.athlete);

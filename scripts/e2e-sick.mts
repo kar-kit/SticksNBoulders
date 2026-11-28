@@ -83,7 +83,7 @@ const written: string[] = [];
 let failure: unknown = null;
 
 try {
-  await ensureCircle(teams, athlete.$id, "Sick Athlete");
+  await ensureCircle(teams, athlete.$id);
   await addCoachToCircle(teams, athlete.$id, coach.$id);
 
   const athleteDb = asUser((await users.createSession({ userId: athlete.$id })).secret);

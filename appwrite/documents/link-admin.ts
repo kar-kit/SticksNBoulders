@@ -209,7 +209,7 @@ export async function redeemInviteCode(
     // a coach to a team that does not exist throws team_not_found, and the
     // coach silently sees nothing. ensureCircle is idempotent; this costs one
     // lookup and removes the whole failure.
-    await ensureCircle(tables.teams, athleteId, await athleteName(tables, athleteId));
+    await ensureCircle(tables.teams, athleteId);
     await addCoachToCircle(tables.teams, athleteId, resolved.coachId);
   } catch {
     return { status: "linked-not-visible", coachId: resolved.coachId, coachName: resolved.coachName };
@@ -288,13 +288,8 @@ async function ensureVisible(tables: LinkTables, athleteId: string, coachId: str
   // null means the circle could not be read at all, which for a link that is
   // already recorded most likely means it was never created. Repairing it is
   // the point of redeeming a code you have already used.
-  await ensureCircle(tables.teams, athleteId, await athleteName(tables, athleteId)).catch(() => {});
+  await ensureCircle(tables.teams, athleteId).catch(() => {});
   await addCoachToCircle(tables.teams, athleteId, coachId).catch(() => {});
-}
-
-/** Only ever the team's display name, so an unnamed athlete still gets one. */
-async function athleteName(tables: LinkTables, athleteId: string): Promise<string> {
-  return (await tables.userName(athleteId).catch(() => "")) || "Athlete";
 }
 
 async function linksFor(

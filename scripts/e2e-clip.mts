@@ -79,7 +79,7 @@ const mint = async (userId: string, fileIds: string[]) => {
 };
 
 try {
-  await ensureCircle(teams, athlete.$id, "Clip Athlete");
+  await ensureCircle(teams, athlete.$id);
   await addCoachToCircle(teams, athlete.$id, coach.$id);
 
   const form = new FormData();
