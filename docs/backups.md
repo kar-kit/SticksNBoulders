@@ -106,6 +106,31 @@ file in memory.
 - **Project settings, API keys, OAuth credentials, SMTP config.** Console
   state, not project data.
 
+### Row ids longer than 36 characters
+
+`set_reviews` and `thread_reads` derive their row ids from the coach and the
+set (`<coach>_<set>`), which comes to more than 36 characters. Appwrite
+accepts those on create (docs/review-queue.md) but validates `cursorAfter` as
+a UID, at most 36 characters with no leading underscore, and refuses anything
+else with `general_query_invalid`. Until 2026-11-28 that crashed every dump
+of the live instance on the page after the first such row.
+
+So the dump pages by cursor while the last id of a page is one Appwrite will
+take, and by `Query.offset` (still ordered by `$id`, so both name the same
+next row) when it is not. The same applies to users, teams, bucket listings
+and the orphan sweep, which share the paging code. The count reconcile is
+unchanged: a short read still fails, never writes. Offset paging is not
+snapshot-isolated, so a row written before the offset mid-dump can be seen
+twice, which fails the run loudly; the next night's run will not race.
+
+A walk ends on an empty page, or on a short page once it holds the count the
+instance reported. A full page always asks again, because `total` can be
+capped, so a table of exactly 100 long ids takes one extra, empty, offset
+request.
+
+The restore replays these ids as they were dumped. It never pages the
+instance, so it has no cursor to refuse.
+
 ---
 
 ## 2. Schedule it
