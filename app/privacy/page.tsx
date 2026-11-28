@@ -165,7 +165,7 @@ const SECTIONS: LegalSection[] = [
           <LI>
             <Strong>The people who run the service.</Strong> The operator can reach all data in order to run, secure and
             support it. The operator has no standing access to athlete data through AI tools, and any developer access for
-            debugging is logged.
+            debugging is logged. <Gap>the access log ships before alpha, CODE-17</Gap>
           </LI>
         </UL>
         <P>
