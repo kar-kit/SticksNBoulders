@@ -155,7 +155,9 @@ export function appwriteDsarStore(client: Client, options: StoreOptions): DsarSt
 
     async membershipsOfUser(userId) {
       try {
-        return (await users.listMemberships({ userId })).memberships.map(toMembership);
+        // Appwrite lists 25 unless told otherwise; nobody here is in 100 teams.
+        const result = await users.listMemberships({ userId, queries: [Query.limit(100)] });
+        return result.memberships.map(toMembership);
       } catch (error) {
         if (notFound(error)) return [];
         throw error;
