@@ -115,6 +115,8 @@ import { POST as programRoute } from "../app/api/program/route";
 import { POST as referenceMaxRoute, DELETE as referenceMaxDeleteRoute } from "../app/api/reference-max/route";
 import { POST as rollupRoute } from "../app/api/rollup/route";
 import { POST as pushRoute } from "../app/api/push/route";
+import { POST as consentRoute } from "../app/api/consent/route";
+import { PRIVACY_VERSION, TERMS_VERSION } from "../lib/legal/versions";
 import { POST as tokenRoute } from "../app/api/tokens/route";
 import { GET as apiMeRoute } from "../app/api/v1/me/route";
 
@@ -655,6 +657,45 @@ try {
   if (typeof pushed.body.rowId === "string") targets.push_subscriptions = pushed.body.rowId;
   check("POST /api/push with no session is refused", (await callRoute(pushRoute as Handler, "/api/push", anon, pushBody("anon"))).status === 401);
 
+  // v28: A accepts the Terms through /api/consent, the only way a consent row
+  // gets written; the user is the JWT's. The route answers 404 unless
+  // NEXT_PUBLIC_CONSENT_FLOW is on, so it is on for this call only, as the
+  // allowlist is below.
+  const consentFlagBefore = process.env.NEXT_PUBLIC_CONSENT_FLOW;
+  process.env.NEXT_PUBLIC_CONSENT_FLOW = "on";
+  const acceptance = (extra: Record<string, unknown> = {}) => ({
+    source: "welcome",
+    consents: [
+      { kind: "age18", version: TERMS_VERSION, granted: true },
+      { kind: "terms", version: TERMS_VERSION, granted: true },
+      { kind: "privacy", version: PRIVACY_VERSION, granted: true },
+    ],
+    ...extra,
+  });
+  const consented = await callRoute(consentRoute as Handler, "/api/consent", A, acceptance());
+  check("POST /api/consent records A's acceptance (consents write)", consented.status === 200, JSON.stringify(consented.body));
+  const consentRow = (
+    await adminDb.listRows({
+      databaseId: D,
+      tableId: "consents",
+      queries: [Query.equal("user_id", A.id), Query.equal("kind", "terms"), Query.limit(1)],
+    })
+  ).rows[0];
+  if (consentRow) targets.consents = consentRow.$id;
+  check("POST /api/consent with no session is refused", (await callRoute(consentRoute as Handler, "/api/consent", anon, acceptance())).status === 401);
+  // A body naming A writes B's own rows, never A's: who comes from the token.
+  await callRoute(consentRoute as Handler, "/api/consent", B, acceptance({ user_id: A.id }));
+  const aTermsRows = await adminDb.listRows({
+    databaseId: D,
+    tableId: "consents",
+    queries: [Query.equal("user_id", A.id), Query.equal("kind", "terms"), Query.limit(10)],
+  });
+  check("POST /api/consent from B naming A in the body writes nothing of A's", aTermsRows.total === 1, `${aTermsRows.total} terms rows for A`);
+  const noAge = await callRoute(consentRoute as Handler, "/api/consent", B, { source: "welcome", consents: [{ kind: "terms", version: TERMS_VERSION, granted: true }] });
+  check("POST /api/consent refuses the Terms without 18+", noAge.status === 400, `${noAge.status} ${JSON.stringify(noAge.body)}`);
+  if (consentFlagBefore === undefined) delete process.env.NEXT_PUBLIC_CONSENT_FLOW;
+  else process.env.NEXT_PUBLIC_CONSENT_FLOW = consentFlagBefore;
+
   // F29: A's read API token, through /api/tokens, and one line of A's audit
   // trail, through /api/v1/me with that token. Both tables are server-only in
   // every direction, so the routes are the only way a row gets there. The
@@ -921,6 +962,9 @@ try {
     remember(`library:${actor}`, await forged(ruleFor("exercises:library"), actor, "exercises", ID.unique(), { name: `Forged Library ${tag}`, normalised_name: normaliseExerciseName(`Forged Library ${tag}`), is_global: true, owner_id: forgerId(actor), created_at: now() }, readableByEveryone(), `createRow with is_global true, ${EVERYONE}`));
     await forged(ruleFor("stats_rollups"), actor, "stats_rollups", ID.unique(), { athlete_id: A.id, exercise_id: targets.exercises, week_start: "2026-01-05T00:00:00.000Z", set_count: 1, volume_reps: 1, tonnage_kg: 999, best_e1rm_kg: 400, rebuilt_at: now() }, readableByEveryone(), `createRow with athlete_id A, ${EVERYONE}`);
     await forged(ruleFor("reference_maxes"), actor, "reference_maxes", ID.unique(), { athlete_id: A.id, exercise_id: targets.exercises, kind: "training", value_kg: 250, effective_from: now(), recorded_by: forgerId(actor), created_at: now() }, readableByEveryone(), `createRow with athlete_id A, ${EVERYONE}`);
+    // v28: a consent in A's name, or a withdrawal planted under A. Neither
+    // must land, A's own included: only the route writes evidence.
+    await forged(ruleFor("consents"), actor, "consents", ID.unique(), { user_id: A.id, kind: "health", version: TERMS_VERSION, granted: actor === "athlete", source: "settings", accepted_at: now() }, readableByEveryone(), `createRow recording a consent under A's user_id, ${EVERYONE}`);
     await forged(ruleFor("push_subscriptions"), actor, "push_subscriptions", ID.unique(), { user_id: A.id, endpoint: `https://fcm.googleapis.com/fcm/send/forged-${tag}`, endpoint_hash: `${tag}`.padEnd(64, "0").slice(0, 64), p256dh: `B${"A".repeat(86)}`, auth: "a".repeat(22), created_at: now() }, readableByEveryone(), `createRow registering a device under A's user_id, ${EVERYONE}`);
     // F29: a token row under A's owner_id is a token that reads A's training
     // (if its hash is one the forger knows); an audit row under A is a lie in
@@ -1218,6 +1262,9 @@ try {
       invite_codes: { coach_id: ID.unique() },
       // F27: re-pointing A's device is how a hijacker would read A's lock screen.
       push_subscriptions: { endpoint: `https://fcm.googleapis.com/fcm/send/hijacked-${n}` },
+      // v28: rewriting the version is how a hijacker would make A's acceptance
+      // say A agreed to wording A never saw.
+      consents: { version: `hijacked-${n}` },
       // F29: un-revoking or extending a token is how a hijacker keeps one alive;
       // rewriting a status is how they would launder the trail.
       api_tokens: { revoked_at: null, expires_at: new Date(Date.UTC(2099, 0, n)).toISOString() },
@@ -1640,6 +1687,7 @@ async function teardown() {
     coach_athlete_links: ["athlete_id", "coach_id"],
     invite_codes: ["coach_id"],
     push_subscriptions: ["user_id"],
+    consents: ["user_id"],
     api_tokens: ["owner_id"],
     api_requests: ["owner_id"],
     programs: ["athlete_id", "coach_id"],

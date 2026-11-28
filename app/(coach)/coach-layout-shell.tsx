@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { CoachShell, type CoachAthlete } from "@/components/shell/coach-shell";
 import { fetchAthleteNames } from "@/lib/auth/athletes";
 import { fetchProfile } from "@/lib/profile/profile-store";
@@ -31,6 +31,10 @@ import { browserAppwrite } from "@/appwrite/browser-client";
  * Mounting it records coach as the side in use, whether the coach arrived by
  * the switch or by a link (last-used wins; lib/auth/mode.ts).
  */
+/** As in app/(athlete)/providers.tsx: folded away at build time with the flag unset. */
+const ConsentGate =
+  process.env.NEXT_PUBLIC_CONSENT_FLOW === "on" ? lazy(() => import("@/components/consent/consent-gate")) : null;
+
 export function CoachLayoutShell({ children }: { children: React.ReactNode }) {
   const { state } = useSession();
   useRecordMode("coach");
@@ -103,6 +107,11 @@ export function CoachLayoutShell({ children }: { children: React.ReactNode }) {
     <CoachRepliesProvider coachId={coachId} athleteIds={athleteIds}>
       <ShellWithReplies athletes={rail} reviewCount={badge} linked={linkedNow.size > 0}>
         {children}
+        {ConsentGate && coachId ? (
+          <Suspense fallback={null}>
+            <ConsentGate userId={coachId} />
+          </Suspense>
+        ) : null}
       </ShellWithReplies>
     </CoachRepliesProvider>
   );

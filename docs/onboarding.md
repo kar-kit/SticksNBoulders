@@ -102,6 +102,18 @@ failed upload can never stand between someone and the app. The session learns
 the saved mode only when they leave the step, so the "already answered"
 redirect cannot fire halfway through it.
 
+## Consent first, behind a flag (28 Nov 2026)
+
+With `NEXT_PUBLIC_CONSENT_FLOW=on`, `/welcome` asks three things before the
+coach-or-athlete question: 18+ and the Terms with the Privacy Policy
+(required), health information (optional, unticked, skippable), and the
+private-alpha notice. Every sign-in route already passes through the root and
+so through `/welcome` for a new account, which is why the steps live there and
+nowhere else. Accounts that predate the flag never see `/welcome` again; they
+get the re-consent screen in the athlete and coach layouts instead, which
+never shows offline. With the flag unset this screen is exactly as described
+above. See docs/consent.md.
+
 ## Fixed on the way past
 
 `ensureMyProfile` could not create a profile for an account with no circle
@@ -125,3 +137,4 @@ the account, so signing back in, on any device, restores it.
 | `lib/auth/welcome.ts`, `welcome-store.ts` | Reading the form; what submitting writes |
 | `lib/auth/session-context.tsx` | Mode on the session, `recordMode`, `useRecordMode` |
 | `app/welcome/` | The screen, and the flow test that crosses it |
+| `components/consent/welcome-consent.tsx` | The consent steps in front of it, flag on only (docs/consent.md) |

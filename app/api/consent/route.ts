@@ -1,0 +1,102 @@
+import { ID } from "node-appwrite";
+import { NextResponse } from "next/server";
+import { serverAppwriteConfig } from "@/appwrite/env";
+import { createServerClient } from "@/appwrite/server-client";
+// By path, not through the barrel: this module constructs the server SDK.
+import { adminConsentTables, saveConsents } from "@/appwrite/documents/consent-admin";
+import { createRateLimiter } from "@/lib/auth/rate-limit";
+import { consentFlowOn } from "@/lib/legal/flag";
+import { callerFrom } from "../push/caller";
+
+/**
+ * Records consent evidence (schema v28, docs/consent.md).
+ *
+ *   POST { source, consents: [{ kind, version, granted }] }
+ *
+ * The user is whoever the JWT says, never an id from the body. Kind and
+ * version are checked against lib/legal/versions.ts here, not trusted from
+ * the screen; `accepted_at` is the server's clock. A repeated identical grant
+ * writes nothing and answers the same state, so a retry on gym wifi is safe.
+ *
+ * Reads do not come through here: each row is stamped readable by its owner,
+ * so the gate and Me read their own rows straight from Appwrite.
+ *
+ * 404 while NEXT_PUBLIC_CONSENT_FLOW is off, so with the flag unset this path
+ * answers exactly as it did before it existed.
+ *
+ * Rate limited per user and per address. Nothing here is guessable, but every
+ * accepted request is a row kept for years, and an unbounded loop of
+ * grant/withdraw would fill the table with noise the evidence has to be read
+ * through. One person needs a handful of writes, ever.
+ */
+
+export const runtime = "nodejs";
+
+const byUser = createRateLimiter({ limit: 20, windowMs: 10 * 60_000 });
+const byIp = createRateLimiter({ limit: 60, windowMs: 60_000 });
+
+const NO_STORE = { "Cache-Control": "no-store" };
+
+function callerKey(request: Request): string {
+  const forwarded = request.headers.get("x-forwarded-for");
+  return forwarded?.split(",")[0]?.trim() || request.headers.get("x-real-ip") || "unknown";
+}
+
+/**
+ * Every other method answers 404, flag on or off. Without these, Next would
+ * answer a GET with 405 and an OPTIONS with 204 just because the file exists,
+ * and with the flag unset this path must answer as it did before it existed.
+ * A bare 404 with no body, as app/api/request-access does.
+ */
+const absent = () => new NextResponse(null, { status: 404 });
+export { absent as GET, absent as PUT, absent as PATCH, absent as DELETE, absent as OPTIONS };
+
+export async function POST(request: Request) {
+  if (!consentFlowOn()) return absent();
+
+  const callerId = await callerFrom(request);
+  if (!callerId) return NextResponse.json({ error: "unauthenticated" }, { status: 401 });
+
+  for (const [limiter, key] of [
+    [byUser, callerId],
+    [byIp, callerKey(request)],
+  ] as const) {
+    const verdict = limiter.check(key);
+    if (!verdict.allowed) {
+      return NextResponse.json(
+        { error: "too-many-requests" },
+        { status: 429, headers: { "Retry-After": String(verdict.retryAfterSeconds) } },
+      );
+    }
+  }
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: "bad-request" }, { status: 400 });
+  }
+
+  const config = serverAppwriteConfig();
+  try {
+    const result = await saveConsents(
+      {
+        tables: adminConsentTables(createServerClient(config)),
+        databaseId: config.databaseId,
+        callerId,
+        now: () => new Date(),
+        newId: () => ID.unique(),
+      },
+      body,
+    );
+    if (result.status === "invalid") {
+      return NextResponse.json({ error: "invalid", reason: result.reason }, { status: 400 });
+    }
+    return NextResponse.json(result, { headers: NO_STORE });
+  } catch (error) {
+    // Logged rather than swallowed: a consent that silently failed to record
+    // looks, to the person, exactly like one that worked.
+    console.error("[consent] could not record", error);
+    return NextResponse.json({ error: "failed" }, { status: 500 });
+  }
+}

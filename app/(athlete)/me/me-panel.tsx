@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CoachLink } from "@/components/coach/coach-link";
 import { TrainingSettings } from "@/components/profile/training-settings";
@@ -34,6 +34,10 @@ import { hasUnsynced } from "@/lib/offline/client";
  * The blueprint's remaining rows belong elsewhere on purpose. Bodyweight is
  * Order 36. The coach-side BILLING section waits for something to bill.
  */
+/** Me, Privacy (docs/consent.md). Folded away at build time with NEXT_PUBLIC_CONSENT_FLOW unset. */
+const PrivacySettings =
+  process.env.NEXT_PUBLIC_CONSENT_FLOW === "on" ? lazy(() => import("@/components/consent/privacy-settings")) : null;
+
 export function MePanel() {
   const router = useRouter();
   const { state, refresh } = useSession();
@@ -85,6 +89,12 @@ export function MePanel() {
       {canCoach(state.prefs, state.coach.isCoach) ? <NotificationSettings userId={state.user.id} /> : null}
 
       <ExportLog athleteId={state.user.id} athleteName={state.user.name} audience="athlete" />
+
+      {PrivacySettings ? (
+        <Suspense fallback={null}>
+          <PrivacySettings userId={state.user.id} />
+        </Suspense>
+      ) : null}
 
       {/* F29. Read API tokens, for the user ids on API_TOKEN_USER_IDS only;
           the row asks the server and stays hidden for everyone else. */}

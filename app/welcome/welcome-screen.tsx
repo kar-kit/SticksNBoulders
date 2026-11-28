@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { PhotoSettings } from "@/components/profile/photo-settings";
@@ -30,6 +30,15 @@ import { fetchProfile } from "@/lib/profile/profile-store";
  * so a failed upload or a declined camera can never stand between someone and
  * the app.
  */
+
+/**
+ * With NEXT_PUBLIC_CONSENT_FLOW "on", 18+ and the Terms, health information
+ * and the alpha notice come first (docs/consent.md). The condition is written
+ * out so the bundler folds it: with the flag unset this screen is exactly
+ * what it was, and the steps are never loaded.
+ */
+const WelcomeConsent =
+  process.env.NEXT_PUBLIC_CONSENT_FLOW === "on" ? lazy(() => import("@/components/consent/welcome-consent")) : null;
 
 const CHOICES: { mode: Mode; title: string; body: string }[] = [
   {
@@ -61,6 +70,7 @@ export function WelcomeScreen() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [photoFor, setPhotoFor] = useState<{ mode: Mode; name: string } | null>(null);
+  const [consented, setConsented] = useState(WelcomeConsent === null);
   const saved = useRef(false);
 
   const userId = user?.id ?? null;
@@ -87,6 +97,14 @@ export function WelcomeScreen() {
   }, [userId]);
 
   if (!user || savedMode) return <div className="min-h-dvh bg-background" aria-busy="true" />;
+
+  if (WelcomeConsent && !consented) {
+    return (
+      <Suspense fallback={<div className="min-h-dvh bg-background" aria-busy="true" />}>
+        <WelcomeConsent userId={user.id} onDone={() => setConsented(true)} />
+      </Suspense>
+    );
+  }
 
   const initial = startedFrom ?? prefill;
   const name = typed ?? initial;

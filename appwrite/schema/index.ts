@@ -29,7 +29,7 @@ export const DATABASE_ID = "sticksnboulders";
 export const schema: DatabaseSpec = {
   id: DATABASE_ID,
   name: "SticksNBoulders",
-  version: 27,
+  version: 28,
   tables: [
     {
       id: "profiles",
@@ -887,6 +887,42 @@ export const schema: DatabaseSpec = {
         // finished before a given day". Newest end first.
         { key: "idx_athlete_ends", type: "key", columns: ["athlete_id", "ends_on"], orders: ["asc", "desc"] },
         { key: "idx_client_sick_id", type: "unique", columns: ["client_sick_id"] },
+      ],
+    },
+
+    // v28 (GDPR consent evidence). One table, appended last and self-contained
+    // like v25 to v27: nothing above changed for it, so applying it rewrites no
+    // existing row.
+    {
+      id: "consents",
+      name: "Consents",
+      purpose:
+        "UK GDPR consent evidence: one row per thing a user agreed to or withdrew -- the Terms, having read the Privacy Policy, being 18 or over, and the separate, withdrawable consent to health data. Append-only: a withdrawal is a new row with granted false, never an edit, so the history is the evidence and the current state is the latest row per kind. Written only by POST /api/consent with the API key, user from the JWT; read by its owner alone, never by a coach (docs/consent.md).",
+      rowSecurity: true,
+      // Server-only, like push_subscriptions: a session that could create a
+      // row here could record a consent in somebody else's name, or plant a
+      // withdrawal. Nobody updates or deletes, the owner included.
+      permissions: [],
+      columns: [
+        { key: "user_id", type: "string", size: 36, required: true },
+        // lib/legal/versions.ts CONSENT_KINDS. An enum, so the database refuses
+        // a kind the app does not know as well as the route does.
+        { key: "kind", type: "enum", elements: ["terms", "privacy", "age18", "health"], required: true },
+        // The ISO date of the wording agreed to (lib/legal/versions.ts). 32 is
+        // headroom over "2026-11-28"; the route only ever writes a current one.
+        { key: "version", type: "string", size: 32, required: true },
+        // false is a withdrawal. Required with no default: a consent whose
+        // answer was implied rather than written is not evidence of anything.
+        { key: "granted", type: "boolean", required: true },
+        // Which screen asked: the first run, the re-consent screen after a
+        // version bump, or the switch on Me.
+        { key: "source", type: "enum", elements: ["welcome", "reconsent", "settings"], required: true },
+        // Stamped by the server, never taken from the browser.
+        { key: "accepted_at", type: "datetime", required: true },
+      ],
+      indexes: [
+        // "What has this user agreed to?" -- the gate, Me and the route.
+        { key: "idx_user", type: "key", columns: ["user_id"] },
       ],
     },
   ],

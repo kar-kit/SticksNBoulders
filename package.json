@@ -69,6 +69,7 @@
     "e2e:replies": "tsx --env-file-if-exists=.env.local --env-file-if-exists=.local.env scripts/e2e-run.mts scripts/e2e-replies.mts",
     "e2e:sick": "tsx --env-file-if-exists=.env.local --env-file-if-exists=.local.env scripts/e2e-run.mts scripts/e2e-sick.mts",
     "e2e:api": "tsx --env-file-if-exists=.env.local --env-file-if-exists=.local.env scripts/e2e-run.mts scripts/e2e-api.mts",
+    "e2e:consent": "tsx --env-file-if-exists=.env.local --env-file-if-exists=.local.env scripts/e2e-run.mts scripts/e2e-consent.mts",
     "perf:coach-editor": "tsx --env-file-if-exists=.env.local --env-file-if-exists=.local.env scripts/e2e-run.mts scripts/perf-coach-editor.mts"
   },
   "dependencies": {

@@ -19,6 +19,7 @@ import { serverAppwriteConfig } from "../appwrite/env";
 import { dedupeSdkWarnings } from "../appwrite/dedupe-sdk-warning";
 import { circleTeamId, CIRCLE_ROLES } from "../appwrite/documents/circle";
 import {
+  consentPermissions,
   exercisePermissions,
   invitePermissions,
   linkPermissions,
@@ -209,6 +210,33 @@ check(
   (await samDb.listRows({ databaseId: db, tableId: "reference_maxes" })).total === 0,
 );
 
+console.log("\nConsents (v28)");
+/**
+ * Consent evidence: read by its owner alone, written by nobody from a session.
+ * Ruairi coaches Joey at this point and still must not read whether Joey
+ * agreed to health data. Written here with the key, as POST /api/consent does.
+ */
+const consentData = (userId: string, kind: string, granted: boolean) => ({
+  user_id: userId,
+  kind,
+  version: "2026-11-28",
+  granted,
+  source: "welcome",
+  accepted_at: new Date().toISOString(),
+});
+const joeyConsent = await adminDb.createRow<Models.DefaultRow>({
+  databaseId: db, tableId: "consents", rowId: ID.unique(),
+  data: consentData(joey.$id, "health", true),
+  permissions: consentPermissions({ userId: joey.$id }),
+});
+check("Joey reads his own consent row", await canRead(joeyDb, "consents", joeyConsent.$id));
+check("his coach cannot, though he is linked", !(await canRead(ruairiDb, "consents", joeyConsent.$id)));
+check("nor can Sam", !(await canRead(samDb, "consents", joeyConsent.$id)));
+check(
+  "and nobody else can list the table to find it",
+  (await ruairiDb.listRows({ databaseId: db, tableId: "consents" })).total === 0,
+);
+
 console.log("\nSet videos");
 /**
  * Files, not rows. The rest of this probe checks table permissions; a clip is
@@ -324,6 +352,29 @@ await cannot("Joey cannot grant himself a coach link", () =>
   }),
 );
 
+await cannot("Joey cannot record a consent from the browser, even his own", () =>
+  joeyDb.createRow<Models.DefaultRow>({
+    databaseId: db, tableId: "consents", rowId: ID.unique(),
+    data: consentData(joey.$id, "terms", true),
+    permissions: consentPermissions({ userId: joey.$id }),
+  }),
+);
+await cannot("so Louis cannot plant a withdrawal in Joey's name", () =>
+  louisDb.createRow<Models.DefaultRow>({
+    databaseId: db, tableId: "consents", rowId: ID.unique(),
+    data: consentData(joey.$id, "health", false),
+    permissions: exercisePermissions({ athleteId: louis.$id, isGlobal: true }),
+  }),
+);
+await cannot("nobody can edit a consent in place, Joey included: the table is append-only", () =>
+  joeyDb.updateRow<Models.DefaultRow>({
+    databaseId: db, tableId: "consents", rowId: joeyConsent.$id, data: { granted: false },
+  }),
+);
+await cannot("nor delete one", () =>
+  joeyDb.deleteRow({ databaseId: db, tableId: "consents", rowId: joeyConsent.$id }),
+);
+
 console.log("\nRevocation");
 await teams.deleteMembership({ teamId: joeyCircle.$id, membershipId: ruairiMembership.$id });
 check("a revoked coach loses access to everything at once", !(await canRead(ruairiDb, "sets", oldSet.$id)));
@@ -347,6 +398,15 @@ for (const row of [globalEx, customEx]) {
 await adminDb.deleteRow({ databaseId: db, tableId: "invite_codes", rowId: inviteCode });
 for (const row of [coachMax, athleteMax]) {
   await adminDb.deleteRow({ databaseId: db, tableId: "reference_maxes", rowId: row.$id });
+}
+// Only the probe's own consent rows, by its own users' ids.
+const probeConsents = await adminDb.listRows({
+  databaseId: db,
+  tableId: "consents",
+  queries: [Query.equal("user_id", [joey.$id, ruairi.$id, sam.$id, louis.$id]), Query.limit(100)],
+});
+for (const row of probeConsents.rows) {
+  await adminDb.deleteRow({ databaseId: db, tableId: "consents", rowId: row.$id });
 }
 // Only the probe's own links. Unscoped, this deleted every coach link on the
 // instance -- every real athlete's coach, on a shared dev instance.

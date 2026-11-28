@@ -1,5 +1,6 @@
 import { POLICIES } from "../documents/policy";
 import { contentProblem, expectedStamp } from "../documents/provenance";
+import { isConsentKind, isConsentSource } from "../../lib/legal/versions";
 
 /**
  * The permission audit's expectations: for every table and bucket, which of
@@ -334,6 +335,29 @@ export const RULES: readonly ResourceRule[] = [
     allow: serverOnly(nobody),
     ownerColumn: "owner_id",
     notes: "Written only by /api/v1 with the API key. A session that could delete here could erase its own reads.",
+  },
+  {
+    key: "consents",
+    kind: "table",
+    resource: "consents",
+    target: "A's acceptance of the Terms, recorded through POST /api/consent (schema v28)",
+    // A's alone. Never the coach: whether A agreed to health data, or when,
+    // is A's business, and nothing the coach sees reads it.
+    allow: serverOnly(owner),
+    ownerColumn: "user_id",
+    // The two enums Appwrite already polices, checked again so a row written
+    // by a script or a future column change cannot slip an unknown kind in.
+    invariant: (row) =>
+      !isConsentKind(row.kind)
+        ? `kind is ${JSON.stringify(row.kind)}`
+        : !isConsentSource(row.source)
+          ? `source is ${JSON.stringify(row.source)}`
+          : typeof row.granted !== "boolean"
+            ? `granted is ${JSON.stringify(row.granted)}`
+            : null,
+    notes:
+      "Server-only and append-only, the owner included: a session that could create a row here could record a " +
+      "consent in A's name; one that could update or delete could rewrite the evidence. The route takes the user from the JWT.",
   },
   programTable("programs", "the program A's coach wrote for A, via /api/program"),
   programTable("program_blocks", "a block of that program"),

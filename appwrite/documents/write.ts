@@ -16,6 +16,8 @@ import {
 import { PUSH_LABEL_MAX, PUSH_TABLE, isP256dh, isPushAuth, isPushEndpoint, type PushPrefs } from "./push";
 import { REACTION_EMOJIS } from "./reaction";
 import { isDayKey, normaliseSickNote, sickRangeProblem } from "./sick";
+import { CONSENT_TABLE } from "./consent";
+import { CURRENT_VERSIONS, isConsentKind, isConsentSource, type ConsentKind, type ConsentSource } from "@/lib/legal/versions";
 import {
   bodyweightPermissions,
   exercisePermissions,
@@ -25,6 +27,7 @@ import {
   pushSubscriptionPermissions,
   apiRequestPermissions,
   apiTokenPermissions,
+  consentPermissions,
   commentPermissions,
   reactionPermissions,
   referenceMaxPermissions,
@@ -1908,6 +1911,44 @@ export async function recordApiRequest(deps: WriteDeps, input: RecordApiRequestI
       at: iso(deps.now()),
     },
     permissions: apiRequestPermissions({ ownerId: input.ownerId }),
+  });
+}
+
+/* -------------------------------------------------------------------------
+ * Consent evidence (schema v28)
+ *
+ * Server-only and append-only: this is the one function that writes the
+ * table, it only ever creates, and it runs with the API key behind
+ * /api/consent. The user is the caller the route resolved from the JWT. The
+ * version must be the one in force today (lib/legal/versions.ts), and the
+ * time is the server's: evidence whose date the browser chose is not evidence.
+ * ---------------------------------------------------------------------- */
+
+export interface RecordConsentInput {
+  kind: ConsentKind;
+  version: string;
+  granted: boolean;
+  source: ConsentSource;
+}
+
+export async function recordConsent(deps: WriteDeps, actor: Actor, input: RecordConsentInput) {
+  if (!isConsentKind(input.kind)) throw new Error("consent: unknown kind");
+  if (!isConsentSource(input.source)) throw new Error("consent: unknown source");
+  if (input.version !== CURRENT_VERSIONS[input.kind]) throw new Error("consent: not the current version");
+  if (typeof input.granted !== "boolean") throw new Error("consent: granted must be a boolean");
+  return deps.writer.createRow({
+    databaseId: deps.databaseId,
+    tableId: CONSENT_TABLE,
+    rowId: deps.newId(),
+    data: {
+      user_id: actor.userId,
+      kind: input.kind,
+      version: input.version,
+      granted: input.granted,
+      source: input.source,
+      accepted_at: iso(deps.now()),
+    },
+    permissions: consentPermissions({ userId: actor.userId }),
   });
 }
 

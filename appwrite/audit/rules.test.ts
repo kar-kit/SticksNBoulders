@@ -94,6 +94,16 @@ describe("the audit's rules", () => {
     expect(tokens.invariant!({ scope: "write" })).toMatch(/scope/);
   });
 
+  it("expects consent rows to be read by A alone and written by no session, A included (v28)", () => {
+    const rule = RULES.find((r) => r.key === "consents")!;
+    expect(rule.allow).toEqual({ read: ["athlete"], create: [], update: [], delete: [] });
+    expect(rule.ownerColumn).toBe("user_id");
+    expect(rule.invariant!({ kind: "health", source: "settings", granted: false })).toBeNull();
+    expect(rule.invariant!({ kind: "marketing", source: "settings", granted: true })).toMatch(/kind/);
+    expect(rule.invariant!({ kind: "terms", source: "admin", granted: true })).toMatch(/source/);
+    expect(rule.invariant!({ kind: "terms", source: "welcome", granted: "yes" })).toMatch(/granted/);
+  });
+
   it("checks the one column a coach may change on a link after linking", () => {
     const rule = RULES.find((r) => r.key === "coach_athlete_links")!;
     expect(rule.invariant!({ suggestions_mode: "direct" })).toBeNull();

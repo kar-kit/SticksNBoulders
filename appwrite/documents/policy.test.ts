@@ -10,6 +10,7 @@ import {
   programPermissions,
   profilePermissions,
   commentPermissions,
+  consentPermissions,
   reactionPermissions,
   referenceMaxPermissions,
   reviewPermissions,
@@ -392,6 +393,7 @@ describe("policy hygiene", () => {
       "bodyweight_entries",
       "coach_athlete_links",
       "comment_reactions",
+      "consents",
       "exercises",
       "invite_codes",
       "prescriptions",
@@ -556,5 +558,26 @@ describe("a program row", () => {
       expect(SERVER_ONLY_TABLES).toContain(table);
       expect(USER_WRITABLE_TABLES).not.toContain(table as never);
     }
+  });
+});
+
+describe("consent evidence (v28)", () => {
+  it("is read by its owner alone: no coach, no circle, nobody signed in", () => {
+    expect(consentPermissions({ userId: ATHLETE })).toEqual([`read("user:${ATHLETE}")`]);
+    expect(POLICIES.consents).toBe(consentPermissions);
+    const stamp = consentPermissions({ userId: ATHLETE }).join(" ");
+    expect(stamp).not.toContain("team:");
+    expect(stamp).not.toContain(COACH);
+    expect(stamp).not.toContain('"users"');
+  });
+
+  it("grants no update or delete to anyone, so the history cannot be rewritten from a session", () => {
+    expect(consentPermissions({ userId: ATHLETE }).every((p) => p.startsWith("read("))).toBe(true);
+  });
+
+  it("is server-only, and refuses a row with no owner", () => {
+    expect(SERVER_ONLY_TABLES).toContain("consents");
+    expect(USER_WRITABLE_TABLES).not.toContain("consents" as never);
+    expect(() => consentPermissions({ userId: "" })).toThrow(/userId/);
   });
 });
