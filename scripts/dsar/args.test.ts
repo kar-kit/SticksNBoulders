@@ -55,6 +55,10 @@ describe("operator log", () => {
     expect(subjectHash("user123")).not.toContain("user123");
   });
 
+  it("matches the node one-liner in docs/dsar-runbook.md, so a restore can be re-checked without the repo", () => {
+    expect(subjectHash("user123")).toBe("sha256:c0bca8e0b77d116024f0f7f66698aacc4c90ac87329d062a9f16a7c66b035007");
+  });
+
   it("refuses a line carrying the raw id or an email", () => {
     expect(() => assertNoPersonalData(line({ flags: ["user123"] }), "user123")).toThrow(/raw user id/);
     expect(() => assertNoPersonalData(line({ flags: ["a@b.test"] }), "user123")).toThrow(/email/);
