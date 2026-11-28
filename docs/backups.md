@@ -59,6 +59,20 @@ deleted from Appwrite therefore stays recoverable for the retention window
 and then goes. If a kept dump's `files.json` cannot be read, no clips are
 pruned at all.
 
+A clip download is aborted after 60s without a byte
+(`SNB_BACKUP_IDLE_TIMEOUT_MS` overrides it) and retried up to five times with
+backoff on a stall, a dropped connection or a 5xx, resuming with a `Range`
+request where the server allows it. A run that dies part-way does not cost the
+next one its clips: a whole copy already under `files/` at the size Appwrite
+reports is adopted and hashed from disk, and one of the wrong size is fetched
+again.
+
+When the tool runs on the Appwrite host itself, point
+`NEXT_PUBLIC_APPWRITE_ENDPOINT` at the local Traefik port (for example
+`http://127.0.0.1:85/v1`) rather than the public hostname. That keeps clip
+downloads off Cloudflare, which cuts any response at 100 seconds and returned
+HTTP 524 on clips of 120MB and more.
+
 ### What it holds, and why each part is load-bearing
 
 - **Rows with `$permissions`.** Under Appwrite the permissions *are* the access
@@ -141,8 +155,8 @@ A nightly dump, keeping a fortnight. As the user that owns the checkout:
 15 3 * * *  cd /path/to/SticksNBoulders && /usr/bin/npm run appwrite:backup -- --keep 14 >> /var/log/snb-backup.log 2>&1
 ```
 
-The script exits non-zero if the dump is short, a clip comes back short
-twice, the dump fails its own validation, or the offsite copy fails — so a
+The script exits non-zero if the dump is short, a clip is still not whole
+after six attempts, the dump fails its own validation, or the offsite copy fails, so a
 cron mail or a log check is enough to notice.
 
 ---
