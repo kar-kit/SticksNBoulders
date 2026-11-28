@@ -1,5 +1,14 @@
 import { createHash } from "node:crypto";
-import { dumpBuckets, isComplete, listBucket, type BlobStore, type BucketSource, type SourceFile } from "./bucket";
+import {
+  APPWRITE_ID,
+  dumpBuckets,
+  isComplete,
+  listBucket,
+  type BlobStore,
+  type BucketSource,
+  type SourceFile,
+} from "./bucket";
+import type { PageStart } from "./dump";
 import type { BackupFile } from "./types";
 
 const clip = (id: string, overrides: Partial<SourceFile> = {}): SourceFile => ({
@@ -30,16 +39,26 @@ async function* bodyOf(bytes: Uint8Array) {
 function fakeBucket(
   files: SourceFile[],
   options: { cap?: number; content?: Record<string, Uint8Array>; short?: Record<string, number>; gone?: string[] } = {},
-): BucketSource & { downloads: string[] } {
+): BucketSource & { downloads: string[]; starts: PageStart[] } {
   const cap = options.cap ?? 100;
   const downloads: string[] = [];
+  const starts: PageStart[] = [];
   const short = { ...options.short };
   return {
     downloads,
+    starts,
     bucketIds: () => ["set_videos"],
-    async filePage(_bucketId, cursor) {
-      const start = cursor ? files.findIndex((f) => f.$id === cursor) + 1 : 0;
-      return { total: files.length, files: files.slice(start, start + cap) };
+    async filePage(_bucketId, start) {
+      let from = 0;
+      if (start && "cursorAfter" in start) {
+        // Appwrite validates a cursor as a UID and refuses anything else.
+        if (!APPWRITE_ID.test(start.cursorAfter)) throw new Error("Invalid cursor (general_query_invalid)");
+        from = files.findIndex((f) => f.$id === start.cursorAfter) + 1;
+      } else if (start && "offset" in start) {
+        from = start.offset;
+      }
+      starts.push(start);
+      return { total: files.length, files: files.slice(from, from + cap) };
     },
     async download(_bucketId, fileId) {
       downloads.push(fileId);
@@ -79,6 +98,28 @@ describe("listing a bucket", () => {
   it("pages past the server's cap", async () => {
     const files = Array.from({ length: 23 }, (_, i) => clip(`c${String(i).padStart(2, "0")}`));
     expect(await listBucket(fakeBucket(files, { cap: 5 }), "set_videos")).toHaveLength(23);
+  });
+
+  it("lists past a file id Appwrite will not take as a cursor, by offset", async () => {
+    const long = (i: number) => `${"f".repeat(20)}_${String(i).padStart(23, "0")}`;
+    const files = Array.from({ length: 150 }, (_, i) => clip(long(i)));
+    const source = fakeBucket(files);
+
+    expect(await listBucket(source, "set_videos")).toHaveLength(150);
+    expect(source.starts).toEqual([null, { offset: 100 }]);
+  });
+
+  it("keeps the cursor for ordinary file ids, and asks nothing more after a short last page", async () => {
+    const files = Array.from({ length: 150 }, (_, i) => clip(`c${String(i).padStart(3, "0")}`));
+    const source = fakeBucket(files);
+
+    expect(await listBucket(source, "set_videos")).toHaveLength(150);
+    expect(source.starts).toEqual([null, { cursorAfter: "c099" }]);
+  });
+
+  it("still refuses to make a path of a file id that is not an Appwrite id", async () => {
+    const long = `${"f".repeat(20)}_${"0".repeat(23)}`;
+    await expect(dumpBuckets(fakeBucket([clip(long)]), memoryStore(), none)).rejects.toThrow(/not an Appwrite id/);
   });
 
   it("refuses a short listing, because the sweep would read it as orphans", async () => {

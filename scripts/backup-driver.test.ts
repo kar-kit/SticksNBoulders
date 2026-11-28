@@ -114,9 +114,9 @@ describe("appwriteSource (dump)", () => {
     teams.list.mockResolvedValue({ total: 0, teams: [] });
 
     await source.rowPage("sets", null, 100);
-    await source.rowPage("sets", "r100", 100);
-    await source.userPage("u100", 50);
-    await source.teamPage("t100", 50);
+    await source.rowPage("sets", { cursorAfter: "r100" }, 100);
+    await source.userPage({ cursorAfter: "u100" }, 50);
+    await source.teamPage({ cursorAfter: "t100" }, 50);
 
     const [first, second] = db.listRows.mock.calls.map((c) => c[0]);
     expect(first.ttl).toBe(0);
@@ -128,6 +128,38 @@ describe("appwriteSource (dump)", () => {
     expect(parsed(second.queries)).toContainEqual({ method: "cursorAfter", values: ["r100"] });
     expect(parsed(users.list.mock.calls[0][0].queries)).toContainEqual({ method: "cursorAfter", values: ["u100"] });
     expect(parsed(teams.list.mock.calls[0][0].queries)).toContainEqual({ method: "cursorAfter", values: ["t100"] });
+  });
+
+  it("asks for a position with Query.offset, still ordered by $id", async () => {
+    const { db, users, teams, source } = fakes();
+    db.listRows.mockResolvedValue({ total: 0, rows: [] });
+    users.list.mockResolvedValue({ total: 0, users: [] });
+    teams.list.mockResolvedValue({ total: 0, teams: [] });
+
+    await source.rowPage("set_reviews", { offset: 100 }, 100);
+    await source.userPage({ offset: 200 }, 100);
+    await source.teamPage({ offset: 300 }, 100);
+
+    const rowQueries = parsed(db.listRows.mock.calls[0][0].queries);
+    expect(rowQueries).toEqual([
+      { method: "orderAsc", attribute: "$id" },
+      { method: "limit", values: [100] },
+      { method: "offset", values: [100] },
+    ]);
+    expect(rowQueries.some((q) => q.method === "cursorAfter")).toBe(false);
+    expect(parsed(users.list.mock.calls[0][0].queries)).toContainEqual({ method: "offset", values: [200] });
+    expect(parsed(teams.list.mock.calls[0][0].queries)).toContainEqual({ method: "offset", values: [300] });
+  });
+
+  it.each([
+    ["44 characters", `${"c".repeat(20)}_${"0".repeat(23)}`],
+    ["a leading underscore", "_r0001"],
+  ])("refuses a cursor of %s before it reaches Appwrite", async (_label, id) => {
+    const { db, source } = fakes();
+    db.listRows.mockResolvedValue({ total: 0, rows: [] });
+
+    await expect(source.rowPage("set_reviews", { cursorAfter: id }, 100)).rejects.toThrow(/not an id Appwrite accepts as a cursor/);
+    expect(db.listRows).not.toHaveBeenCalled();
   });
 
   it("dumps a blocked user as blocked, with providers and no credentials", async () => {
