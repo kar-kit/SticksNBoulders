@@ -191,13 +191,46 @@ describe("the blob store on disk", () => {
     expect(await store.size("set_videos", "clipA")).toBe(BYTES.length);
   });
 
-  it("keeps nothing from a short copy, not even the partial file", async () => {
+  it("keeps a short copy only as a partial, never under its own name, and resumes it", async () => {
     const store = diskBlobStore(join(dir, "files"));
-    const result = await store.put("set_videos", "clipA", bodyOf(BYTES), BYTES.length + 1);
+    const result = await store.put("set_videos", "clipA", bodyOf(BYTES.slice(0, 2)), BYTES.length);
+
+    expect(result).toEqual({ ok: false, bytes: 2 });
+    expect(await store.size("set_videos", "clipA")).toBeNull();
+    expect(await store.partialSize("set_videos", "clipA")).toBe(2);
+
+    const resumed = await store.put("set_videos", "clipA", bodyOf(BYTES.slice(2)), BYTES.length, { append: true });
+    expect(resumed).toEqual({ ok: true, sha256: sha(BYTES) });
+    expect(new Uint8Array(await readFile(join(dir, "files", "set_videos", "clipA")))).toEqual(BYTES);
+    expect(await store.partialSize("set_videos", "clipA")).toBe(0);
+  });
+
+  it("discards an over-long copy entirely", async () => {
+    const store = diskBlobStore(join(dir, "files"));
+    const result = await store.put("set_videos", "clipA", bodyOf(BYTES), BYTES.length - 1);
 
     expect(result).toEqual({ ok: false, bytes: BYTES.length });
     expect(await store.size("set_videos", "clipA")).toBeNull();
     await expect(readFile(join(dir, "files", "set_videos", "clipA.partial"))).rejects.toThrow();
+  });
+
+  it("keeps what arrived when the body fails part-way", async () => {
+    const store = diskBlobStore(join(dir, "files"));
+    async function* stalls() {
+      yield BYTES.slice(0, 3);
+      throw new Error("idle");
+    }
+    await expect(store.put("set_videos", "clipA", stalls(), BYTES.length)).rejects.toThrow("idle");
+    expect(await store.size("set_videos", "clipA")).toBeNull();
+    expect(await store.partialSize("set_videos", "clipA")).toBe(3);
+  });
+
+  it("hashes and removes a stored copy", async () => {
+    const store = diskBlobStore(join(dir, "files"));
+    await store.put("set_videos", "clipA", bodyOf(BYTES), BYTES.length);
+    expect(await store.hash("set_videos", "clipA")).toBe(sha(BYTES));
+    await store.remove("set_videos", "clipA");
+    expect(await store.size("set_videos", "clipA")).toBeNull();
   });
 
   it("never replaces a good copy with a short one", async () => {

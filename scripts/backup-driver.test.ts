@@ -3,7 +3,7 @@ import { AppwriteException, type Storage, type TablesDB, type Teams, type Users 
 import type { BackupUser } from "../appwrite/backup/types";
 import { restoreBackup } from "../appwrite/backup/restore";
 import { BACKUP_FORMAT_VERSION, type Backup } from "../appwrite/backup/types";
-import { appwriteSource, appwriteTarget } from "./backup-driver";
+import { appwriteBucketSource, appwriteSource, appwriteTarget, idleTimeoutMs } from "./backup-driver";
 
 /**
  * The Appwrite half of backup and restore, against hand-rolled SDK fakes.
@@ -404,5 +404,121 @@ describe("appwriteTarget (restore)", () => {
     await expect(
       target.ensureMembership("circle_joey", { userId: "louis", roles: ["coach"], confirmed: true }),
     ).rejects.toThrow("Server error");
+  });
+});
+
+describe("appwriteBucketSource downloads", () => {
+  const encoder = new TextEncoder();
+  const opts = { endpoint: "http://127.0.0.1:85/v1", projectId: "snb", apiKey: "k", bucketIds: ["set_videos"] };
+
+  /** A body that sends `chunks` and then, if `stall`, never another byte. */
+  function stream(chunks: string[], stall = false) {
+    return new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const c of chunks) controller.enqueue(encoder.encode(c));
+        if (!stall) controller.close();
+      },
+    });
+  }
+
+  async function text(body: AsyncIterable<Uint8Array>) {
+    let out = "";
+    for await (const chunk of body) out += new TextDecoder().decode(chunk);
+    return out;
+  }
+
+  function source(fetchImpl: (url: string, init: RequestInit) => Promise<Response>, idle = 1000) {
+    const fetchMock = vi.fn(fetchImpl);
+    return {
+      fetchMock,
+      source: appwriteBucketSource({} as Storage, { ...opts, idleTimeoutMs: idle, fetch: fetchMock as unknown as typeof fetch }),
+    };
+  }
+
+  it("asks for a range when resuming and reports where a 206 body starts", async () => {
+    const { fetchMock, source: s } = source(async () =>
+      new Response(stream(["efgh"]), { status: 206, headers: { "content-range": "bytes 4-7/8" } }),
+    );
+
+    const got = await s.downloadFrom("set_videos", "a", 4);
+
+    expect(got?.start).toBe(4);
+    expect(await text(got!.body)).toBe("efgh");
+    const headers = fetchMock.mock.calls[0][1].headers as Record<string, string>;
+    expect(headers.range).toBe("bytes=4-");
+    expect(headers["x-appwrite-key"]).toBe("k");
+  });
+
+  it("reports a 200 to a range request as starting at zero", async () => {
+    const { source: s } = source(async () => new Response(stream(["abcdefgh"]), { status: 200 }));
+    expect((await s.downloadFrom("set_videos", "a", 4))?.start).toBe(0);
+  });
+
+  it("sends no range on a first attempt", async () => {
+    const { fetchMock, source: s } = source(async () => new Response(stream(["ab"]), { status: 200 }));
+    await s.downloadFrom("set_videos", "a", 0);
+    expect((fetchMock.mock.calls[0][1].headers as Record<string, string>).range).toBeUndefined();
+  });
+
+  it("returns null on a 404", async () => {
+    const { source: s } = source(async () => new Response("gone", { status: 404 }));
+    expect(await s.downloadFrom("set_videos", "a", 0)).toBeNull();
+  });
+
+  it.each([500, 502, 503, 524])("treats HTTP %i as transient", async (status) => {
+    const { source: s } = source(async () => new Response("", { status }));
+    await expect(s.downloadFrom("set_videos", "a", 0)).rejects.toMatchObject({
+      transient: true,
+      message: expect.stringContaining(`HTTP ${status}`),
+    });
+  });
+
+  it("treats a 401 as fatal, not transient", async () => {
+    const { source: s } = source(async () => new Response("", { status: 401 }));
+    const error = await s.downloadFrom("set_videos", "a", 0).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as { transient?: boolean }).transient).toBeUndefined();
+  });
+
+  it("treats a connection failure as transient", async () => {
+    const { source: s } = source(async () => {
+      throw new TypeError("fetch failed");
+    });
+    await expect(s.downloadFrom("set_videos", "a", 0)).rejects.toMatchObject({ transient: true });
+  });
+
+  it("aborts a body that goes quiet past the idle timeout, as transient", async () => {
+    // The fake ignores the signal entirely, so only the driver's own timer
+    // can end this read.
+    const { source: s } = source(async () => new Response(stream(["ab"], true), { status: 200 }), 30);
+
+    const got = await s.downloadFrom("set_videos", "a", 0);
+    const started = Date.now();
+    await expect(text(got!.body)).rejects.toMatchObject({
+      transient: true,
+      message: expect.stringMatching(/stalled or dropped mid-body: .*no bytes for 30ms/),
+    });
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+
+  it("aborts a request whose headers never come, as transient", async () => {
+    const { source: s } = source(
+      (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+        }),
+      30,
+    );
+    await expect(s.downloadFrom("set_videos", "a", 0)).rejects.toMatchObject({
+      transient: true,
+      message: expect.stringMatching(/before a response: .*no bytes for 30ms/),
+    });
+  });
+
+  it("reads the idle timeout from SNB_BACKUP_IDLE_TIMEOUT_MS, 60s by default", () => {
+    expect(idleTimeoutMs({})).toBe(60_000);
+    expect(idleTimeoutMs({ SNB_BACKUP_IDLE_TIMEOUT_MS: "15000" })).toBe(15_000);
+    expect(() => idleTimeoutMs({ SNB_BACKUP_IDLE_TIMEOUT_MS: "soon" })).toThrow(/whole number/);
+    expect(() => idleTimeoutMs({ SNB_BACKUP_IDLE_TIMEOUT_MS: "0" })).toThrow(/whole number/);
   });
 });
