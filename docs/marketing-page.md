@@ -1,0 +1,84 @@
+# The public page (`/`)
+
+What a stranger sees at the root. Signed-in users and the installed app never see it: `app/root-gate.tsx` redirects them with the table in `lib/auth/mode.ts`.
+
+## Parts
+
+| Piece | File | Notes |
+| --- | --- | --- |
+| Page | `components/marketing/marketing-page.tsx` | Sections and copy. Claims are limited to shipped features. |
+| Hero | `components/marketing/hero.tsx` | Full-viewport first screen with the sign-up form. |
+| Motion graphic | `components/marketing/hero-progression.tsx` | Pure SVG and CSS, generated from constants so line, boulder and counter stay in step. The base styles are the finished frame; animation only runs under `prefers-reduced-motion: no-preference`. |
+| Device frames | `components/marketing/device-frames.tsx` | Laptop (16:10) and phone (390:844) bodies around real screenshots. |
+| Screenshots | `public/marketing/*.webp` | Real screens, invented data. Regenerate with `scripts/marketing-shots` (below). |
+| Prices, caps, contact | `lib/marketing/config.ts` | Decisions, not code. |
+
+## Sign-up
+
+`POST /api/request-access` takes `{ email, athletes?, source?, website? }`. `website` is a honeypot: filled means a bot, answered as a success and stored as nothing. Invalid email is 400, over five requests per caller per ten minutes is 429, and no sink configured is 503. The form turns a 503 into an email fallback, so nobody hits a dead end.
+
+**Where leads go is the open decision.** `lib/marketing/lead-sink.ts` appends one JSON line to the file named by `SNB_LEADS_FILE`. That works on a host with a disk (forge, a preview). It does not work on Vercel, which has no persistent disk: with the variable unset the route 503s on purpose, so a public deploy fails loudly instead of losing sign-ups. Before this goes live, pick the production sink. The natural one is a server-only Appwrite table (schema v27, `permissions: []`, written through the API key like `push_subscriptions`), which also needs `appwrite:audit` to cover it. Nothing here touches the live schema.
+
+Privacy: the form promises the address is used only to reply about access. A privacy policy and a data processing position still need to exist before other coaches use the product (Build Plan section 14).
+
+## Screenshots
+
+`node scripts/marketing-shots/capture.mjs [name...]` on forge, against a running build at `http://127.0.0.1:3101` (override with `SNB_BASE`). Every Appwrite request is answered from `fixtures.mjs`; the script fails if any request is unaccounted for. Coach shots are 1440x900 at 2x, athlete shots 390x844 at 3x. Re-run it when a screen changes, or the page shows an old app.
+
+## Pages (added 2026-11-27)
+
+| Route | File | Purpose |
+| --- | --- | --- |
+| `/` | `components/marketing/marketing-page.tsx` | Hero, real screens, spreadsheet-vs-here comparison, program/log/review, progression animation, FAQ, sign-up |
+| `/about` | `app/about/page.tsx` | Founder and coach story, principles, what is built and what is not |
+| `/pricing` | `app/pricing/page.tsx` | Flat price, included, not included, billing state, full FAQ (also FAQPage JSON-LD) |
+| `/contact` | `app/contact/page.tsx` | Email, reasons to write, sign-up |
+| `/terms`, `/privacy` | `app/terms`, `app/privacy` | DRAFT. Open facts render as `[To confirm: ...]` marks and a banner |
+
+Shared: `page-shell.tsx` (header, footer, phone sticky CTA), `blocks.tsx`, `legal.tsx`, `lib/marketing/{config,faq,nav,seo}.ts`. Photos live in `public/marketing/photos/` (cropped from Joey's Summer Slam shots; the coach photo is a phone snap, replace it). `public/marketing/og.jpg` is the share image.
+
+### Before the legal pages go live
+
+`LEGAL_REVIEWED` in `lib/marketing/config.ts` is `false`: both pages carry a draft banner and `noindex`, and stay out of the sitemap. Flip it only after a solicitor has read them and every `Gap` is filled. `app/marketing-pages.test.tsx` fails if copy promises a backup, a full export, encryption at rest, or deletion on demand, because the 2026-11-27 data audit found none of those true. Facts it flagged that need a product decision first: no scheduled database backup and nothing offsite, no in-app account deletion, CSV covers sets and sessions only, nothing stops under-18s signing up, no 90-day retention, billing and the 30-athlete cap are not built.
+
+## Live screenshots and page rhythm (2026-11-28)
+
+The home page's screenshots move. `components/marketing/live-shots.tsx` draws a layer of overlays (cursor, tap, ring, toast, bar path, rest timer) over each real capture, in the capture's own coordinate space, and `live.tsx` (`Live`) switches the motion on only while the block is on screen.
+
+- Stories: roster (cursor reads down the table, a toast arrives), program (cursor to an RPE cell, then a percent cell that resolves to kg), review (bar path draws as the clip plays, reply sent), athlete phone (Today, tap Start, the logger slides in, a set is logged, a Rep PR lands, the rest timer restarts). The hero and the Log card run the logger story alone.
+- Everything is decoration (`aria-hidden`) and sits behind `prefers-reduced-motion: no-preference`. With motion off, or without script, the page is the plain screenshots. A test enforces both.
+- Overlay coordinates are capture pixels converted to percentages (laptop 1100x687.5, phone 924x2000). If a screenshot is re-captured with a different layout, re-check the rectangles in `live-shots.tsx` (the roster rows, the program load cells, the review video box, the logger's set 4 row and rest bar).
+- The page body is a feature grid (`Features` in `marketing-page.tsx`) instead of four stacked sections: screens bleed off card edges, the comparison is a two-column panel, pricing and FAQ share a row. There is no ticker strip: it read as filler and was removed (2026-11-28).
+- `product-frames.tsx` (hand-drawn sample frames) was deleted: nothing used it once the real captures carried the page.
+
+## Hero proof clips (2026-11-28)
+
+The hero's right column is `components/marketing/clip-ramp.tsx`: three real clips from the 16 Nov 2026 squat session (140, 130, 120 kg, week 2; heaviest plays first), each with the coach's comment from `set_comments` word for word and, on the 120, the athlete's own set note. Quotes keep their typos on purpose.
+
+- Source rows: sets `st-6afab1e0003d6b4d4550` (120), `st-6afab49c000f8d1a4cf0` (130), `st-6afab49d0001fe9cd930` (140). Files came from the `set_video_proxies` bucket, trimmed to one rep, 720x1280, H.264, audio stripped (nothing said in a gym ships), in `public/marketing/clips/` with a poster each. About 1 MB per clip.
+- Plays muted, one clip at a time, advances on `ended`, pauses off-screen, always has a pause button, and stays still under reduced motion until the visitor presses play. Without script it is the first poster and its comment.
+- `REVIEWED = 30` in `hero.tsx` is a snapshot of Ruairi's comment count on 28 Nov 2026. Refresh it from `set_comments` where `author_id` is his profile.
+- Needs Ruairi's consent before it goes live: his name, his photo, and these comments. Background gym-goers are small and unidentifiable in the frames used; re-check if the trim points change.
+- "Made by a lifter who competes" now uses `squat-bottom.webp` (the founder's meet squat) in a split layout. `squat-wide.webp` and `squat-rack.webp` are unused.
+
+- The founder avatar in the hero proof block is `joey-avatar.webp`, a square crop of the headphones photo (275,950 420px of the 1333x2000 original).
+
+## About page infographics (2026-11-28)
+
+The About page no longer has the four-photo strip. The same photos sit beside the information they match (lockout with the coach's list, bench with the roles diagram, chalk with the build status, pull beside the sign-up), and the paragraphs they replaced are diagrams in `components/marketing/infographics.tsx`:
+
+- `BriefList`: what Ruairi said slows him down, each struck through and answered (three built, "totals and openers before a meet" shown as not built).
+- `RoleDiagram`: a sequence diagram. Program goes out, clip and set come back, reply goes out; the software is the middle lifeline; "an AI that writes the program" is struck out.
+- `PrincipleCards`: one small scene per principle.
+- `StatusBoard`: built versus not built.
+
+Same motion rules as the app screenshots: `Live` starts them when seen, everything animated is behind `prefers-reduced-motion: no-preference`, hidden-until-seen applies only before first view (`data-seen`), and the server markup is the finished still. Keep the diagrams in step with the copy: if a feature ships, move it in `BUILT`/`NOT_YET` and `BRIEF`. `JoinBlock` takes an optional `aside` photo. The founder card on the same page uses `joey-portrait.webp`, a 4:5 crop of the headphones photo.
+
+## Shipping dark: NEXT_PUBLIC_PUBLIC_SITE (2026-11-28)
+
+Production is promoted by fast-forwarding `prod` to `dev`, so everything merged to `dev` goes live on the next promotion. The public site therefore ships behind `NEXT_PUBLIC_PUBLIC_SITE` (`lib/marketing/flag.ts`):
+
+- **Unset (production's setting):** `/` renders the old `Landing` exactly as before, with the app's own metadata and viewport; `/about`, `/pricing`, `/contact`, `/terms`, `/privacy` and `POST /api/request-access` answer 404; the sitemap is empty and robots.txt carries no rules. `/sitemap.xml` and `/robots.txt` return 200 with those empty bodies where they used to 404.
+- **`on`:** the public site, with `RootGate` still sending anyone with an account, or the installed app, to where they belong.
+
+It is read at build time, so turning it on is an env change on the Vercel project plus a redeploy. Do that only when the go-live list is done: the leads table (the file sink returns 503 on Vercel), Ruairi's consent for his name, photo and comments, the legal fields and the solicitor review, and a decision on PR #125 (an older landing page). The forge preview is built with it on. `app/public-site-flag.test.tsx` holds the "off" half of the promise.

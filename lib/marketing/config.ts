@@ -1,0 +1,57 @@
+/**
+ * Public-page facts that are decisions, not code. Change them here, once.
+ *
+ * Prices are Build Plan section 13 as of 2026-11-27: founding rate locked for
+ * life, list price after. [Unverified] until the coach platform Ruairi named
+ * as the ~GBP 100 anchor has been identified and its real price checked, which
+ * is why no page quotes a competitor price.
+ */
+export const FOUNDING_PRICE = 29;
+export const LIST_PRICE = 39;
+export const ATHLETE_CAP = 30;
+
+export const SITE_NAME = "Sticks N Boulders";
+export const SITE_URL = "https://www.sticksnboulders.co.uk";
+
+/**
+ * People named on the About page and in the hero. Both are naming a real
+ * person in public: Ruairi's consent to his name, photo and the wording of what
+ * he said is Joey's to confirm before this goes live.
+ */
+export const FOUNDER = { name: "Joey Pang" } as const;
+export const COACH = { name: "Ruairi Mullan" } as const;
+
+/**
+ * Where a person writes to. TODO(Joey): swap for a project address; this is a
+ * personal one, and it ends up in the footer, the contact page and both legal
+ * documents.
+ */
+export const CONTACT_EMAIL = "jkkpang@gmail.com";
+
+export const REQUEST_ACCESS_HREF =
+  `mailto:${CONTACT_EMAIL}` +
+  `?subject=${encodeURIComponent("Founding coach access")}` +
+  `&body=${encodeURIComponent("Name:\nHow many athletes you coach:\nFederation (if any):\n")}`;
+
+/**
+ * Facts the Terms and the Privacy Policy cannot be published without. Each is
+ * `null` until Joey supplies it; the legal pages print the gap in plain sight
+ * ("[to be confirmed: ...]") rather than guessing, and `LEGAL_REVIEWED` keeps a
+ * draft banner on both until a solicitor has read them.
+ *
+ * Flip `LEGAL_REVIEWED` only after that review. The banner is the one thing
+ * stopping an unreviewed contract going out under the product's name.
+ */
+export const LEGAL_REVIEWED = false;
+export const LEGAL_UPDATED = "27 November 2026";
+
+export const LEGAL = {
+  /** Who contracts with the customer and is the data controller. */
+  entityName: null as string | null,
+  /** Registered office or a postal address for notices. */
+  address: null as string | null,
+  /** ICO registration number, if a data protection fee is payable. */
+  icoNumber: null as string | null,
+  /** Where disputes are heard. England and Wales is assumed, not decided. */
+  governingLaw: "England and Wales",
+};
