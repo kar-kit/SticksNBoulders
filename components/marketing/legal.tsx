@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
 import { LEGAL_REVIEWED, LEGAL_UPDATED } from "@/lib/marketing/config";
+import { publicSiteOn } from "@/lib/marketing/flag";
 import { FOCUS } from "./blocks";
+import { LegalShell } from "./legal-shell";
 import { PageHero, PageShell } from "./page-shell";
 
 /**
@@ -58,8 +60,11 @@ export function LegalPage({
   standfirst: string;
   sections: LegalSection[];
 }) {
-  return (
-    <PageShell stickyCta={false}>
+  // The marketing header and footer only when the pages they link to exist.
+  // Legal-only (NEXT_PUBLIC_LEGAL_PAGES without the public site) gets the
+  // minimal shell; see lib/marketing/flag.ts.
+  const content = (
+    <>
       <PageHero eyebrow="Legal" title={title}>
         <p className="m-0 text-body">{standfirst}</p>
         <p className="m-0 font-mono text-meta uppercase tracking-[0.1em] text-muted-2">Last updated {LEGAL_UPDATED}</p>
@@ -103,6 +108,7 @@ export function LegalPage({
           </article>
         </div>
       </div>
-    </PageShell>
+    </>
   );
+  return publicSiteOn() ? <PageShell stickyCta={false}>{content}</PageShell> : <LegalShell>{content}</LegalShell>;
 }

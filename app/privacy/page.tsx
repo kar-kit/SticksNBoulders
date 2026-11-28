@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { publicSiteOn } from "@/lib/marketing/flag";
+import { legalPagesOn } from "@/lib/marketing/flag";
 import Link from "next/link";
 import { CONTACT_EMAIL, LEGAL, LEGAL_REVIEWED, SITE_NAME } from "@/lib/marketing/config";
 import { pageMetadata, publicViewport } from "@/lib/marketing/seo";
@@ -322,7 +322,7 @@ const SECTIONS: LegalSection[] = [
 ];
 
 export default function PrivacyPage() {
-  if (!publicSiteOn()) notFound();
+  if (!legalPagesOn()) notFound();
   return (
     <LegalPage
       title="Privacy Policy"

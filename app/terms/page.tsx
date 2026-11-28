@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { publicSiteOn } from "@/lib/marketing/flag";
+import { legalPagesOn } from "@/lib/marketing/flag";
 import Link from "next/link";
 import {
   ATHLETE_CAP,
@@ -245,7 +245,7 @@ const SECTIONS: LegalSection[] = [
 ];
 
 export default function TermsPage() {
-  if (!publicSiteOn()) notFound();
+  if (!legalPagesOn()) notFound();
   return (
     <LegalPage
       title="Terms of Service"
