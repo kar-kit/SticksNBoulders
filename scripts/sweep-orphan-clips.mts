@@ -91,8 +91,8 @@ async function allReferences(): Promise<ClipReference[]> {
   const found: ClipReference[] = [];
   for (const tableId of rows.tableIds()) {
     const { items, expected } = await pageThrough(
-      async (cursor) => {
-        const page = await rows.rowPage(tableId, cursor, PAGE_SIZE);
+      async (start) => {
+        const page = await rows.rowPage(tableId, start, PAGE_SIZE);
         return { total: page.total, items: page.rows };
       },
       (row) => row.$id,

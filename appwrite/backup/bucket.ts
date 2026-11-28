@@ -1,5 +1,7 @@
-import { PAGE_SIZE, pageThrough, reconcile } from "./dump";
-import type { BackupBucket, BackupFile } from "./types";
+import { PAGE_SIZE, pageThrough, reconcile, type PageStart } from "./dump";
+import { APPWRITE_ID, type BackupBucket, type BackupFile } from "./types";
+
+export { APPWRITE_ID };
 
 /**
  * Copying a bucket's files out of the instance.
@@ -38,10 +40,10 @@ export interface SourceFile {
 
 export interface BucketSource {
   bucketIds(): readonly string[];
-  /** One page of files, starting after `cursor`. */
+  /** One page of files, in a stable order, starting at `start`. */
   filePage(
     bucketId: string,
-    cursor: string | null,
+    start: PageStart,
     limit: number,
   ): Promise<{ total: number; files: SourceFile[] }>;
   /** The file's bytes, or null if it was deleted after it was listed. */
@@ -65,13 +67,6 @@ export interface BlobStore {
   ): Promise<{ ok: true; sha256: string } | { ok: false; bytes: number }>;
 }
 
-/**
- * Appwrite's own id rule: a-z, A-Z, 0-9, period, hyphen and underscore, not
- * starting with a special character, at most 36 long. Checked rather than
- * trusted, because an id becomes a path on disk and `..` is not an id.
- */
-export const APPWRITE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,35}$/;
-
 /** An upload is in flight until every chunk has landed. */
 export function isComplete(file: Pick<SourceFile, "chunksTotal" | "chunksUploaded">): boolean {
   return file.chunksUploaded >= file.chunksTotal;
@@ -82,8 +77,8 @@ export const fileKey = (bucketId: string, fileId: string) => `${bucketId}/${file
 /** Every file in a bucket, complete or not, paged and reconciled like rows. */
 export async function listBucket(source: BucketSource, bucketId: string): Promise<SourceFile[]> {
   const { items, expected } = await pageThrough(
-    async (cursor) => {
-      const page = await source.filePage(bucketId, cursor, PAGE_SIZE);
+    async (start) => {
+      const page = await source.filePage(bucketId, start, PAGE_SIZE);
       return { total: page.total, items: page.files };
     },
     (file) => file.$id,

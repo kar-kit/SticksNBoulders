@@ -17,7 +17,7 @@ import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { AppwriteException, Query, Storage, TablesDB, Teams, Users, type Models } from "node-appwrite";
 import { InputFile } from "node-appwrite/file";
 import type { BucketSource } from "../appwrite/backup/bucket";
-import type { BackupSource } from "../appwrite/backup/dump";
+import { cursorSafe, type BackupSource, type PageStart } from "../appwrite/backup/dump";
 import { blobPath } from "../appwrite/backup/files";
 import type { RestoreTarget, Outcome } from "../appwrite/backup/restore";
 import type { BackupRow, BackupTeam, BackupUser } from "../appwrite/backup/types";
@@ -39,14 +39,33 @@ function toBackupRow(row: Models.DefaultRow): BackupRow {
 }
 
 /**
+ * Where the page starts, as Appwrite spells it. A cursor Appwrite would
+ * refuse is refused here first, naming the id, so a caller that skips
+ * pageThrough's offset fallback fails with a sentence rather than with
+ * `general_query_invalid` from the server.
+ */
+function startQueries(start: PageStart): string[] {
+  if (start === null) return [];
+  if ("offset" in start) return [Query.offset(start.offset)];
+  if (!cursorSafe(start.cursorAfter)) {
+    throw new Error(
+      `${JSON.stringify(start.cursorAfter)} is not an id Appwrite accepts as a cursor ` +
+        `(at most 36 characters, no leading underscore). Page by offset instead.`,
+    );
+  }
+  return [Query.cursorAfter(start.cursorAfter)];
+}
+
+/**
  * `ttl: 0` matters more than it looks. Appwrite caches list responses per
  * project, query and caller role, and a backup that reads a cached page is a
  * backup of what was true some minutes ago.
+ *
+ * Ordered by `$id` either way, so an offset page and a cursor page agree on
+ * what "the next row" is.
  */
-function page(cursor: string | null, limit: number): string[] {
-  const queries = [Query.orderAsc("$id"), Query.limit(limit)];
-  if (cursor) queries.push(Query.cursorAfter(cursor));
-  return queries;
+function page(start: PageStart, limit: number): string[] {
+  return [Query.orderAsc("$id"), Query.limit(limit), ...startQueries(start)];
 }
 
 export function appwriteSource(
@@ -58,18 +77,18 @@ export function appwriteSource(
   return {
     tableIds: () => options.tableIds,
 
-    async rowPage(tableId, cursor, limit) {
+    async rowPage(tableId, start, limit) {
       const result = await db.listRows({
         databaseId: options.databaseId,
         tableId,
-        queries: page(cursor, limit),
+        queries: page(start, limit),
         ttl: 0,
       });
       return { total: result.total, rows: result.rows.map(toBackupRow) };
     },
 
-    async userPage(cursor, limit) {
-      const result = await users.list({ queries: page(cursor, limit) });
+    async userPage(start, limit) {
+      const result = await users.list({ queries: page(start, limit) });
       // Identities are fetched per user rather than in one list: the global
       // identity list carries provider access and refresh tokens, and the
       // narrowest query that answers "which providers did they link" is the
@@ -94,8 +113,8 @@ export function appwriteSource(
       return { total: result.total, users: mapped };
     },
 
-    async teamPage(cursor, limit) {
-      const result = await teams.list({ queries: page(cursor, limit) });
+    async teamPage(start, limit) {
+      const result = await teams.list({ queries: page(start, limit) });
       return {
         total: result.total,
         teams: result.teams.map((team) => ({ $id: team.$id, name: team.name })),
@@ -126,15 +145,15 @@ export interface BucketOptions {
  * Listed in Appwrite's default order with a cursor, not ordered by `$id` as
  * rows are: [Unverified] whether a file list accepts an order on `$id`, and
  * the default order is the internal sequence, which is stable. pageThrough
- * refuses to loop if it is not.
+ * refuses to loop if it is not. An offset page relies on the same default
+ * order.
  */
 export function appwriteBucketSource(storage: Storage, options: BucketOptions): BucketSource {
   return {
     bucketIds: () => options.bucketIds,
 
-    async filePage(bucketId, cursor, limit) {
-      const queries = [Query.limit(limit)];
-      if (cursor) queries.push(Query.cursorAfter(cursor));
+    async filePage(bucketId, start, limit) {
+      const queries = [Query.limit(limit), ...startQueries(start)];
       const result = await storage.listFiles({ bucketId, queries });
       return {
         total: result.total,

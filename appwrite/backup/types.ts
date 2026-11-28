@@ -33,6 +33,17 @@
 export const BACKUP_FORMAT_VERSION = 2;
 export const READABLE_FORMAT_VERSIONS: readonly number[] = [1, 2];
 
+/**
+ * Appwrite's own id rule: a-z, A-Z, 0-9, period, hyphen and underscore, not
+ * starting with a special character, at most 36 long. It is what Appwrite
+ * validates a `cursorAfter` against, and what bucket.ts checks a file id
+ * against before making it a path (`..` is not an id).
+ *
+ * Row ids are NOT held to it: the instance accepts longer custom ids on
+ * create, and the write helper uses them (docs/review-queue.md).
+ */
+export const APPWRITE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,35}$/;
+
 /** A row as dumped. Appwrite's other `$` fields are not restorable, so they go. */
 export interface BackupRow {
   $id: string;
