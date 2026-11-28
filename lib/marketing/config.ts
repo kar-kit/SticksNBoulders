@@ -10,6 +10,14 @@ export const FOUNDING_PRICE = 29;
 export const LIST_PRICE = 39;
 export const ATHLETE_CAP = 30;
 
+/**
+ * Clips Ruairi had reviewed in the live app, a snapshot of `set_comments` rows
+ * where `author_id` is his profile. The hero prints `REVIEWED_AS_OF` next to the
+ * count so a stale number is visibly dated. Change both together.
+ */
+export const REVIEWED = 30;
+export const REVIEWED_AS_OF = "28 November 2026";
+
 export const SITE_NAME = "Sticks N Boulders";
 export const SITE_URL = "https://www.sticksnboulders.co.uk";
 

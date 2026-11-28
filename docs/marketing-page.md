@@ -59,7 +59,7 @@ The hero's right column is `components/marketing/clip-ramp.tsx`: three real clip
 
 - Source rows: sets `st-6afab1e0003d6b4d4550` (120), `st-6afab49c000f8d1a4cf0` (130), `st-6afab49d0001fe9cd930` (140). Files came from the `set_video_proxies` bucket, trimmed to one rep, 720x1280, H.264, audio stripped (nothing said in a gym ships), in `public/marketing/clips/` with a poster each. About 1 MB per clip.
 - Plays muted, one clip at a time, advances on `ended`, pauses off-screen, always has a pause button, and stays still under reduced motion until the visitor presses play. Without script it is the first poster and its comment.
-- `REVIEWED = 30` in `hero.tsx` is a snapshot of Ruairi's comment count on 28 Nov 2026. Refresh it from `set_comments` where `author_id` is his profile.
+- `REVIEWED` and `REVIEWED_AS_OF` in `lib/marketing/config.ts` are a snapshot of Ruairi's comment count (30, as of 28 November 2026), and the hero prints the date beside the number. Refresh both together from `set_comments` where `author_id` is his profile.
 - Needs Ruairi's consent before it goes live: his name, his photo, and these comments. Background gym-goers are small and unidentifiable in the frames used; re-check if the trim points change.
 - "Made by a lifter who competes" now uses `squat-bottom.webp` (the founder's meet squat) in a split layout. `squat-wide.webp` and `squat-rack.webp` are unused.
 
