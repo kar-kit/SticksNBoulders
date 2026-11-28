@@ -10,7 +10,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  */
 
 const replace = vi.fn();
-vi.mock("next/navigation", () => ({ useRouter: () => ({ replace }) }));
+vi.mock("next/navigation", async (original) => ({
+  ...(await original<typeof import("next/navigation")>()),
+  useRouter: () => ({ replace }),
+}));
 vi.mock("@/lib/auth/session-context", () => ({
   useSession: () => ({ state: { status: "signed-out" }, recordMode: vi.fn() }),
 }));
@@ -24,9 +27,7 @@ afterEach(cleanup);
 async function load() {
   vi.resetModules();
   return {
-    Home: (await import("./page")).default,
-    generateMetadata: (await import("./page")).generateMetadata,
-    generateViewport: (await import("./page")).generateViewport,
+    PublicHome: (await import("./public-home/page")).default,
     sitemap: (await import("./sitemap")).default,
     robots: (await import("./robots")).default,
     about: (await import("./about/page")).default,
@@ -35,18 +36,15 @@ async function load() {
     terms: (await import("./terms/page")).default,
     privacy: (await import("./privacy/page")).default,
     POST: (await import("./api/request-access/route")).POST,
+    config: (await import("../next.config")).default,
   };
 }
 
 describe("with the public site off (production's setting)", () => {
-  it("serves the root exactly as before: the redirecting Landing, no page, no metadata of its own", async () => {
+  it("leaves `/` alone: no rewrite, and the page it would rewrite to is a 404", async () => {
     const m = await load();
-    const { container } = render(<m.Home />);
-    expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
-    expect(container.querySelector('[aria-busy="true"]')).not.toBeNull();
-    expect(replace).toHaveBeenCalledTimes(1);
-    expect(m.generateMetadata()).toEqual({});
-    expect(m.generateViewport()).toEqual({});
+    expect(await m.config.rewrites?.()).toEqual([]);
+    expect(() => m.PublicHome()).toThrow();
   });
 
   it("answers 404 for every other public page and the sign-up route", async () => {
@@ -64,12 +62,14 @@ describe("with the public site off (production's setting)", () => {
 });
 
 describe("with the public site on", () => {
-  it("serves the page and keeps the redirect for people who have an account", async () => {
+  it("rewrites `/` to the public page, which renders for a stranger", async () => {
     vi.stubEnv("NEXT_PUBLIC_PUBLIC_SITE", "on");
     const m = await load();
-    render(<m.Home />);
+    expect(await m.config.rewrites?.()).toMatchObject({ beforeFiles: [{ source: "/", destination: "/public-home" }] });
+    render(<m.PublicHome />);
     expect(screen.getByRole("heading", { level: 1 })).toBeTruthy();
-    expect(m.generateViewport()).toMatchObject({ userScalable: true });
+    expect(replace).not.toHaveBeenCalled(); // a signed-out visitor in a browser tab stays on the page (root-gate.test.tsx holds the redirects)
     expect(m.sitemap().length).toBeGreaterThan(0);
+    expect(m.robots()).toMatchObject({ rules: { disallow: expect.arrayContaining(["/public-home"]) } });
   });
 });

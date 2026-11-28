@@ -78,7 +78,17 @@ Same motion rules as the app screenshots: `Live` starts them when seen, everythi
 
 Production is promoted by fast-forwarding `prod` to `dev`, so everything merged to `dev` goes live on the next promotion. The public site therefore ships behind `NEXT_PUBLIC_PUBLIC_SITE` (`lib/marketing/flag.ts`):
 
-- **Unset (production's setting):** `/` renders the old `Landing` exactly as before, with the app's own metadata and viewport; `/about`, `/pricing`, `/contact`, `/terms`, `/privacy` and `POST /api/request-access` answer 404; the sitemap is empty and robots.txt carries no rules. `/sitemap.xml` and `/robots.txt` return 200 with those empty bodies where they used to 404.
-- **`on`:** the public site, with `RootGate` still sending anyone with an account, or the installed app, to where they belong.
+- **Unset (production's setting):** `app/page.tsx` is untouched, so `/` is the old `Landing`. `/about`, `/pricing`, `/contact`, `/terms`, `/privacy`, `/public-home` and `POST /api/request-access` answer 404. The sitemap is empty and robots.txt carries no rules; those two return 200 with those empty bodies where they used to 404.
+- **`on`:** a rewrite in `next.config.ts` serves `/` from `app/public-home/page.tsx` (the public page plus `RootGate`, which still sends anyone with an account, or the installed app, where they belong), and everything above is live.
 
-It is read at build time, so turning it on is an env change on the Vercel project plus a redeploy. Do that only when the go-live list is done: the leads table (the file sink returns 503 on Vercel), Ruairi's consent for his name, photo and comments, the legal fields and the solicitor review, and a decision on PR #125 (an older landing page). The forge preview is built with it on. `app/public-site-flag.test.tsx` holds the "off" half of the promise.
+Why the home page is its own route and not a branch in `app/page.tsx`: `/` is precached by the service worker for every installed athlete, and Next lists every client component reachable from a route in that route's chunks, even behind a dynamic import. A branch (tried first, with a lazy import) hid the page but still added two chunks, about 14 KB gzipped, to `/` for everyone. The rewrite leaves `/` exactly as it was. Measured against plain `dev` built the same way: same root HTML bytes, same 14 assets, +3.8 KB gzipped overall, which is Tailwind's shared stylesheet picking up the marketing classes.
+
+The flag is read at build time (`NEXT_PUBLIC_`, and `rewrites()` runs at build), so turning it on is an env change on the Vercel project plus a redeploy. Do that only when the go-live list is done:
+
+- the leads table (the file sink returns 503 on Vercel);
+- Ruairi's consent for his name, photo and comments;
+- the legal fields and the solicitor review (`LEGAL_REVIEWED`);
+- a decision on PR #125, an older landing page;
+- a check of the installed-PWA cold start and a push tap to `/` with the flag on (`root-gate.test.tsx` covers the redirect rules; nobody has run it on a real device).
+
+The forge preview is built with it on. `app/public-site-flag.test.tsx` holds the "off" half of the promise.
