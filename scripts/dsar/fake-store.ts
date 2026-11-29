@@ -8,6 +8,7 @@
  * by the real export code.
  */
 import type { RowReader } from "../../lib/export/training-log-store";
+import { cursorSafe, pageAll, pageQueries, type PageResult } from "./paging";
 import type {
   DsarStore,
   Removal,
@@ -34,6 +35,12 @@ export class FakeStore implements DsarStore {
   readonly mutations: string[] = [];
   /** Return true to make that mutation throw, as a 500 would. */
   failWhen: (op: string) => boolean = () => false;
+  /** The page size the DSAR code asks for, as the driver's PAGE_LIMIT. */
+  pageLimit = 100;
+  /** The most Appwrite will return in one page, whatever was asked for. */
+  pageCap = 100;
+  /** Every simulated list call's queries, to see which paging mode ran. */
+  readonly listCalls: string[][] = [];
   private nextMembership = 1;
 
   // --- building the world ---------------------------------------------------
@@ -122,15 +129,52 @@ export class FakeStore implements DsarStore {
     return this.accounts.get(userId)?.name.trim() || null;
   }
 
+  /**
+   * One page, the way Appwrite answers: a cursor longer than 36 characters or
+   * starting with "_" is refused, the page is capped at `pageCap`, and `total`
+   * is the whole match. Ordered by `$id` when asked, else insertion order.
+   */
+  simulateList<T extends { $id: string }>(all: readonly T[], queries: string[]): PageResult<T> {
+    this.listCalls.push(queries);
+    const parsed = queries.map((q) => JSON.parse(q) as Q);
+    let items = parsed.some((q) => q.method === "orderAsc" && q.attribute === "$id")
+      ? [...all].sort((a, b) => (a.$id < b.$id ? -1 : a.$id > b.$id ? 1 : 0))
+      : [...all];
+    const cursor = parsed.find((q) => q.method === "cursorAfter")?.values?.[0];
+    if (cursor !== undefined) {
+      if (typeof cursor !== "string" || !cursorSafe(cursor)) {
+        throw new Error("Invalid cursor: UID must contain at most 36 chars (general_query_invalid)");
+      }
+      const at = items.findIndex((item) => item.$id === cursor);
+      if (at === -1) throw new Error(`Cursor ${cursor} not found`);
+      items = items.slice(at + 1);
+    }
+    const offset = parsed.find((q) => q.method === "offset")?.values?.[0];
+    if (typeof offset === "number") items = items.slice(offset);
+    const limit = parsed.find((q) => q.method === "limit")?.values?.[0];
+    const size = Math.min(typeof limit === "number" ? limit : 25, this.pageCap);
+    return { total: all.length, items: items.slice(0, size).map((item) => structuredClone(item)) };
+  }
+
   async rowsWhere(tableId: string, column: string, values: readonly string[]) {
     const want = new Set(values);
-    return [...(this.rows.get(tableId)?.values() ?? [])]
-      .filter((row) => want.has(String(row[column])))
-      .map((row) => structuredClone(row));
+    const matching = [...(this.rows.get(tableId)?.values() ?? [])].filter((row) => want.has(String(row[column])));
+    return pageAll(
+      async (request) => this.simulateList(matching, pageQueries(request, true)),
+      (row) => row.$id,
+      `${tableId}.${column}`,
+      this.pageLimit,
+    );
   }
 
   async filesIn(bucketId: string) {
-    return [...(this.files.get(bucketId)?.values() ?? [])].map((f) => structuredClone(f.meta));
+    const all = [...(this.files.get(bucketId)?.values() ?? [])].map((f) => f.meta);
+    return pageAll(
+      async (request) => this.simulateList(all, pageQueries(request, false)),
+      (file) => file.$id,
+      `bucket ${bucketId}`,
+      this.pageLimit,
+    );
   }
 
   async download(bucketId: string, fileId: string) {

@@ -8,9 +8,9 @@
  */
 import { AppwriteException, Query, Storage, TablesDB, Teams, Users, type Client, type Models } from "node-appwrite";
 import { appwriteBucketSource } from "../backup-driver";
+import { pageAll, pageQueries } from "./paging";
 import type { DsarStore, Removal, StoredAccount, StoredFile, StoredMembership, StoredRow } from "./store";
 
-const PAGE = 100;
 /** Ids per IN query: each is up to 36 characters and a query string caps out. */
 const IDS_PER_QUERY = 100;
 
@@ -63,6 +63,21 @@ export function toStoredAccount(
   };
 }
 
+export function toStoredFile(f: Models.File): StoredFile {
+  return {
+    $id: f.$id,
+    bucketId: f.bucketId,
+    $permissions: f.$permissions,
+    $createdAt: f.$createdAt,
+    $updatedAt: f.$updatedAt,
+    name: f.name,
+    mimeType: f.mimeType,
+    sizeOriginal: f.sizeOriginal,
+    chunksTotal: f.chunksTotal,
+    chunksUploaded: f.chunksUploaded,
+  };
+}
+
 function toMembership(m: Models.Membership): StoredMembership {
   return {
     $id: m.$id,
@@ -88,6 +103,7 @@ export function appwriteDsarStore(client: Client, options: StoreOptions): DsarSt
   const teams = new Teams(client);
   const storage = new Storage(client);
   const { databaseId } = options;
+  // Download only, which streams. Listing pages through ./paging instead.
   const files = appwriteBucketSource(storage, { ...options, bucketIds: [] });
 
   return {
@@ -104,10 +120,19 @@ export function appwriteDsarStore(client: Client, options: StoreOptions): DsarSt
       }
       // Per user, as the backup reads them: the global identity list carries
       // provider tokens, and this query is the narrowest one that answers.
-      const found = await users.listIdentities({ queries: [Query.equal("userId", userId), Query.limit(100)] });
+      const identities = await pageAll(
+        async (request) => {
+          const page = await users.listIdentities({
+            queries: [Query.equal("userId", userId), ...pageQueries(request, false)],
+          });
+          return { total: page.total, items: page.identities };
+        },
+        (i) => i.$id,
+        "identities",
+      );
       return toStoredAccount(
         user,
-        found.identities.map((i) => ({ provider: i.provider, providerEmail: i.providerEmail })),
+        identities.map((i) => ({ provider: i.provider, providerEmail: i.providerEmail })),
       );
     },
 
@@ -125,39 +150,48 @@ export function appwriteDsarStore(client: Client, options: StoreOptions): DsarSt
       const out: StoredRow[] = [];
       for (let i = 0; i < values.length; i += IDS_PER_QUERY) {
         const ids = values.slice(i, i + IDS_PER_QUERY);
-        let cursor: string | null = null;
-        for (;;) {
-          const queries = [Query.equal(column, [...ids]), Query.orderAsc("$id"), Query.limit(PAGE)];
-          if (cursor) queries.push(Query.cursorAfter(cursor));
-          // ttl 0: a DSAR that reads a cached page misses yesterday's session.
-          const page = await db.listRows({ databaseId, tableId, queries, ttl: 0 });
-          if (page.rows.length === 0) break;
-          out.push(...page.rows.map(toStoredRow));
-          cursor = page.rows[page.rows.length - 1].$id;
-        }
+        const rows = await pageAll(
+          async (request) => {
+            // ttl 0: a DSAR that reads a cached page misses yesterday's session.
+            const page = await db.listRows({
+              databaseId,
+              tableId,
+              queries: [Query.equal(column, [...ids]), ...pageQueries(request, true)],
+              ttl: 0,
+            });
+            return { total: page.total, items: page.rows.map(toStoredRow) };
+          },
+          (row) => row.$id,
+          `${tableId}.${column}`,
+        );
+        out.push(...rows);
       }
       return out;
     },
 
     async filesIn(bucketId) {
-      const out: StoredFile[] = [];
-      let cursor: string | null = null;
-      for (;;) {
-        const page = await files.filePage(bucketId, cursor, PAGE);
-        if (page.files.length === 0) break;
-        out.push(...page.files);
-        cursor = page.files[page.files.length - 1].$id;
-      }
-      return out;
+      return pageAll(
+        async (request) => {
+          const page = await storage.listFiles({ bucketId, queries: pageQueries(request, false) });
+          return { total: page.total, items: page.files.map(toStoredFile) };
+        },
+        (file) => file.$id,
+        `bucket ${bucketId}`,
+      );
     },
 
     download: (bucketId, fileId) => files.download(bucketId, fileId),
 
     async membershipsOfUser(userId) {
       try {
-        // Appwrite lists 25 unless told otherwise; nobody here is in 100 teams.
-        const result = await users.listMemberships({ userId, queries: [Query.limit(100)] });
-        return result.memberships.map(toMembership);
+        return await pageAll(
+          async (request) => {
+            const page = await users.listMemberships({ userId, queries: pageQueries(request, false) });
+            return { total: page.total, items: page.memberships.map(toMembership) };
+          },
+          (m) => m.$id,
+          "user memberships",
+        );
       } catch (error) {
         if (notFound(error)) return [];
         throw error;
@@ -166,8 +200,14 @@ export function appwriteDsarStore(client: Client, options: StoreOptions): DsarSt
 
     async membersOfTeam(teamId) {
       try {
-        const result = await teams.listMemberships({ teamId, queries: [Query.limit(100)] });
-        return result.memberships.map(toMembership);
+        return await pageAll(
+          async (request) => {
+            const page = await teams.listMemberships({ teamId, queries: pageQueries(request, false) });
+            return { total: page.total, items: page.memberships.map(toMembership) };
+          },
+          (m) => m.$id,
+          `team ${teamId}`,
+        );
       } catch (error) {
         if (notFound(error)) return null;
         throw error;
