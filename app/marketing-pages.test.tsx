@@ -107,6 +107,25 @@ describe("the legal pages", () => {
     expect(container.textContent).not.toMatch(/this is the full list/i);
   });
 
+  it("no longer print the sentences the 2026-11-29 council found wrong", () => {
+    // Backups are deleted on a schedule, the coach sees sex too, and the admin-key log is live.
+    const WRONG = [/overwritten as they rotate/i, /used only to work out DOTS/i, /the access log ships before alpha/i];
+    for (const page of [PAGES.terms, PAGES.privacy]) {
+      const { container, unmount } = render(page());
+      const text = (container.textContent ?? "").replace(/\s+/g, " ");
+      for (const wrong of WRONG) expect(text, String(wrong)).not.toMatch(wrong);
+      unmount();
+    }
+  });
+
+  it("state the backup windows and what survives erasure", () => {
+    const { container } = render(PAGES.privacy());
+    const text = (container.textContent ?? "").replace(/\s+/g, " ");
+    expect(text).toMatch(/kept for 14 days on our server and for 30 days on a second machine/);
+    expect(text).toMatch(/within one month of your request/);
+    expect(text).toMatch(/shown to your linked coach/);
+  });
+
   it("do not promise billing, a cap or a backup that does not exist", () => {
     const { container } = render(PAGES.terms());
     const text = container.textContent ?? "";

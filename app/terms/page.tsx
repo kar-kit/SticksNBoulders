@@ -24,9 +24,11 @@ export const viewport = publicViewport;
 
 /**
  * Drafted against what the product does on 2026-11-27. The beta clause is
- * deliberate: there is no scheduled database backup and no billing, so the
- * terms promise neither. Do not tighten "we do not guarantee" into a service
- * level until the thing behind it exists.
+ * deliberate: a nightly backup now runs (docs/backups.md: 14 days on the
+ * server, 30 days offsite), but it exists to restore the service, not as a
+ * promise to anyone, and there is no billing. So the terms promise neither a
+ * backup nor a service level. Do not tighten "we do not guarantee" into one
+ * until Joey decides to offer it.
  *
  * 2026-11-28: Joey's decisions applied (sole trader, 18 and over confirmed by
  * a tick at sign-up with no date of birth). The age sentence is true once the
@@ -174,8 +176,9 @@ const SECTIONS: LegalSection[] = [
           <LI>
             The price covers up to {ATHLETE_CAP} athletes per coach. <Gap>confirm the cap and whether it is enforced</Gap>
           </LI>
+          <LI>No VAT is added: I am not VAT registered. If that changes I will tell you before the first charge.</LI>
           <LI>
-            VAT, payment provider, cancellation and refunds: <Gap>to be written when billing is built</Gap>
+            Payment provider, cancellation and refunds: <Gap>to be written when billing is built</Gap>
           </LI>
           <LI>We can change the list price for new customers at any time.</LI>
         </UL>
@@ -189,7 +192,8 @@ const SECTIONS: LegalSection[] = [
       <>
         <P>
           You can stop using the service at any time. To delete your account and data, email {mail} and see the Privacy Policy
-          for how long that takes and what is kept. We can end the service or your access by giving you{" "}
+          for how long that takes and what is kept. Nightly backups are kept for 14 days on our server and for 30 days on a
+          second machine in Joey&apos;s home, then deleted, so deleted data leaves our backups within 30 days. We can end the service or your access by giving you{" "}
           <Gap>notice period, for example 30 days</Gap> notice, or immediately if you seriously break these terms.
         </P>
       </>
@@ -220,8 +224,8 @@ const SECTIONS: LegalSection[] = [
           rights are unaffected.
         </P>
         <P>
-          Subject to that, we are not liable for loss of data, loss of profit or indirect loss, and our total liability to a
-          coach in any twelve months is limited to the fees that coach paid in that period, or £100 if they paid nothing.{" "}
+          Subject to that, we are not liable to a coach for loss of data, loss of profit or indirect loss, and our total
+          liability to a coach in any twelve months is limited to the fees that coach paid in that period, or £100 if they paid nothing.{" "}
           <Gap>solicitor to confirm the cap and the exclusions</Gap>
         </P>
       </>
@@ -233,8 +237,9 @@ const SECTIONS: LegalSection[] = [
     body: (
       <>
         <P>
-          We may update these terms. If a change matters to you we will tell you by email or in the app before it takes effect;
-          continuing to use the service afterwards means you accept it. Your personal data is handled as set out in our{" "}
+          We may update these terms. Before a change that matters to you takes effect we will tell you by email or in the app,
+          and you can stop using the service and ask us to delete your account before it applies. Continuing to use the
+          service afterwards means you accept it. Your personal data is handled as set out in our{" "}
           <Link href="/privacy" className="text-accent-fill underline underline-offset-2">
             Privacy Policy
           </Link>

@@ -25,10 +25,17 @@ export const viewport = publicViewport;
  * export): those are the ones the audit flagged.
  *
  * 2026-11-28: Joey's decisions applied. Controller is a sole trader; 18 and
- * over, confirmed by a tick at sign-up (true once that branch merges); no
- * standing AI-tool access to athlete data; retention is clips 90 days,
- * inactive accounts 24 months, waiting list 12 months, audit logs as they
- * are. None of the three deletions is built, so each carries a Gap until it is.
+ * over, confirmed by a tick at sign-up (true once that branch merges);
+ * retention is clips 90 days, inactive accounts 24 months, waiting list 12
+ * months, audit logs as they are. None of the three deletions is built, so
+ * each carries a Gap until it is.
+ *
+ * 2026-11-29: council fixes. Backups are 14 days on the server and 30 days
+ * offsite (docs/backups.md sections 2 and 3, docs/dsar-runbook.md section 4).
+ * What survives erasure is the list in docs/dsar-runbook.md section 3. AI
+ * coding assistants do run operator tasks on production, and every use of
+ * the admin key is logged by ~/personal/snb-ops/with-snb-env.sh since
+ * 2026-11-28, so the old "no standing AI-tool access" line is gone.
  */
 
 const mail = (
@@ -67,17 +74,23 @@ const SECTIONS: LegalSection[] = [
       <>
         <UL>
           <LI>
-            <Strong>Waiting list.</Strong> Your email address, an optional band for how many athletes you coach, which page you
-            signed up on, and the date.
+            {/* What REQUEST_ACCESS_HREF in lib/marketing/config.ts opens. Change both together. */}
+            <Strong>Waiting list.</Strong> For now, asking for founding-coach access opens an email to us with the subject
+            &ldquo;Founding coach access&rdquo; and a body that asks for your name, how many athletes you coach and your
+            federation, if any. We get the email you send: your email address and whatever you write in it.{" "}
+            <Gap>a waiting-list form is planned; this changes when the table behind it exists</Gap>
           </LI>
           <LI>
+            {/* Apple: lib/auth/session.ts maps `apple: OAuthProvider.Apple`, shown only when
+                NEXT_PUBLIC_APPWRITE_APPLE_ENABLED is set (CLAUDE.md). */}
             <Strong>Account.</Strong> Your name, email address and password (stored scrambled, so we never see it). If you
-            sign in with Google we receive your name and email from Google. Our database records the IP address, browser and
-            device of each sign-in session.
+            sign in with Google or Apple we receive your name and email (Apple may give us a private relay address instead).
+            Our database records the IP address, browser and device of each sign-in session.{" "}
+            <Gap>Joey to confirm Sign in with Apple is switched on for the live service</Gap>
           </LI>
           <LI>
-            <Strong>Profile.</Strong> A display name, your sex (used only to work out DOTS), your units, and a profile photo
-            if you add one.
+            <Strong>Profile.</Strong> A display name, your sex (used to work out DOTS and shown to your linked coach), your
+            units, and a profile photo if you add one.
           </LI>
           <LI>
             <Strong>Training.</Strong> Sessions and sets with load, reps, RPE and flags, notes you write, estimated and
@@ -91,8 +104,10 @@ const SECTIONS: LegalSection[] = [
             between you and your coach, and a coach&apos;s invite code.
           </LI>
           <LI>
-            <Strong>Notifications.</Strong> If you turn them on, the address your browser gives us for push messages, a
-            label for the device (such as &ldquo;iPhone&rdquo;) and your notification choices.
+            {/* docs/push-notifications.md: coach only; athletes get no notifications. */}
+            <Strong>Notifications.</Strong> Coaches only. If you are a coach and turn them on, the address your browser gives
+            us for push messages and your notification choices.{" "}
+            <Gap>whether a label for the device (such as &ldquo;iPhone&rdquo;) is also stored</Gap>
           </LI>
           <LI>
             <Strong>Messages.</Strong> Anything you send to us by email.
@@ -134,7 +149,7 @@ const SECTIONS: LegalSection[] = [
           </LI>
           <LI>
             <Strong>Health information you choose to record.</Strong> Basis: your explicit consent.{" "}
-            <Gap>the sign-up does not yet collect a consent record; a solicitor should say what is needed, and the app needs a step before other coaches join</Gap>
+            <Gap>the consent screens are built but not yet switched on, and withdrawing health consent currently only records the withdrawal: the app does not yet stop using the data. A solicitor should say what is needed, and Joey decides before other coaches join</Gap>
           </LI>
         </UL>
         <P>
@@ -156,16 +171,21 @@ const SECTIONS: LegalSection[] = [
           <LI>
             <Strong>Your coach</Strong>, once you have entered their invite code and confirmed. They can see {COACH_SEES}, and
             the replies and reactions you leave on their comments. They can also {COACH_CAN_SET}. The confirmation screen
-            shows you the same list before you link.
+            shows you the same list before you link.{" "}
+            {/* appwrite/documents/policy.ts stamps custom exercises for the coach's circle, but
+                docs/permission-audit.md does not check that read, so COACH_SEES does not claim it yet. */}
+            <Gap>whether your coach can also see your custom exercises</Gap>
           </LI>
           <LI>
             <Strong>Nobody else on the service.</Strong> The shared exercise library, which any signed-in user can read,
             holds exercise names and no personal data.
           </LI>
           <LI>
+            {/* The admin-key log: ~/personal/snb-ops/with-snb-env.sh writes admin-access.log, since 2026-11-28. */}
             <Strong>The people who run the service.</Strong> The operator can reach all data in order to run, secure and
-            support it. The operator has no standing access to athlete data through AI tools, and any developer access for
-            debugging is logged. <Gap>the access log ships before alpha, CODE-17</Gap>
+            support it. I use AI coding tools to develop and maintain the service, and while they work they can see the data
+            they are working on. Each use of the admin key is logged.{" "}
+            <Gap>the AI provider&apos;s name and terms (Joey to confirm), and a solicitor to say whether it is a processor</Gap>
           </LI>
         </UL>
         <P>
@@ -182,10 +202,13 @@ const SECTIONS: LegalSection[] = [
     title: "Who handles it for us",
     body: (
       <>
+        {/* 2026-11-29: a git grep of app, components, lib and package.json for analytics, advertising and
+            tracking code found none. Re-run it before changing this sentence. */}
         <P>These providers process data on our behalf. We use no analytics, advertising or tracking services.</P>
         <UL>
           <LI>
-            <Strong>Vercel</Strong> hosts this website and runs the app&apos;s server code, in London.
+            {/* vercel.json: "regions": ["lhr1"]. */}
+            <Strong>Vercel</Strong> hosts this website, and the app&apos;s server code runs on Vercel in London.
           </LI>
           <LI>
             <Strong>Appwrite</Strong>, our database, sign-in and file storage, currently run by us on our own servers in{" "}
@@ -200,9 +223,11 @@ const SECTIONS: LegalSection[] = [
             <Strong>Resend</Strong> sends account emails, such as password resets.
           </LI>
           <LI>
-            <Strong>Google</Strong> (sign-in with Google), and the browser push services of <Strong>Google, Apple,
-            Mozilla and Microsoft</Strong>, which deliver notifications. A notification can carry an athlete&apos;s display
-            name, an exercise name and up to 140 characters of a reply, and shows on your lock screen.
+            {/* docs/push-notifications.md: coaches only; name, up to 140 characters of a reply, or sick-day dates (never the note). */}
+            <Strong>Google</Strong> and <Strong>Apple</Strong> (sign-in with Google or Apple), and the browser push services
+            of <Strong>Google, Apple, Mozilla and Microsoft</Strong>, which deliver notifications. Notifications go only to
+            coaches. One can carry an athlete&apos;s display name and either up to 140 characters of their reply or the dates
+            of a sick day they called in, and it shows on the coach&apos;s lock screen.
           </LI>
         </UL>
         <P>
@@ -237,12 +262,43 @@ const SECTIONS: LegalSection[] = [
             their own policies.
           </LI>
         </UL>
+        {/* The commented-set refusal: deleteSet in appwrite/documents/write.ts throws SET_HAS_COACH_COMMENTS (412),
+            and the log screen blocks it first (COACH_COMMENTED in app/(athlete)/log/log-screen.tsx).
+            The clip file: docs/backups.md section 6 (clips:sweep --delete, 14-day minimum age). */}
         <P>
-          <Strong>Deleting things.</Strong> In the app you can delete your own sets, emptied sessions, bodyweight entries, clips,
-          custom exercises and photo. A set your coach has commented on cannot be deleted from the app; ask us. There is no
-          button to delete a whole account yet: email us and we will delete or anonymise your data within one month of
-          confirming it is you, except what we must keep by law. Copies held in backups or snapshots are overwritten as they
-          rotate. <Gap>confirm the backup schedule and that deletion by hand is workable</Gap>
+          <Strong>Deleting things.</Strong> In the app you can delete your own sets, emptied sessions, bodyweight entries,
+          custom exercises and photo. A set your coach has commented on cannot be deleted from the app; ask us. You can also
+          remove a clip from a set. That takes it off the set straight away, but the file stays on our server until we clear
+          out unused clips by hand, at least 14 days later.{" "}
+          <Gap>how often unused clips are cleared out: there is no schedule yet</Gap>
+        </P>
+        {/* The one-month clock starts when the request reaches Joey (docs/dsar-runbook.md section 1).
+            A solicitor should confirm that start point. */}
+        <P>
+          <Strong>Deleting your account.</Strong> There is no button for it yet: email us and we will delete or anonymise
+          your data within one month of your request. A few things survive, because other people&apos;s records depend on
+          them or we need to show what you agreed to:
+        </P>
+        <UL>
+          <LI>
+            a minimised record of the consents you gave, with your account id replaced, kept as evidence;{" "}
+            <Gap>solicitor to confirm we may keep the consent record, and for how long</Gap>
+          </LI>
+          <LI>
+            the structure of programs a coach wrote for you (exercises, sets, reps and loads), which the coach keeps without
+            your name, the dates or their free-text notes;
+          </LI>
+          <LI>
+            if you coached, the maxes you typed for your athletes, with the record of who typed them replaced by a
+            placeholder.
+          </LI>
+        </UL>
+        {/* docs/backups.md section 2 (nightly, --keep 14) and section 3 (offsite pruned to 30 days, daily at 04:45). */}
+        <P>
+          <Strong>Backups.</Strong> Nightly backups are kept for 14 days on our server and for 30 days on a second machine in
+          Joey&apos;s home, then deleted, so data we erase leaves our backups within 30 days. Nobody uses them except to restore
+          the service.{" "}
+          <Gap>whether any host-level backup of the server is kept longer than 30 days</Gap>
         </P>
       </>
     ),
@@ -270,6 +326,9 @@ const SECTIONS: LegalSection[] = [
           Signing out clears most of this. Sets queued offline and not yet sent stay on that device and are sent when you next
           sign in.
         </P>
+        <P>
+          <Gap>device storage audit pending: this list has not yet been checked against the code</Gap>
+        </P>
       </>
     ),
   },
@@ -284,8 +343,9 @@ const SECTIONS: LegalSection[] = [
           and session you have logged exports to CSV. For anything else, email {mail} and we will reply within one month.
         </P>
         <P>
-          If you are unhappy with how we handle your data, tell us first, then you can complain to the Information
-          Commissioner&apos;s Office at ico.org.uk or on 0303 123 1113.
+          {/* Solicitor to confirm the current statutory timing for acknowledging a complaint. */}
+          If you are unhappy with how we handle your data, tell us first. We will acknowledge a complaint within 30 days.
+          You can then complain to the Information Commissioner&apos;s Office at ico.org.uk or on 0303 123 1113.
         </P>
       </>
     ),
@@ -306,8 +366,8 @@ const SECTIONS: LegalSection[] = [
     body: (
       <>
         <P>
-          Each athlete&apos;s data is visible only to that athlete, a linked coach and the people who run the service, and
-          connections between your device and our servers are encrypted. No system is perfectly secure and this service is in private beta. If a breach is likely
+          Each athlete&apos;s data is visible only to that athlete, a linked coach and the people who run the service, except
+          that a former coach keeps the programs they wrote for that athlete. Connections between your device and our servers are encrypted. No system is perfectly secure and this service is in private beta. If a breach is likely
           to put you at risk we will tell you and the ICO, as the law requires.
         </P>
         <P>
