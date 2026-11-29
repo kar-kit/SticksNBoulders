@@ -10,8 +10,9 @@ export default function SignInPage() {
   const form = (
     <SignInForm
       // Apple is built but hidden until the Services ID exists; see
-      // lib/auth/providers.ts for why it is not mandatory for a PWA.
-      providers={enabledProviders({ appleEnabled: process.env.NEXT_PUBLIC_APPWRITE_APPLE_ENABLED })}
+      // docs/apple-signin.md, and lib/auth/providers.ts for why it is not
+      // mandatory for a PWA.
+      providers={enabledProviders({ appleSignIn: process.env.NEXT_PUBLIC_APPLE_SIGNIN })}
       destination={AFTER_SIGN_IN}
     />
   );

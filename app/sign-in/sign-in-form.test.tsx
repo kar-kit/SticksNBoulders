@@ -23,7 +23,7 @@ vi.mock("@/lib/auth/session-context", () => ({
 }));
 
 const GOOGLE_ONLY = enabledProviders();
-const BOTH = enabledProviders({ appleEnabled: true });
+const BOTH = enabledProviders({ appleSignIn: "on" });
 
 function setup(providers = GOOGLE_ONLY) {
   return render(<SignInForm providers={providers} destination="/" />);
