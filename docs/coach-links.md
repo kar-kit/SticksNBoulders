@@ -11,7 +11,7 @@ in a policy document, and under UK GDPR that is the moment consent actually
 happens. So redemption is two steps and the first one writes nothing:
 
 1. `POST /api/link/resolve` — names the coach the code belongs to.
-2. The athlete sees **"Link with Ruairi Deane?"** and the sentence from
+2. The athlete sees **"Link with Ruairi Mullan?"** and the sentence from
    `linkConsentSentence`: *will be able to see your sessions and sets with
    their notes and videos, including everything you logged before linking,
    your maxes, your bodyweight, any sick days you call in, and your name,
@@ -70,9 +70,10 @@ athlete — the unique index is on the *pair* — but quietly granting a second
 person access to a training history is the failure this module exists to
 prevent, and the blueprint's COACH section shows one name.
 
-**There is no unlink yet.** Somebody told "already linked to Ruairi" will go
-looking for a button that does not exist, so the message says so outright.
-Unlinking is the obvious next ticket.
+**There is no switch in one step.** Somebody told "already linked to Ruairi"
+is also told there is no way to switch yet (`components/coach/coach-link.tsx`).
+To move coach they unlink first (see "Withdrawing it", below), which leaves no
+active link, and then redeem the new code.
 
 ### Reactivation
 

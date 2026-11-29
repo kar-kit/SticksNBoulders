@@ -22,9 +22,11 @@ SNB_DSAR_LOG=~/personal/snb-ops/dsar.log ~/personal/snb-ops/with-snb-env.sh npm 
 
 [Unverified] that `with-snb-env.sh` passes `SNB_DSAR_LOG` through from the
 calling shell. If it does not, export the variable inside the wrapper or
-pass it on the wrapper's own command line. Neither script has been run
-against any instance yet: every claim below about what they do is from the
-unit tests against an in-memory fake (`scripts/dsar/*.test.ts`).
+pass it on the wrapper's own command line. The scripts were run against the
+live instance on 2026-11-29, for account and orphan cleanup. Edge cases
+below that those runs did not hit (a coach with linked athletes, a failed
+run re-run, a restore after erasure) are still known only from the unit
+tests against an in-memory fake (`scripts/dsar/*.test.ts`).
 
 ---
 
@@ -241,21 +243,20 @@ the nightly run hits the same refusal.
 Erasure removes data from the live instance. Copies already taken persist
 until their retention runs out:
 
-- **Nightly API dumps.** docs/backups.md recommends a nightly
-  `appwrite:backup -- --keep 14`, which keeps the newest 14 dumps. [Inference]
-  On that schedule, a dump taken before the erasure is pruned about 14 days
-  later, and a clip leaves the shared `files/` store once no kept dump names
-  it, so also about 14 days. [Unverified] that the cron on the host actually
-  runs with `--keep 14`: check the crontab. If a dump fails validation, the
+- **Nightly API dumps.** A backup runs nightly on the host,
+  `appwrite:backup -- --keep 14`, keeping the newest 14 dumps (Joey, 29 Nov
+  2026; docs/backups.md section 2). A dump taken before the erasure is pruned
+  about 14 days later, and a clip leaves the shared `files/` store once no
+  kept dump names it, so also about 14 days. If a dump fails validation, the
   script prunes nothing (docs/backups.md), so a run of failed dumps stretches
   the window.
 - **Offsite copy (`SNB_BACKUP_OFFSITE`).** Kept 30 days (Joey, 29 Nov
-  2026). `npm run backup:prune-offsite -- <offsite dir> --yes`, run daily on
-  the offsite box, removes dumps taken more than 30 days ago and the clips
-  only they named (docs/backups.md, section 3). So erased data leaves the
-  offsite copy within 30 days of the erasure. [Unverified] that the prune is
-  scheduled on that box; until it is, run it by hand 30 days after each
-  erasure and note it in the register.
+  2026). `npm run backup:prune-offsite -- <offsite dir> --yes` runs daily at
+  04:45 on the second machine and removes dumps taken more than 30 days ago
+  and the clips only they named (docs/backups.md, section 3). So erased data
+  leaves the offsite copy within 30 days of the erasure. If the prune ever
+  stops running, run it by hand 30 days after each erasure and note it in the
+  register.
 - **Host-level backups** of the Appwrite VM (Docker volumes, MariaDB).
   [Unverified] retention: whoever runs the box decides. Find out and state it
   in the privacy policy.
@@ -314,8 +315,8 @@ Match the formality of their message. Plain text, no legal boilerplate.
 > up again, but nothing from before will be there.
 
 30 days is the longest window (the offsite copy, section 4), and holds only
-while the offsite prune runs and the host-level backup retention is no longer
-than that [Unverified].
+while the daily offsite prune runs and the host-level backup retention is no
+longer than that [Unverified].
 
 **To each athlete of an erased coach:**
 
