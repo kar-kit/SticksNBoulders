@@ -59,6 +59,20 @@ deleted from Appwrite therefore stays recoverable for the retention window
 and then goes. If a kept dump's `files.json` cannot be read, no clips are
 pruned at all.
 
+A clip download is aborted after 60s without a byte
+(`SNB_BACKUP_IDLE_TIMEOUT_MS` overrides it) and retried up to five times with
+backoff on a stall, a dropped connection or a 5xx, resuming with a `Range`
+request where the server allows it. A run that dies part-way does not cost the
+next one its clips: a whole copy already under `files/` at the size Appwrite
+reports is adopted and hashed from disk, and one of the wrong size is fetched
+again.
+
+When the tool runs on the Appwrite host itself, point
+`NEXT_PUBLIC_APPWRITE_ENDPOINT` at the local Traefik port (for example
+`http://127.0.0.1:85/v1`) rather than the public hostname. That keeps clip
+downloads off Cloudflare, which cuts any response at 100 seconds and returned
+HTTP 524 on clips of 120MB and more.
+
 ### What it holds, and why each part is load-bearing
 
 - **Rows with `$permissions`.** Under Appwrite the permissions *are* the access
@@ -106,6 +120,31 @@ file in memory.
 - **Project settings, API keys, OAuth credentials, SMTP config.** Console
   state, not project data.
 
+### Row ids longer than 36 characters
+
+`set_reviews` and `thread_reads` derive their row ids from the coach and the
+set (`<coach>_<set>`), which comes to more than 36 characters. Appwrite
+accepts those on create (docs/review-queue.md) but validates `cursorAfter` as
+a UID, at most 36 characters with no leading underscore, and refuses anything
+else with `general_query_invalid`. Until 2026-11-28 that crashed every dump
+of the live instance on the page after the first such row.
+
+So the dump pages by cursor while the last id of a page is one Appwrite will
+take, and by `Query.offset` (still ordered by `$id`, so both name the same
+next row) when it is not. The same applies to users, teams, bucket listings
+and the orphan sweep, which share the paging code. The count reconcile is
+unchanged: a short read still fails, never writes. Offset paging is not
+snapshot-isolated, so a row written before the offset mid-dump can be seen
+twice, which fails the run loudly; the next night's run will not race.
+
+A walk ends on an empty page, or on a short page once it holds the count the
+instance reported. A full page always asks again, because `total` can be
+capped, so a table of exactly 100 long ids takes one extra, empty, offset
+request.
+
+The restore replays these ids as they were dumped. It never pages the
+instance, so it has no cursor to refuse.
+
 ---
 
 ## 2. Schedule it
@@ -116,8 +155,8 @@ A nightly dump, keeping a fortnight. As the user that owns the checkout:
 15 3 * * *  cd /path/to/SticksNBoulders && /usr/bin/npm run appwrite:backup -- --keep 14 >> /var/log/snb-backup.log 2>&1
 ```
 
-The script exits non-zero if the dump is short, a clip comes back short
-twice, the dump fails its own validation, or the offsite copy fails — so a
+The script exits non-zero if the dump is short, a clip is still not whole
+after six attempts, the dump fails its own validation, or the offsite copy fails, so a
 cron mail or a log check is enough to notice.
 
 ---

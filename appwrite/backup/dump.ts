@@ -1,4 +1,5 @@
 import {
+  APPWRITE_ID,
   BACKUP_FORMAT_VERSION,
   BACKUP_OMISSIONS,
   type Backup,
@@ -7,6 +8,19 @@ import {
   type BackupTeam,
   type BackupUser,
 } from "./types";
+
+/**
+ * Where a page starts: the beginning, after a row id, or at a position.
+ *
+ * Offset exists because Appwrite will not take every id it holds as a
+ * cursor. `cursorAfter` is validated as a UID (at most 36 characters, no
+ * leading underscore), but the write helper derives longer ids on purpose
+ * (`set_reviews`, `thread_reads`: `<coach>_<set>`, docs/review-queue.md), and
+ * the instance accepts those on create. A cursor built from one is refused
+ * with `general_query_invalid`, so the page after such a row is asked for by
+ * position instead. See docs/backups.md, "Row ids longer than 36 characters".
+ */
+export type PageStart = null | { cursorAfter: string } | { offset: number };
 
 /**
  * Reading an instance, page by page.
@@ -18,15 +32,15 @@ import {
  */
 export interface BackupSource {
   tableIds(): readonly string[];
-  /** One page of rows, ordered stably, starting after `cursor`. */
+  /** One page of rows, ordered stably (by `$id`), starting at `start`. */
   rowPage(
     tableId: string,
-    cursor: string | null,
+    start: PageStart,
     limit: number,
   ): Promise<{ total: number; rows: BackupRow[] }>;
-  userPage(cursor: string | null, limit: number): Promise<{ total: number; users: BackupUser[] }>;
+  userPage(start: PageStart, limit: number): Promise<{ total: number; users: BackupUser[] }>;
   teamPage(
-    cursor: string | null,
+    start: PageStart,
     limit: number,
   ): Promise<{ total: number; teams: Array<Omit<BackupTeam, "memberships">> }>;
   memberships(teamId: string): Promise<BackupTeam["memberships"]>;
@@ -42,26 +56,37 @@ export interface DumpContext {
 
 /**
  * Appwrite caps list responses server-side, and the cap has moved between
- * versions. Asking for a page and stopping when it comes back short would
- * therefore stop early the moment the cap drops below what we asked for -- a
- * truncated backup that reports success. So we page until a page comes back
- * empty, and reconcile against the instance's own count afterwards.
+ * versions. Stopping on the first short page would therefore stop early the
+ * moment the cap drops below what we asked for -- a truncated backup that
+ * reports success. And `total` is itself a count Appwrite may cap, so
+ * stopping the moment we hold `total` items is no safer on a full page.
+ *
+ * So a page ends the walk only when it is empty, or when it is short AND we
+ * already hold everything the instance reported. A short page below the
+ * count asks again (a lower server cap); a full page always asks again (a
+ * capped total, or rows logged mid-dump). The count is then reconciled.
  */
 export const PAGE_SIZE = 100;
 
+/** An id Appwrite will accept as `cursorAfter`. */
+export function cursorSafe(id: string): boolean {
+  return APPWRITE_ID.test(id);
+}
+
 export async function pageThrough<T>(
-  fetch: (cursor: string | null) => Promise<{ total: number; items: T[] }>,
+  fetch: (start: PageStart) => Promise<{ total: number; items: T[] }>,
   idOf: (item: T) => string,
   label: string,
+  limit: number = PAGE_SIZE,
 ): Promise<{ items: T[]; expected: number }> {
   const items: T[] = [];
   const seen = new Set<string>();
-  let cursor: string | null = null;
+  let start: PageStart = null;
   let expected = 0;
   let first = true;
 
   for (;;) {
-    const page = await fetch(cursor);
+    const page = await fetch(start);
     if (first) {
       expected = page.total;
       first = false;
@@ -72,16 +97,25 @@ export async function pageThrough<T>(
       const id = idOf(item);
       // A cursor that fails to advance loops forever and fills a disk. Seeing
       // the same id twice means the ordering is not stable, which is a bug in
-      // the driver, not a transient failure to retry.
+      // the driver, not a transient failure to retry. Under offset paging it
+      // can also mean a row was inserted before the offset mid-dump; failing
+      // loudly is right there too, and the next night's run will not race.
       if (seen.has(id)) {
+        const how = start && "offset" in start ? " (or rows shifted under offset paging)" : "";
         throw new Error(
-          `Dump of ${label} saw ${id} twice: the cursor is not advancing. Refusing to loop.`,
+          `Dump of ${label} saw ${id} twice: the cursor is not advancing${how}. Refusing to loop.`,
         );
       }
       seen.add(id);
       items.push(item);
     }
-    cursor = idOf(page.items[page.items.length - 1]);
+
+    if (page.items.length < limit && items.length >= expected) break;
+
+    const last = idOf(page.items[page.items.length - 1]);
+    // The items so far are the first items.length in the source's stable
+    // order, so the position of the next one is exactly that.
+    start = cursorSafe(last) ? { cursorAfter: last } : { offset: items.length };
   }
 
   return { items, expected };
@@ -108,8 +142,8 @@ export async function dumpInstance(source: BackupSource, context: DumpContext): 
   const tables: BackupTable[] = [];
   for (const id of source.tableIds()) {
     const { items, expected } = await pageThrough(
-      async (cursor) => {
-        const page = await source.rowPage(id, cursor, PAGE_SIZE);
+      async (start) => {
+        const page = await source.rowPage(id, start, PAGE_SIZE);
         return { total: page.total, items: page.rows };
       },
       (row) => row.$id,
@@ -120,8 +154,8 @@ export async function dumpInstance(source: BackupSource, context: DumpContext): 
   }
 
   const userResult = await pageThrough(
-    async (cursor) => {
-      const page = await source.userPage(cursor, PAGE_SIZE);
+    async (start) => {
+      const page = await source.userPage(start, PAGE_SIZE);
       return { total: page.total, items: page.users };
     },
     (user) => user.$id,
@@ -131,8 +165,8 @@ export async function dumpInstance(source: BackupSource, context: DumpContext): 
   const users: BackupUser[] = userResult.items;
 
   const teamResult = await pageThrough(
-    async (cursor) => {
-      const page = await source.teamPage(cursor, PAGE_SIZE);
+    async (start) => {
+      const page = await source.teamPage(start, PAGE_SIZE);
       return { total: page.total, items: page.teams };
     },
     (team) => team.$id,

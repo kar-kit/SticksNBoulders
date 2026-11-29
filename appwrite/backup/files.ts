@@ -147,24 +147,30 @@ export async function hashBlob(path: string): Promise<string> {
  *
  * A copy is written beside its final name and renamed into place only once
  * it is whole, so a blob under its own id is always complete -- the same rule
- * as the manifest being written last.
+ * as the manifest being written last. A short copy stays beside it, as
+ * `<id>.partial`, for the next attempt in the same run to resume.
  */
 export function diskBlobStore(store: string): BlobStore {
+  const partialOf = (bucketId: string, fileId: string) => `${blobPath(store, bucketId, fileId)}${PARTIAL}`;
   return {
     size: (bucketId, fileId) => sizeOf(blobPath(store, bucketId, fileId)),
+    hash: (bucketId, fileId) => hashBlob(blobPath(store, bucketId, fileId)),
+    remove: (bucketId, fileId) => rm(blobPath(store, bucketId, fileId), { force: true }),
+    partialSize: async (bucketId, fileId) => (await sizeOf(partialOf(bucketId, fileId))) ?? 0,
+    discardPartial: (bucketId, fileId) => rm(partialOf(bucketId, fileId), { force: true }),
 
-    async put(bucketId, fileId, body, expectedBytes) {
+    async put(bucketId, fileId, body, expectedBytes, options = {}) {
       const path = blobPath(store, bucketId, fileId);
-      const partial = `${path}${PARTIAL}`;
+      const partial = partialOf(bucketId, fileId);
       await mkdir(dirname(path), { recursive: true });
 
-      const hash = createHash("sha256");
-      let bytes = 0;
-      const handle = await open(partial, "w");
+      // Hashed as it streams when written from empty. An appended copy's
+      // first bytes came from an earlier attempt, so it is hashed from disk.
+      const hash = options.append ? null : createHash("sha256");
+      const handle = await open(partial, options.append ? "a" : "w");
       try {
         for await (const chunk of body) {
-          hash.update(chunk);
-          bytes += chunk.byteLength;
+          hash?.update(chunk);
           await handle.write(chunk);
         }
         // On disk before the rename makes it look finished.
@@ -173,12 +179,14 @@ export function diskBlobStore(store: string): BlobStore {
         await handle.close();
       }
 
+      const bytes = (await sizeOf(partial)) ?? 0;
       if (bytes !== expectedBytes) {
-        await rm(partial, { force: true });
+        if (bytes > expectedBytes) await rm(partial, { force: true });
         return { ok: false, bytes };
       }
+      const sha256 = hash ? hash.digest("hex") : await hashBlob(partial);
       await rename(partial, path);
-      return { ok: true, sha256: hash.digest("hex") };
+      return { ok: true, sha256 };
     },
   };
 }

@@ -1,5 +1,7 @@
-import { PAGE_SIZE, pageThrough, reconcile } from "./dump";
-import type { BackupBucket, BackupFile } from "./types";
+import { PAGE_SIZE, pageThrough, reconcile, type PageStart } from "./dump";
+import { APPWRITE_ID, type BackupBucket, type BackupFile } from "./types";
+
+export { APPWRITE_ID };
 
 /**
  * Copying a bucket's files out of the instance.
@@ -38,39 +40,77 @@ export interface SourceFile {
 
 export interface BucketSource {
   bucketIds(): readonly string[];
-  /** One page of files, starting after `cursor`. */
+  /** One page of files, in a stable order, starting at `start`. */
   filePage(
     bucketId: string,
-    cursor: string | null,
+    start: PageStart,
     limit: number,
   ): Promise<{ total: number; files: SourceFile[] }>;
   /** The file's bytes, or null if it was deleted after it was listed. */
   download(bucketId: string, fileId: string): Promise<AsyncIterable<Uint8Array> | null>;
+  /**
+   * The file's bytes from byte `from` on, or null if it is gone (404).
+   * `start` is where the body really begins: `from` when the server honoured
+   * the range (206), 0 when it answered 200 and sent the whole file.
+   *
+   * Throws a TransientDownloadError for what is worth retrying: 5xx
+   * (Cloudflare's 524 included), a connection that drops, and a body that
+   * goes quiet past the idle timeout. Anything else is thrown as itself.
+   */
+  downloadFrom(
+    bucketId: string,
+    fileId: string,
+    from: number,
+  ): Promise<{ body: AsyncIterable<Uint8Array>; start: number } | null>;
+}
+
+/**
+ * A download failure worth trying again. `restart` says the partial copy is
+ * no use to the next attempt (the server could not serve the range asked
+ * for), so it starts from byte zero.
+ */
+export class TransientDownloadError extends Error {
+  readonly transient = true;
+  readonly restart: boolean;
+  constructor(message: string, options: { restart?: boolean; cause?: unknown } = {}) {
+    super(message, options.cause === undefined ? undefined : { cause: options.cause });
+    this.name = "TransientDownloadError";
+    this.restart = options.restart ?? false;
+  }
+}
+
+/** By shape, not instanceof, so a second copy of this module still agrees. */
+export function isTransient(error: unknown): error is TransientDownloadError {
+  return error instanceof Error && (error as { transient?: unknown }).transient === true;
 }
 
 /** Where the bytes go. On disk in production, a Map in the tests. */
 export interface BlobStore {
-  /** Size of the stored copy, or null if there is none. */
+  /** Size of the stored (whole) copy, or null if there is none. */
   size(bucketId: string, fileId: string): Promise<number | null>;
+  /** sha256 of the stored whole copy, read back from the store. */
+  hash(bucketId: string, fileId: string): Promise<string>;
+  /** Deletes the stored whole copy, if any. */
+  remove(bucketId: string, fileId: string): Promise<void>;
+  /** Bytes of the unfinished copy kept for resuming, 0 if there is none. */
+  partialSize(bucketId: string, fileId: string): Promise<number>;
+  discardPartial(bucketId: string, fileId: string): Promise<void>;
   /**
-   * Writes the body, and keeps it only if it came to `expectedBytes`. A short
-   * copy never takes the place of a file, so a blob in the store is always a
-   * whole one.
+   * Writes the body into the unfinished copy (appending to it when `append`,
+   * from empty otherwise) and moves it into place only if it came to
+   * `expectedBytes`. A short copy stays unfinished, for the next attempt to
+   * resume; an over-long one is discarded. A body that throws part-way
+   * leaves what arrived in the unfinished copy. So a blob under its own name
+   * is always a whole one.
    */
   put(
     bucketId: string,
     fileId: string,
     body: AsyncIterable<Uint8Array>,
     expectedBytes: number,
+    options?: { append?: boolean },
   ): Promise<{ ok: true; sha256: string } | { ok: false; bytes: number }>;
 }
-
-/**
- * Appwrite's own id rule: a-z, A-Z, 0-9, period, hyphen and underscore, not
- * starting with a special character, at most 36 long. Checked rather than
- * trusted, because an id becomes a path on disk and `..` is not an id.
- */
-export const APPWRITE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,35}$/;
 
 /** An upload is in flight until every chunk has landed. */
 export function isComplete(file: Pick<SourceFile, "chunksTotal" | "chunksUploaded">): boolean {
@@ -82,8 +122,8 @@ export const fileKey = (bucketId: string, fileId: string) => `${bucketId}/${file
 /** Every file in a bucket, complete or not, paged and reconciled like rows. */
 export async function listBucket(source: BucketSource, bucketId: string): Promise<SourceFile[]> {
   const { items, expected } = await pageThrough(
-    async (cursor) => {
-      const page = await source.filePage(bucketId, cursor, PAGE_SIZE);
+    async (start) => {
+      const page = await source.filePage(bucketId, start, PAGE_SIZE);
       return { total: page.total, items: page.files };
     },
     (file) => file.$id,
@@ -100,7 +140,23 @@ export interface BucketDump {
   vanished: string[];
   downloaded: number;
   reused: number;
+  /** Whole copies left in the store by an earlier run that never finished, hashed and kept. */
+  adopted: number;
 }
+
+/** How hard to try for one clip. */
+export interface RetryOptions {
+  /** Attempts in all, the first included. Default 6: one try and five retries. */
+  attempts?: number;
+  /** Waits before attempt `retry + 1`. Default: 1s, 2s, 4s, 8s, 16s. */
+  delay?: (retry: number) => Promise<void>;
+}
+
+export const DOWNLOAD_ATTEMPTS = 6;
+
+export const backoffMs = (retry: number) => Math.min(1000 * 2 ** (retry - 1), 30_000);
+
+const sleep = (retry: number) => new Promise<void>((resolve) => setTimeout(resolve, backoffMs(retry)));
 
 /**
  * Copies every complete file into the store and describes it.
@@ -115,8 +171,9 @@ export async function dumpBuckets(
   store: BlobStore,
   previous: ReadonlyMap<string, BackupFile>,
   onFile: (message: string) => void = () => {},
+  retry: RetryOptions = {},
 ): Promise<BucketDump> {
-  const result: BucketDump = { buckets: [], files: [], vanished: [], downloaded: 0, reused: 0 };
+  const result: BucketDump = { buckets: [], files: [], vanished: [], downloaded: 0, reused: 0, adopted: 0 };
 
   for (const bucketId of source.bucketIds()) {
     if (!APPWRITE_ID.test(bucketId)) throw new Error(`Bucket id ${JSON.stringify(bucketId)} is not an Appwrite id.`);
@@ -131,7 +188,7 @@ export async function dumpBuckets(
         continue;
       }
 
-      const sha256 = await copyOf(source, store, previous, file, result, onFile);
+      const sha256 = await copyOf(source, store, previous, file, result, onFile, retry);
       if (sha256 === null) {
         result.vanished.push(fileKey(bucketId, file.$id));
         continue;
@@ -157,40 +214,91 @@ export async function dumpBuckets(
   return result;
 }
 
-/** The stored copy's hash, fetching it first if need be. Null if it vanished. */
+/**
+ * The stored copy's hash, fetching it first if need be. Null if it vanished.
+ *
+ * In order: a copy an earlier finished dump hashed, at the right size, is
+ * reused on that dump's word. A whole copy no finished dump vouches for (an
+ * earlier run died before its manifest) is adopted if it is the right size,
+ * hashed from disk: the store only ever renames a copy into place once it is
+ * whole, so the size is the proof. A copy of the wrong size is deleted and
+ * fetched again.
+ */
 async function copyOf(
   source: BucketSource,
   store: BlobStore,
   previous: ReadonlyMap<string, BackupFile>,
   file: SourceFile,
-  tally: { downloaded: number; reused: number },
+  tally: { downloaded: number; reused: number; adopted: number },
   onFile: (message: string) => void,
+  retry: RetryOptions,
 ): Promise<string | null> {
-  const known = previous.get(fileKey(file.bucketId, file.$id));
-  if (known && known.sizeOriginal === file.sizeOriginal) {
-    if ((await store.size(file.bucketId, file.$id)) === file.sizeOriginal) {
-      tally.reused += 1;
-      return known.sha256;
+  const key = fileKey(file.bucketId, file.$id);
+  const stored = await store.size(file.bucketId, file.$id);
+  const known = previous.get(key);
+  if (known && known.sizeOriginal === file.sizeOriginal && stored === file.sizeOriginal) {
+    tally.reused += 1;
+    return known.sha256;
+  }
+  if (stored !== null) {
+    if (stored === file.sizeOriginal) {
+      const sha256 = await store.hash(file.bucketId, file.$id);
+      tally.adopted += 1;
+      onFile(`adopted  ${key} (${stored} bytes, left by an unfinished run)`);
+      return sha256;
     }
+    onFile(`replace  ${key} (${stored} bytes in the store, the instance says ${file.sizeOriginal})`);
+    await store.remove(file.bucketId, file.$id);
   }
 
-  // Once more on a short copy, because a connection that drops mid-clip is
-  // the ordinary case on a homelab. Twice short is not ordinary, and a backup
-  // that quietly skips a clip is worse than one that fails loudly at 3am.
-  for (let attempt = 1; ; attempt += 1) {
-    const body = await source.download(file.bucketId, file.$id);
-    if (body === null) return null;
-    const written = await store.put(file.bucketId, file.$id, body, file.sizeOriginal);
-    if (written.ok) {
-      tally.downloaded += 1;
-      onFile(`copied   ${fileKey(file.bucketId, file.$id)} (${file.sizeOriginal} bytes)`);
-      return written.sha256;
+  // A stall or a 5xx mid-clip is the ordinary case on a homelab behind a
+  // tunnel, and the first full dump moves tens of GB. So each failure is
+  // retried with backoff, resuming from the bytes already written where the
+  // server honours a range. A clip still not whole after the last attempt
+  // fails the dump: a backup that quietly skips a clip is worse than one that
+  // fails loudly at 3am.
+  const attempts = retry.attempts ?? DOWNLOAD_ATTEMPTS;
+  const delay = retry.delay ?? sleep;
+  // Each run starts its copy from zero; resuming is within a run only, so
+  // nothing written by a process that died mid-write is trusted.
+  await store.discardPartial(file.bucketId, file.$id);
+  let from = 0;
+  let last = "";
+
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    if (attempt > 1) await delay(attempt - 1);
+    try {
+      const got = await source.downloadFrom(file.bucketId, file.$id, from);
+      if (got === null) {
+        await store.discardPartial(file.bucketId, file.$id);
+        return null;
+      }
+      const append = from > 0 && got.start === from;
+      if (!append && got.start !== 0) {
+        throw new TransientDownloadError(`the server resumed at byte ${got.start}, not ${from}`, { restart: true });
+      }
+      if (from > 0 && !append) onFile(`restart  ${key} (the server sent the whole file, not the range)`);
+
+      const written = await store.put(file.bucketId, file.$id, got.body, file.sizeOriginal, { append });
+      if (written.ok) {
+        tally.downloaded += 1;
+        onFile(`copied   ${key} (${file.sizeOriginal} bytes)`);
+        return written.sha256;
+      }
+      last = `came back as ${written.bytes} bytes; the instance says ${file.sizeOriginal}`;
+      // Short: the store kept it, so resume. Over-long: it was discarded.
+      from = written.bytes < file.sizeOriginal ? written.bytes : 0;
+    } catch (error) {
+      if (!isTransient(error)) throw error;
+      last = error.message;
+      if (error.restart) await store.discardPartial(file.bucketId, file.$id);
+      from = error.restart ? 0 : await store.partialSize(file.bucketId, file.$id);
     }
-    if (attempt === 2) {
-      throw new Error(
-        `${fileKey(file.bucketId, file.$id)} came back as ${written.bytes} bytes twice; ` +
-          `the instance says ${file.sizeOriginal}. Refusing to write a dump missing a clip.`,
-      );
-    }
+    if (attempt < attempts) onFile(`retry    ${key} (attempt ${attempt} of ${attempts} failed: ${last})`);
   }
+
+  await store.discardPartial(file.bucketId, file.$id);
+  throw new Error(
+    `${key} failed ${attempts} times; the last: ${last}. Refusing to write a dump missing a clip.`,
+  );
 }
