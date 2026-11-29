@@ -34,12 +34,22 @@ export interface MenuProps {
   items: ReadonlyArray<MenuItem | null | false | undefined>;
   disabled?: boolean;
   className?: string;
+  /** What the trigger shows. A menu of things to add reads better as "+" than "⋯". */
+  glyph?: string;
+  /**
+   * Open over the page, pinned beside the trigger, rather than under it in
+   * its parent. For a menu inside a scrolling table, whose overflow would
+   * clip the list on the last rows. Closes when the page scrolls or resizes.
+   */
+  float?: boolean;
 }
 
-export function Menu({ label, items, disabled, className }: MenuProps) {
+export function Menu({ label, items, disabled, className, glyph = "⋯", float = false }: MenuProps) {
   const shown = items.filter((item): item is MenuItem => Boolean(item));
   const [open, setOpen] = useState(false);
   const [focusAt, setFocusAt] = useState<"first" | "last" | null>(null);
+  /** Where a floating list sits: from the viewport's right, and from its top or, flipped up, its bottom. */
+  const [spot, setSpot] = useState<{ right: number; top?: number; bottom?: number } | null>(null);
   const wrapper = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -62,9 +72,26 @@ export function Menu({ label, items, disabled, className }: MenuProps) {
     return () => document.removeEventListener("pointerdown", away);
   }, [open]);
 
+  useEffect(() => {
+    if (!open || !float) return;
+    const away = () => setOpen(false);
+    window.addEventListener("scroll", away, true);
+    window.addEventListener("resize", away);
+    return () => {
+      window.removeEventListener("scroll", away, true);
+      window.removeEventListener("resize", away);
+    };
+  }, [open, float]);
+
   if (shown.length === 0) return null;
 
   const show = (at: "first" | "last") => {
+    const box = trigger.current?.getBoundingClientRect();
+    if (float && box) {
+      // Under the trigger, or over it when the list would run off the viewport.
+      const fits = window.innerHeight - box.bottom > shown.length * 36 + 16;
+      setSpot({ right: window.innerWidth - box.right, ...(fits ? { top: box.bottom + 4 } : { bottom: window.innerHeight - box.top + 4 }) });
+    }
     setFocusAt(at);
     setOpen(true);
   };
@@ -125,7 +152,7 @@ export function Menu({ label, items, disabled, className }: MenuProps) {
         )}
       >
         <span aria-hidden="true" className="text-title leading-none">
-          ⋯
+          {glyph}
         </span>
       </button>
       {open ? (
@@ -135,7 +162,11 @@ export function Menu({ label, items, disabled, className }: MenuProps) {
           role="menu"
           aria-label={label}
           onKeyDown={onListKey}
-          className="absolute top-full right-0 z-30 mt-1 flex min-w-52 origin-top-right flex-col rounded-card border border-border bg-surface p-1 shadow-lg motion-safe:animate-pop-in"
+          style={float && spot ? spot : undefined}
+          className={cn(
+            "z-30 flex min-w-52 flex-col rounded-card border border-border bg-surface p-1 shadow-lg motion-safe:animate-pop-in",
+            float ? "fixed origin-top-right" : "absolute top-full right-0 mt-1 origin-top-right",
+          )}
         >
           {shown.map((item) => (
             <button

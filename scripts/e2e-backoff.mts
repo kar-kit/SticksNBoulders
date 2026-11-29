@@ -197,6 +197,10 @@ try {
   await typeCell("Reps, line 1", "3");
   await typeCell("Load, line 1", "@8");
 
+  // Backoff is an option on the line (F34), not a column: add it from the line's + menu.
+  await day.getByRole("button", { name: "Options for line 1" }).click();
+  await coachPage.getByRole("menuitem", { name: "Add backoff" }).click();
+  await cell("Backoff, line 1").waitFor({ timeout: 20000 });
   await typeCell("Backoff, line 1", "3 x 110%");
   check("a backoff above the top set is refused on the cell", await visible(coachPage, /at most 100%/));
   await typeCell("Backoff, line 1", "-10%x3");

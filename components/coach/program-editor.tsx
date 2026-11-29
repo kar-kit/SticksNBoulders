@@ -13,7 +13,7 @@ import { ExerciseTypeahead } from "@/components/exercises/exercise-typeahead";
 import { BumpWeek } from "@/components/coach/bump-week";
 import { CopyProgram } from "@/components/coach/copy-program";
 import { ClipboardBar } from "@/components/coach/program-clipboard";
-import { CellInput, ConfirmStrip, InlineText } from "@/components/coach/program-editor-parts";
+import { CellInput, ConfirmStrip, InlineText, InlineTextArea } from "@/components/coach/program-editor-parts";
 import { LoadPreviewLine } from "@/components/coach/load-preview";
 import { ProgramCalendar } from "@/components/coach/program-calendar";
 import { ProgramContext, useContextDrawer } from "@/components/coach/program-context";
@@ -28,20 +28,24 @@ import type { Exercise } from "@/lib/exercises/match";
 import {
   applyLineOp,
   cellText,
-  COLUMNS,
   commitCell,
   dayDateLabel,
   describeBackoffCell,
   describeLoad,
   draftWeeks,
+  GRID_COLUMNS,
   loadPreview,
   moveCell,
+  OPTIONAL_COLUMNS,
+  optionShown,
   previewDate,
   rememberedReference,
   weekState,
   type Column,
+  type GridColumn,
   type LoadPreview,
   type MaxesRead,
+  type OptionalColumn,
 } from "@/lib/programming/editor";
 import {
   newDayDate,
@@ -104,13 +108,15 @@ import { fetchLoggedDayIds, fetchProgramTree, sendProgramOp } from "@/lib/progra
  * context drawer (program-context.tsx) puts their last logged week and
  * unwatched clips beside the week. docs/program-layout.md.
  *
- * Seams left: backoff rules (21) and video-required (30) are columns after
- * Notes.
+ * Pause and backoff (21) are not columns: most lines have neither. Each
+ * line's + menu adds one, under the exercise's name, and a line that holds one
+ * always shows it (`optionShown`); removing it clears it. Video-required (30)
+ * is the last column, after Note.
  *
  * On a phone (below md) the same tree restacks: the outline above the week,
  * the context drawer under it, and each grid row as a small card -- exercise,
- * then warm-up, sets, reps and pause, then load with its kilos, then rest
- * and note. Ruairi does edit from his phone (October 2026), so it stays
+ * then warm-up, sets and reps, then load with its kilos, then rest and note,
+ * then video. Ruairi does edit from his phone (October 2026), so it stays
  * fully editable there.
  *
  * Clipboard (F28): "Copy" in a day's or a week's ⋯ holds it, and it stays
@@ -159,22 +165,29 @@ const PHONE_CELL =
 
 /**
  * Columns each cell spans in the twelve-column phone card: warm-up | sets |
- * reps | pause (four small numbers), load alone (its kilos line needs the
- * width), rest | note, backoff | video. The exercise takes ten of the first
- * row and remove the last two. Twelve rather than six so the four numbers
- * share one row: the card is no taller than before v15 added two of them.
+ * reps (three small numbers), load alone (its kilos line needs the width),
+ * rest | note, video. The exercise takes eight of the first row, with its
+ * options under it, and the + menu and remove the other four.
  */
-const PHONE_SPAN: Record<Exclude<Column, "exercise">, string> = {
-  warmup: "col-span-3",
-  sets: "col-span-3",
-  reps: "col-span-3",
-  pause: "col-span-3",
+const PHONE_SPAN: Record<Exclude<GridColumn, "exercise">, string> = {
+  warmup: "col-span-4",
+  sets: "col-span-4",
+  reps: "col-span-4",
   load: "col-span-12",
   rest: "col-span-4",
   notes: "col-span-8",
-  backoff: "col-span-8",
   video: "col-span-4",
 };
+
+/**
+ * A cell's `data-cell`, which the arrow keys and `focusAfter` look it up by:
+ * the row, then a grid column's place in `GRID_COLUMNS` or an option's own
+ * name, since only some lines have an option.
+ */
+function cellAt(row: number, col: GridColumn | OptionalColumn | number): string {
+  if (typeof col === "number") return `${row}-${col}`;
+  return `${row}-${(OPTIONAL_COLUMNS as readonly string[]).includes(col) ? col : GRID_COLUMNS.indexOf(col as GridColumn)}`;
+}
 
 const VIEWS = [
   { value: "week", label: "Week" },
@@ -783,15 +796,18 @@ export function ProgramEditor({
   return (
     <div className="flex min-h-full flex-col">
       <header className="flex flex-wrap items-end justify-between gap-4 border-b border-border px-4 pt-4 pb-4 md:px-6 md:pt-5">
-        <div className="flex min-w-0 flex-col gap-1">
+        {/* Takes what the tabs and the start date leave, and wraps under them
+            when that is under 20rem, so a long name has room instead of an
+            ellipsis. */}
+        <div className="flex min-w-0 flex-1 basis-80 flex-col gap-1">
           <Link href="/coach/programs" className="text-ui text-muted">
             ← Programs
           </Link>
-          <InlineText
+          <InlineTextArea
             label="Program name"
             value={tree.name}
             disabled={!editable}
-            className="w-[min(40rem,100%)] text-title font-semibold md:text-display"
+            className="w-full px-1 text-title font-semibold md:text-display"
             onCommit={(name) => (name ? run({ op: "updateProgram", programId: tree.id, name }) : null)}
           />
           <p className="m-0 text-ui text-muted">
@@ -1293,7 +1309,12 @@ function DayEditor({
   const [removing, setRemoving] = useState(false);
   const placement = placeDay(anchor, weekIndex, day.scheduledOn);
   const grid = useRef<HTMLTableSectionElement>(null);
-  const [focusAfter, setFocusAfter] = useState<{ lineId: string; col: Column } | null>(null);
+  const [focusAfter, setFocusAfter] = useState<{ lineId: string; col: GridColumn | OptionalColumn } | null>(null);
+  /**
+   * Options the coach asked for on a line (`${lineId}:${option}`) and has not
+   * removed: drawn even while empty. One that holds a value needs no entry.
+   */
+  const [added, setAdded] = useState<ReadonlySet<string>>(new Set());
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [swapping, setSwapping] = useState<string | null>(null);
   /** Removing this day: dimmed until the tree comes back without it, or back if it failed. */
@@ -1331,7 +1352,7 @@ function DayEditor({
     if (!focusAfter) return;
     const row = lines.findIndex((l) => l.id === focusAfter.lineId);
     if (row < 0) return;
-    grid.current?.querySelector<HTMLElement>(`[data-cell="${row}-${COLUMNS.indexOf(focusAfter.col)}"]`)?.focus();
+    grid.current?.querySelector<HTMLElement>(`[data-cell="${cellAt(row, focusAfter.col)}"]`)?.focus();
     void (async () => {
       await Promise.resolve();
       setFocusAfter(null);
@@ -1339,8 +1360,8 @@ function DayEditor({
   }, [focusAfter, lines]);
 
   const section = useRef<HTMLElement>(null);
-  const focusCell = (row: number, col: number) =>
-    grid.current?.querySelector<HTMLElement>(`[data-cell="${row}-${col}"]`)?.focus();
+  const focusCell = (row: number, col: number | OptionalColumn) =>
+    grid.current?.querySelector<HTMLElement>(`[data-cell="${cellAt(row, col)}"]`)?.focus();
   /** This day's "Add exercise" field: where Enter on the last row goes, to type the next line. */
   const addField = (card: Element | null = section.current) =>
     card?.querySelector<HTMLInputElement>("[data-add-line] input") ?? null;
@@ -1349,7 +1370,7 @@ function DayEditor({
    * above or below, same column -- one grid for the week, as in a sheet.
    * Into a day with no lines, Down lands on its "Add exercise" field.
    */
-  const crossDays = (step: 1 | -1, col: number): boolean => {
+  const crossDays = (step: 1 | -1, col: number | OptionalColumn): boolean => {
     const here = section.current;
     const cards = [...(here?.closest("[data-week-days]")?.querySelectorAll<HTMLElement>("[data-day-card]") ?? [])];
     const other = here ? cards[cards.indexOf(here) + step] : undefined;
@@ -1363,7 +1384,39 @@ function DayEditor({
     return true;
   };
 
-  const onKey = (event: React.KeyboardEvent<HTMLElement>, row: number, col: number) => {
+  /**
+   * Where a key sends the focus from an option's field. The option walks down
+   * the lines that show it, as its column did; sideways leaves it, from its
+   * edge, for the exercise on its left or warm-up on its right.
+   */
+  const moveInOption = (
+    row: number,
+    option: OptionalColumn,
+    key: string,
+    caret: { atStart: boolean; atEnd: boolean } = { atStart: true, atEnd: true },
+  ): { row: number; col: number | OptionalColumn } | null => {
+    const walk = (step: 1 | -1) => {
+      for (let r = row + step; r >= 0 && r < lines.length; r += step) {
+        if (grid.current?.querySelector(`[data-cell="${cellAt(r, option)}"]`)) return { row: r, col: option };
+      }
+      return null;
+    };
+    switch (key) {
+      case "ArrowUp":
+        return walk(-1);
+      case "ArrowDown":
+      case "Enter":
+        return walk(1);
+      case "ArrowLeft":
+        return caret.atStart ? { row, col: 0 } : null;
+      case "ArrowRight":
+        return caret.atEnd ? { row, col: 1 } : null;
+      default:
+        return null;
+    }
+  };
+
+  const onKey = (event: React.KeyboardEvent<HTMLElement>, row: number, col: number | OptionalColumn) => {
     const target = event.currentTarget as HTMLInputElement;
     if (event.altKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
       // Moving a line, the one bulk edit a day needs before Order 20's.
@@ -1375,7 +1428,7 @@ function DayEditor({
       const ids = lines.map((l) => l.id);
       [ids[row], ids[to]] = [ids[to], ids[row]];
       void run({ op: "reorder", level: "prescriptions", parentId: day.id, orderedIds: ids }).then(() =>
-        setFocusAfter({ lineId: lines[row].id, col: COLUMNS[col] }),
+        setFocusAfter({ lineId: lines[row].id, col: typeof col === "number" ? GRID_COLUMNS[col] : col }),
       );
       return;
     }
@@ -1388,7 +1441,10 @@ function DayEditor({
       typeof target.selectionStart === "number" && typeof target.value === "string"
         ? { atStart: target.selectionStart === 0, atEnd: target.selectionEnd === target.value.length }
         : undefined;
-    const next = moveCell({ row, col }, event.key, { rows: lines.length, cols: COLUMNS.length }, caret);
+    const next =
+      typeof col === "number"
+        ? moveCell({ row, col }, event.key, { rows: lines.length, cols: GRID_COLUMNS.length }, caret)
+        : moveInOption(row, col, event.key, caret);
     if (event.key === "Enter") {
       event.preventDefault();
       // Leaving the cell is what commits it. Enter on the last row goes on to
@@ -1454,6 +1510,72 @@ function DayEditor({
     };
     setLeavingLines(without);
     setGone(without);
+  };
+
+  /** The + menu's "Add pause": the field appears, empty, with the keyboard in it. */
+  const addOption = (line: Prescription, option: OptionalColumn) => {
+    setAdded((prev) => new Set(prev).add(`${line.id}:${option}`));
+    setFocusAfter({ lineId: line.id, col: option });
+  };
+
+  /**
+   * "Remove pause": the value goes (null, which is what no pause is) and the
+   * field with it. The field stays up until that save lands, so a refusal
+   * leaves the value where it was, in view, with the reason beside it.
+   */
+  const removeOption = async (line: Prescription, option: OptionalColumn) => {
+    const key = `${line.id}:${option}`;
+    setAdded((prev) => {
+      const next = new Set(prev);
+      next.delete(key);
+      return next;
+    });
+    setErrors((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    await commit(line, option, "", exerciseCell(line.id));
+  };
+
+  /** One option's field, under the exercise: its name, the cell, then what a rule means or why it was refused. */
+  const optionField = (line: Prescription, row: number, option: OptionalColumn, waiting: boolean) => {
+    const key = `${line.id}:${option}`;
+    return (
+      <div key={option} className="mt-1">
+        <label className="flex items-center gap-2">
+          <span className="w-16 flex-none font-mono text-label uppercase text-muted-2">{COLUMN_LABEL[option]}</span>
+          <CellInput
+            data-cell={cellAt(row, option)}
+            aria-label={`${COLUMN_LABEL[option]}, line ${row + 1}`}
+            aria-invalid={errors[key] ? true : undefined}
+            disabled={!editable || waiting}
+            value={cellText(line, option)}
+            onKeyDown={(e) => onKey(e, row, option)}
+            onBlur={(e) => void commit(line, option, e.target.value, e.currentTarget.closest("td"))}
+            className={cn(
+              "h-10 min-w-0 flex-1 rounded-control border bg-surface-2 px-2 text-action text-foreground tabular-nums transition-control focus:outline-none md:h-9 md:text-ui",
+              errors[key] ? "border-danger-line" : "border-border focus:border-accent-line",
+            )}
+          />
+        </label>
+        {option === "backoff" && line.backoff ? (
+          // Order 21: what the rule will do with today's top set.
+          <span className="block px-1 pt-0.5 text-caption text-muted" data-kind="backoff">
+            {describeBackoffCell(line.backoff)}
+          </span>
+        ) : null}
+        {errors[key] ? (
+          <span
+            key={errors[key]}
+            role="alert"
+            className="block px-1 pt-0.5 text-caption text-danger-line motion-safe:animate-rise-in"
+          >
+            {errors[key]}
+          </span>
+        ) : null}
+      </div>
+    );
   };
 
   /**
@@ -1660,7 +1782,7 @@ function DayEditor({
       <table className="block w-full border-collapse text-ui md:table md:min-w-[54rem]">
         <thead className="max-md:hidden">
           <tr className="text-left font-mono text-label uppercase text-muted-2">
-            {COLUMNS.map((column) => (
+            {GRID_COLUMNS.map((column) => (
               <th key={column} scope="col" className="px-1 pb-1 font-normal">
                 {COLUMN_LABEL[column]}
               </th>
@@ -1700,7 +1822,7 @@ function DayEditor({
                   out ? "pointer-events-none animate-row-out" : lineArrived(rowKey) && "animate-fade-in",
                 )}
               >
-                <td className="flash-host col-span-10 px-0 md:w-48 md:px-1 md:py-0.5">
+                <td className="flash-host col-span-8 px-0 md:w-48 md:px-1 md:py-0.5">
                   {swapping === line.id ? (
                     // Escape with the list already shut, or leaving the field,
                     // backs out of the swap with the line as it was; picking
@@ -1757,11 +1879,14 @@ function DayEditor({
                       {waiting ? <span className="ml-2 text-caption font-normal text-muted-2">saving</span> : null}
                     </button>
                   )}
+                  {OPTIONAL_COLUMNS.map((option) =>
+                    optionShown(line, option, added.has(`${line.id}:${option}`)) ? optionField(line, row, option, waiting !== null) : null,
+                  )}
                 </td>
-                {COLUMNS.slice(1).map((column, offset) => {
+                {GRID_COLUMNS.slice(1).map((column, offset) => {
                   const col = offset + 1;
                   const key = `${line.id}:${column}`;
-                  const text = cellText(line, column as Exclude<Column, "exercise">);
+                  const text = cellText(line, column as Exclude<GridColumn, "exercise">);
                   return (
                     <td
                       key={column}
@@ -1769,13 +1894,10 @@ function DayEditor({
                       className={cn(
                         "flash-host px-0 md:px-1 md:py-0.5",
                         PHONE_CELL,
-                        PHONE_SPAN[column as Exclude<Column, "exercise">],
-                        column === "warmup" || column === "sets" || column === "reps" || column === "pause" || column === "rest"
-                          ? "md:w-16"
-                          : "",
+                        PHONE_SPAN[column as Exclude<GridColumn, "exercise">],
+                        column === "warmup" || column === "sets" || column === "reps" || column === "rest" ? "md:w-16" : "",
                         // Wide enough for "→ 142.5 kg · Squat training max 190, set 12 Sep" on two lines.
                         column === "load" ? "md:w-64" : "",
-                        column === "backoff" ? "md:w-36" : "",
                         column === "video" ? "md:w-16" : "",
                       )}
                     >
@@ -1833,12 +1955,6 @@ function DayEditor({
                         // where the coach can still set the max.
                         <LoadPreviewLine preview={preview} athleteId={athleteId} editable={editable} onMaxAdded={onMaxAdded} />
                       ) : null}
-                      {column === "backoff" && line.backoff ? (
-                        // Order 21: what the rule will do with today's top set.
-                        <span className="block px-1 pt-0.5 text-caption text-muted" data-kind="backoff">
-                          {describeBackoffCell(line.backoff)}
-                        </span>
-                      ) : null}
                       {errors[key] ? (
                         <span
                           key={errors[key]}
@@ -1852,17 +1968,32 @@ function DayEditor({
                   );
                 })}
                 {/* Phone: top right of the card, beside the exercise. */}
-                <td className="flash-host col-span-2 col-start-11 row-start-1 px-0 text-right md:w-10 md:px-1 md:py-0.5">
+                <td className="flash-host col-span-4 col-start-9 row-start-1 px-0 md:w-20 md:px-1 md:py-0.5">
                   {editable ? (
-                    <button
-                      type="button"
-                      aria-label={`Remove line ${row + 1}`}
-                      disabled={out}
-                      onClick={() => void removeLine(line)}
-                      className="h-10 min-w-10 rounded-control px-2 text-muted transition-control press hover:bg-surface-2 hover:text-foreground focus-visible:bg-surface-2 focus-visible:text-foreground md:h-9 md:min-w-0"
-                    >
-                      ×
-                    </button>
+                    <div className="flex items-start justify-end">
+                      <Menu
+                        label={`Options for line ${row + 1}`}
+                        glyph="+"
+                        float
+                        disabled={out || waiting !== null}
+                        className="[&>button]:size-9 max-md:[&>button]:size-10"
+                        items={OPTIONAL_COLUMNS.map((option) => {
+                          const word = COLUMN_LABEL[option].toLowerCase();
+                          return optionShown(line, option, added.has(`${line.id}:${option}`))
+                            ? { label: `Remove ${word}`, onSelect: () => void removeOption(line, option) }
+                            : { label: `Add ${word}`, onSelect: () => addOption(line, option) };
+                        })}
+                      />
+                      <button
+                        type="button"
+                        aria-label={`Remove line ${row + 1}`}
+                        disabled={out}
+                        onClick={() => void removeLine(line)}
+                        className="h-10 min-w-10 rounded-control px-2 text-muted transition-control press hover:bg-surface-2 hover:text-foreground focus-visible:bg-surface-2 focus-visible:text-foreground md:h-9 md:min-w-0"
+                      >
+                        ×
+                      </button>
+                    </div>
                   ) : null}
                 </td>
               </tr>
@@ -1889,12 +2020,17 @@ function DayEditor({
         </div>
       ) : null}
 
-      <InlineText
+      {/* Prose, so room for it: three lines to start, growing with the text.
+          Enter is a new line; leaving the field (or Ctrl/Cmd+Enter) saves. */}
+      <InlineTextArea
         label={`${title} note`}
         value={day.notes ?? ""}
         placeholder="A note for the athlete, shown under Today's card"
         disabled={!editable}
-        className="h-10 text-action md:h-auto md:text-ui"
+        minRows={3}
+        multiline
+        framed
+        className="w-full px-2 py-1.5 text-action md:text-ui"
         onCommit={(notes) => run({ op: "updateDay", dayId: day.id, notes })}
       />
     </section>

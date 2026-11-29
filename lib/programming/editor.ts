@@ -25,10 +25,11 @@ import { rankExercises, type Exercise } from "@/lib/exercises/match";
  */
 
 /**
- * The grid's editable columns, left to right. Backoff (Order 21) is a typed
- * rule; `video` (Order 30) is a toggle, not a typed cell. `warmup` and
+ * Every field a line has, in the order the line reads. Backoff (Order 21) is a
+ * typed rule; `video` (Order 30) is a toggle, not a typed cell. `warmup` and
  * `pause` (v15) sit where the line reads them: "2 warm-up, then 3 x 5 with a
- * 2s pause at 75%".
+ * 2s pause at 75%". `pause` and `backoff` are optional (below): the grid draws
+ * `GRID_COLUMNS`, and those two on the lines that have them.
  */
 export const COLUMNS = [
   "exercise",
@@ -43,6 +44,29 @@ export const COLUMNS = [
   "video",
 ] as const;
 export type Column = (typeof COLUMNS)[number];
+
+/**
+ * Fields a line carries only when the coach adds one (F34). They are still
+ * columns -- `cellText` and `commitCell` read and write them like any other --
+ * but the grid does not draw them for every line: a line shows one only once
+ * it was added from the row's options menu, or when it already holds a value.
+ */
+export const OPTIONAL_COLUMNS = ["pause", "backoff"] as const;
+export type OptionalColumn = (typeof OPTIONAL_COLUMNS)[number];
+
+/** The columns every line shows, left to right: what the headers, the arrow keys and `data-cell` count. */
+export type GridColumn = Exclude<Column, OptionalColumn>;
+export const GRID_COLUMNS = COLUMNS.filter((c): c is GridColumn => !(OPTIONAL_COLUMNS as readonly Column[]).includes(c));
+
+/**
+ * Whether a line draws an optional field. `added` is the coach having just
+ * asked for it from the menu: an empty field stays up until it is removed.
+ * A field that holds a value is always up, whatever `added` says -- the grid
+ * never hides what it has stored, and a pause of 0s is a value.
+ */
+export function optionShown(line: Prescription, option: OptionalColumn, added: boolean): boolean {
+  return added || cellText(line, option) !== "";
+}
 
 /* -------------------------------------------------------------------------
  * The load cell's indicator

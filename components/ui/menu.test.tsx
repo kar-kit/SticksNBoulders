@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Menu } from "./menu";
 
@@ -97,5 +97,28 @@ describe("the ⋯ menu", () => {
   it("renders nothing when it has nothing to offer", () => {
     render(<Menu label="Empty actions" items={[false, null]} />);
     expect(screen.queryByRole("button", { name: "Empty actions" })).not.toBeInTheDocument();
+  });
+
+  it("shows the glyph it is given instead of the dots", () => {
+    render(<Menu label="Options" glyph="+" items={[{ label: "Add pause", onSelect: vi.fn() }]} />);
+    expect(screen.getByRole("button", { name: "Options" })).toHaveTextContent("+");
+  });
+
+  it("floats over the page when asked, so a scrolling parent cannot clip it, and shuts when the page scrolls", async () => {
+    const user = userEvent.setup();
+    render(<Menu label="Options" float items={[{ label: "Add pause", onSelect: vi.fn() }]} />);
+    await user.click(screen.getByRole("button", { name: "Options" }));
+    expect(screen.getByRole("menu").className).toContain("fixed");
+    fireEvent.scroll(window);
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  });
+
+  it("stays in its parent otherwise", async () => {
+    const user = userEvent.setup();
+    render(<Menu label="Options" items={[{ label: "Add pause", onSelect: vi.fn() }]} />);
+    await user.click(screen.getByRole("button", { name: "Options" }));
+    expect(screen.getByRole("menu").className).toContain("absolute");
+    fireEvent.scroll(window);
+    expect(screen.getByRole("menu")).toBeInTheDocument();
   });
 });

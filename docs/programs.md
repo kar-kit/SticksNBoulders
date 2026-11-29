@@ -300,15 +300,41 @@ index:
   (`lib/exercises/seed.ts`): pause only, variations like Pause Squat stay
   separate exercises, and there is still no tempo system.
 
-They are the grid's `Warm-up` (before Sets) and `Pause` (after Reps) columns,
-each a one-field `updatePrescription` like every other cell; the pause cell
-takes `2`, `2s` or `2 sec`. `copyWeekPlan` carries them, and `copyPrescription`
+Warm-up is the grid's `Warm-up` column (before Sets). Pause is not a column:
+most lines have none, so it is an option a line carries (F34, below). Each is a
+one-field `updatePrescription` like every other cell; the pause field takes
+`2`, `2s` or `2 sec`. `copyWeekPlan` carries them, and `copyPrescription`
 copies them through `lineContent` untouched. The athlete reads them in
 `lineSummaries` -- "3 × 5 · 2s pause · 152.5 kg (75%) · +2 warm-up" -- on Log
 Session, Today, My Program and the coach's Athlete View. Display only: the
 logger's rows and the snapshot stored on a set (so the CSV's Prescription
 column) are unchanged. A line written with neither writes the row it did
 before v15, so only setting one needs the columns to exist.
+
+## Pause and backoff are options on a line (F34)
+
+UI only: no column, op or stored value changed. Most lines prescribe neither
+pause nor backoff, and two always-drawn columns made every line carry a cell it
+did not use, so the grid's columns are now Exercise, Warm-up, Sets, Reps, Load,
+Rest, Note and Video (`GRID_COLUMNS` in `lib/programming/editor.ts`).
+
+- Each line has a **+** menu beside its ×: "Add pause", "Add backoff", or
+  "Remove pause", "Remove backoff" once the line has one. The field appears
+  under the exercise's name, empty, with the keyboard in it.
+- A line shows a field when the coach added it **or it already holds a value**
+  (`optionShown`): nothing stored is ever hidden. Pause 0s is a value.
+- Removing it sends the same one-field `updatePrescription` with `null` (no
+  pause, no backoff), and the field goes. A refused save leaves it in view with
+  the reason. Emptying the text and leaving the field does the same.
+- Keys: Tab walks exercise, its options, then Warm-up to Video. Up, Down and
+  Enter in an option move to the next line that shows the same option; Left and
+  Right at its edge go to Exercise or Warm-up.
+- Backoff (Order 21) is unchanged otherwise, and is expected to be retired by
+  F35; only when it is shown moved.
+
+The same change gave a day's note a three-line, growing field (Enter is a new
+line, leaving it or Ctrl/Cmd+Enter saves; athletes see its line breaks) and
+let the program's name wrap instead of clipping at a fixed width (F33).
 
 ## Video required (Order 30)
 
@@ -344,7 +370,8 @@ by feel, which no kind expresses. No fixed-kg kind is built or needed.
 e1RM (`lib/programming/backoff.ts`, `BackoffRule`), and whether the cap of 5
 (`DEFAULT_DROP_CAP`) is right. Both wait on his example.
 
-A line can carry a backoff rule in its **Backoff** cell (after Note). The rule
+A line can carry a backoff rule in its **Backoff** field (an option, below the
+exercise's name: see "Pause and backoff are options"). The rule
 is the coach's, executed on the phone against the top set the athlete
 **actually logged** for that line today -- never a prescribed or stored number,
 and never generated. Stored as canonical text in the optional
