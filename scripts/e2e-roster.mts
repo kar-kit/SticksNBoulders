@@ -104,7 +104,7 @@ const tableHrefs = (p: Page) =>
   );
 
 const link = async (athlete: { $id: string }, name: string) => {
-  await ensureCircle(teams, athlete.$id, name);
+  await ensureCircle(teams, athlete.$id);
   await addCoachToCircle(teams, athlete.$id, coach.$id);
   await db.createRow({
     databaseId: D, tableId: "profiles", rowId: athlete.$id,

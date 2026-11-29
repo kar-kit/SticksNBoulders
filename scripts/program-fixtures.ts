@@ -88,8 +88,8 @@ export async function linkPair(
 ): Promise<{ linkId: string | null }> {
   const db = new TablesDB(client);
   const teams = new Teams(client);
-  await ensureCircle(teams, pair.athleteId, pair.athleteName);
-  await ensureCircle(teams, pair.coachId, pair.coachName);
+  await ensureCircle(teams, pair.athleteId);
+  await ensureCircle(teams, pair.coachId);
   await addCoachToCircle(teams, pair.athleteId, pair.coachId);
 
   const existing = await db.listRows({

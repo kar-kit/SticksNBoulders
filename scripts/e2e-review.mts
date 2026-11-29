@@ -74,8 +74,8 @@ let videoFileId = "";
 let failure: unknown = null;
 
 try {
-  await ensureCircle(teams, athlete.$id, "Review Athlete");
-  await ensureCircle(teams, coach.$id, "Review Coach");
+  await ensureCircle(teams, athlete.$id);
+  await ensureCircle(teams, coach.$id);
   await addCoachToCircle(teams, athlete.$id, coach.$id);
 
   const athleteDb = asUser((await users.createSession({ userId: athlete.$id })).secret);

@@ -194,7 +194,7 @@ const dotsAs = async (tables: WebTablesDB, today = TODAY): Promise<DotsResult> =
 };
 
 try {
-  await ensureCircle(teams, athlete.$id, "DOTS Athlete");
+  await ensureCircle(teams, athlete.$id);
   await addCoachToCircle(teams, athlete.$id, coach.$id);
 
   const athleteDb = asUser((await users.createSession({ userId: athlete.$id })).secret);

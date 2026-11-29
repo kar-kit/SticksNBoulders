@@ -72,7 +72,7 @@ const athlete = await users.create({
 // in their own circle cannot upload at all. Onboarding does this through
 // /api/circle; the script has to do it too, and the last check below is what
 // stops that dependency being rediscovered the hard way.
-await ensureCircle(teams, athlete.$id, "E2E Video");
+await ensureCircle(teams, athlete.$id);
 
 const session = await users.createSession({ userId: athlete.$id });
 browserAppwrite().client.setSession(session.secret);

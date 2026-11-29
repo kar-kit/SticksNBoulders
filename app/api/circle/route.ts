@@ -36,7 +36,6 @@ export async function POST(request: Request) {
   const config = serverAppwriteConfig();
 
   let userId: string;
-  let name: string;
   try {
     // Identified by the token alone. No API key on this client, so a forged or
     // expired JWT simply fails here.
@@ -45,8 +44,9 @@ export async function POST(request: Request) {
       .setProject(config.projectId)
       .setJWT(jwt);
     const user = await new Account(asCaller).get();
+    // The id and nothing else. The circle's name is readable by the coach who
+    // joins it, so it must not carry the athlete's name or email address.
     userId = user.$id;
-    name = user.name || user.email || "Athlete";
   } catch {
     return NextResponse.json({ error: "unauthenticated" }, { status: 401 });
   }
@@ -54,7 +54,7 @@ export async function POST(request: Request) {
   try {
     // Now with the admin key, because the team must not belong to the athlete.
     const teams = new Teams(createServerClient(config));
-    const teamId = await ensureCircle(teams, userId, name);
+    const teamId = await ensureCircle(teams, userId);
     return NextResponse.json({ teamId }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     // Logged rather than swallowed: silently failing here looks exactly like

@@ -156,7 +156,7 @@ try {
   stranger = await mkUser("s", "Louis Stranger");
 
   // --- the athlete, linked -------------------------------------------------
-  await ensureCircle(teams, athlete.$id, "Joey Pang");
+  await ensureCircle(teams, athlete.$id);
   await addCoachToCircle(teams, athlete.$id, coach.$id);
   await db.createRow({
     databaseId: D,

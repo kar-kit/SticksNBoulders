@@ -125,8 +125,8 @@ const poll = async <T,>(read: () => Promise<T>, done: (value: T) => boolean, ms 
 const browser = await chromium.launch();
 
 try {
-  await ensureCircle(teams, athlete.$id, "Joey Pang");
-  await ensureCircle(teams, coach.$id, "Ruairi Deane");
+  await ensureCircle(teams, athlete.$id);
+  await ensureCircle(teams, coach.$id);
   await addCoachToCircle(teams, athlete.$id, coach.$id);
   for (const [user, name] of [
     [athlete, "Joey Pang"],

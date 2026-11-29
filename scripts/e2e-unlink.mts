@@ -104,7 +104,7 @@ const browser = await chromium.launch();
 try {
   // --- a linked pair, through the real endpoints ---------------------------
   console.log("\nA coach and an athlete, linked");
-  await ensureCircle(teams, athlete.$id, "Joey Pang");
+  await ensureCircle(teams, athlete.$id);
   const profileId = ID.unique();
   await db.createRow({
     databaseId: D, tableId: "profiles", rowId: profileId,

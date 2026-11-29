@@ -73,7 +73,7 @@ const inBatches = async <T,>(items: T[], size: number, run: (item: T) => Promise
 };
 
 try {
-  await ensureCircle(teams, athlete.$id, "Export Athlete");
+  await ensureCircle(teams, athlete.$id);
   await addCoachToCircle(teams, athlete.$id, coach.$id);
 
   // A custom exercise whose name would be a formula in Excel.
