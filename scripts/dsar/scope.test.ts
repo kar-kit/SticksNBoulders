@@ -3,8 +3,14 @@ import { schema } from "../../appwrite/schema";
 import { circleTeamId } from "../../appwrite/documents/circle";
 import { avatarPermissions, programPermissions, videoPermissions } from "../../appwrite/documents/policy";
 import { personColumnsOf } from "../e2e-fixture-scope";
+import { APPWRITE_ID } from "../../appwrite/backup/bucket";
+import { subjectHash } from "./oplog";
 import {
   AUTHOR_COLUMN,
+  CONSENTS_ON_ERASURE,
+  ERASED_PLACEHOLDER,
+  consentSubjectId,
+  erasureRules,
   BUCKET_IDS,
   ERASE_ORDER,
   ERASURE,
@@ -50,31 +56,51 @@ describe("dsar scope", () => {
     expect(BUCKET_IDS).toEqual(schema.buckets.map((b) => b.id));
   });
 
-  it("anonymises only nullable columns", () => {
+  it("anonymises only nullable columns, or required strings it gives a fixed value", () => {
+    const fixedValue = new Set(["reference_maxes.recorded_by", "consents.user_id"]);
     for (const [tableId, rules] of Object.entries(ERASURE)) {
       const table = schema.tables.find((t) => t.id === tableId)!;
       for (const [column, action] of Object.entries(rules)) {
-        if (action !== "anonymise") continue;
+        if (action !== "anonymise" || fixedValue.has(`${tableId}.${column}`)) continue;
         expect(table.columns.find((c) => c.key === column)!.required, `${tableId}.${column}`).toBe(false);
       }
     }
   });
 
+  it("keeps consents as minimised evidence, behind one switch", () => {
+    expect(CONSENTS_ON_ERASURE).toBe("minimise");
+    expect(erasureRules("minimise").consents).toEqual({ user_id: "anonymise" });
+    expect(erasureRules("delete").consents).toEqual({ user_id: "delete" });
+    const id = consentSubjectId("user123");
+    expect(id).toHaveLength(36);
+    expect(subjectHash("user123")).toContain(id.slice(1));
+    const row = { $id: "c1", $permissions: ['read("user:user123")'], user_id: "user123", kind: "terms", version: "v", granted: true, source: "welcome", accepted_at: "t" };
+    expect(anonymisePatch("consents", row, "user123")).toEqual({ data: { user_id: id }, permissions: [] });
+    expect(() => anonymisePatch("consents", { ...row, user_id: "other" }, "user123")).toThrow();
+  });
+
+  it("uses a placeholder that can never be a real account id", () => {
+    expect(APPWRITE_ID.test(ERASED_PLACEHOLDER)).toBe(false);
+    expect(ERASED_PLACEHOLDER.length).toBeLessThanOrEqual(36);
+    const row = { $id: "m1", $permissions: ['read("user:b")'], athlete_id: "b", recorded_by: "c" };
+    expect(anonymisePatch("reference_maxes", row, "c")).toEqual({ data: { recorded_by: ERASED_PLACEHOLDER }, permissions: ['read("user:b")'] });
+  });
+
   it("delete beats anonymise beats retain", () => {
     expect(actionFor("programs", ["athlete_id", "coach_id"])).toBe("delete");
     expect(actionFor("programs", ["athlete_id"])).toBe("anonymise");
-    expect(actionFor("reference_maxes", ["recorded_by"])).toBe("retain");
+    expect(actionFor("reference_maxes", ["recorded_by"])).toBe("anonymise");
     expect(actionFor("reference_maxes", ["athlete_id", "recorded_by"])).toBe("delete");
     expect(() => actionFor("nope", ["x"])).toThrow(/No erasure rule/);
   });
 
   it("turns a program row into the coach's template stamp, off the calendar", () => {
     const row = { $id: "d1", $permissions: programPermissions({ coachId: "c", athleteId: "a" }), coach_id: "c", athlete_id: "a", scheduled_on: "2026-10-06" };
-    expect(anonymisePatch("program_days", row)).toEqual({
-      data: { athlete_id: null, scheduled_on: null },
+    expect(anonymisePatch("program_days", row, "a")).toEqual({
+      data: { athlete_id: null, notes: null, scheduled_on: null },
       permissions: programPermissions({ coachId: "c", athleteId: null }),
     });
-    const patched = JSON.stringify(anonymisePatch("program_days", row));
+    const patched = JSON.stringify(anonymisePatch("program_days", row, "a"));
     expect(patched).not.toContain('user:a"');
     expect(patched).not.toContain(circleTeamId("a"));
   });

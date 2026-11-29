@@ -24,6 +24,16 @@ import { DSAR_LOG_ENV, appendLogLine, subjectHash } from "./dsar/oplog";
 
 dedupeSdkWarnings();
 
+const ANONYMISE_NOTE: Record<string, string> = {
+  programs: "becomes the coach's template, notes cleared",
+  program_blocks: "template, notes cleared",
+  program_weeks: "template, notes cleared",
+  program_days: "template, notes and date cleared",
+  prescriptions: "template, notes cleared",
+  reference_maxes: "another athlete's max; recorder overwritten with the placeholder",
+  consents: "kept as evidence, id hashed, permissions emptied",
+};
+
 const parsed = parseDeleteArgs(process.argv.slice(2));
 if (!parsed.ok) {
   console.error(parsed.error);
@@ -48,8 +58,8 @@ console.log(`  account  ${plan.accountExists ? "exists" : "not found (already de
 for (const [table, n] of Object.entries(summary.tables)) {
   const parts = [
     n.delete ? `${n.delete} delete` : "",
-    n.anonymise ? `${n.anonymise} anonymise (becomes the coach's unassigned template)` : "",
-    n.retain ? `${n.retain} retain (another athlete's max; names them only as recorder)` : "",
+    n.anonymise ? `${n.anonymise} anonymise (${ANONYMISE_NOTE[table] ?? "kept, person removed"})` : "",
+    n.retain ? `${n.retain} retain` : "",
   ].filter(Boolean);
   console.log(`  table    ${table.padEnd(22)} ${parts.join(", ")}`);
 }

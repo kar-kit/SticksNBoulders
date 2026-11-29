@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { circleTeamId } from "../../appwrite/documents/circle";
-import { programPermissions } from "../../appwrite/documents/policy";
+import { programPermissions, referenceMaxPermissions } from "../../appwrite/documents/policy";
+import { consentSubjectId, ERASED_PLACEHOLDER } from "./scope";
 import { applyErasure, nothingLeft, planErasure, refusal, summarise } from "./erase";
 import { A, B, C, Z, mentions, world } from "./fixtures";
 
@@ -45,7 +46,7 @@ describe("dry run", () => {
       push_subscriptions: { delete: 1, anonymise: 0, retain: 0 },
       api_requests: { delete: 1, anonymise: 0, retain: 0 },
       api_tokens: { delete: 1, anonymise: 0, retain: 0 },
-      consents: { delete: 1, anonymise: 0, retain: 0 },
+      consents: { delete: 0, anonymise: 1, retain: 0 },
       profiles: { delete: 1, anonymise: 0, retain: 0 },
     });
     // clipB1 is pointed at by setA2 but stamped to B: never in scope.
@@ -102,6 +103,33 @@ describe("--yes", () => {
     expect(store.teams.get(circleTeamId(B))!.map((m) => m.userId).sort()).toEqual([B, C].sort());
     expect(store.accounts.has(Z)).toBe(true);
     expect(store.rows.get("exercises")!.has("exC")).toBe(true);
+  });
+
+  it("keeps the consent row as evidence, minimised: hashed id, no permissions, nothing added", async () => {
+    const store = world();
+    const before = { ...store.rows.get("consents")!.get("conA")! };
+    await applyErasure(store, await planErasure(store, A));
+    const after = store.rows.get("consents")!.get("conA")!;
+    expect(after.user_id).toBe(consentSubjectId(A));
+    expect(after.$permissions).toEqual([]);
+    for (const key of ["kind", "version", "granted", "source", "accepted_at"]) expect(after[key]).toBe(before[key]);
+    expect(Object.keys(after).sort()).toEqual(Object.keys(before).sort());
+  });
+
+  it("clears the coach's free text on the anonymised program, and leaves the coach's own template alone", async () => {
+    const store = world();
+    await applyErasure(store, await planErasure(store, A));
+    for (const [table, id] of [["programs", "prgA"], ["program_blocks", "prgA-blk"], ["program_weeks", "prgA-wk"], ["program_days", "prgA-day"], ["prescriptions", "prgA-rx"]]) {
+      const row = store.rows.get(table)!.get(id)!;
+      expect(row.notes, `${table}/${id}`).toBeNull();
+      expect(row.athlete_id).toBeNull();
+    }
+    // Structure kept.
+    expect(store.rows.get("programs")!.get("prgA")!.name).toBe("Block prgA");
+    expect(store.rows.get("prescriptions")!.get("prgA-rx")!).toMatchObject({ set_count: 3, reps: 5, load: "75%" });
+    // The coach's template and B's program untouched.
+    expect(store.rows.get("programs")!.get("prgT")!.notes).toBe("Coach note on prgT");
+    expect(store.rows.get("program_days")!.get("prgB-day")!.notes).toBe("Day note on prgB");
   });
 
   it("cuts access before it deletes anything, and deletes files before rows", async () => {
@@ -163,18 +191,21 @@ describe("a coach with linked athletes", () => {
     expect(store.rows.get("thread_reads")!.size).toBe(0);
     expect(store.rows.get("invite_codes")!.size).toBe(0);
 
-    // The athletes' maxes stay: they are the athletes' data, C only typed them.
-    expect(store.rows.get("reference_maxes")!.get("rmA")!.recorded_by).toBe(C);
-    expect(store.rows.get("reference_maxes")!.has("rmB")).toBe(true);
-    expect(result.rowsRetained).toBe(2);
+    // The athletes' maxes stay, number and stamp unchanged; C's id is replaced.
+    expect(store.rows.get("reference_maxes")!.get("rmA")!.recorded_by).toBe(ERASED_PLACEHOLDER);
+    expect(store.rows.get("reference_maxes")!.get("rmB")!.recorded_by).toBe(ERASED_PLACEHOLDER);
+    expect(store.rows.get("reference_maxes")!.get("rmB")!.value_kg).toBe(90);
+    expect(store.rows.get("reference_maxes")!.get("rmB")!.$permissions).toEqual(referenceMaxPermissions({ athleteId: B }));
+    expect(result.rowsAnonymised.reference_maxes).toBe(2);
+    expect(result.rowsRetained).toBe(0);
 
     // And the athletes' own training is untouched.
     expect(store.rows.get("sets")!.size).toBe(4);
     expect(store.rows.get("profiles")!.has(A)).toBe(true);
     expect([...store.files.get("avatars")!.keys()]).toEqual(["athA_abcd1234"]);
 
-    // Only the retained max rows still name C, and none grants C anything.
-    expect(mentions(store, C)).toEqual(["reference_maxes/rmA", "reference_maxes/rmB"]);
+    // Nothing names or grants C any more.
+    expect(mentions(store, C)).toEqual([]);
     expect(store.accounts.has(C)).toBe(false);
   });
 

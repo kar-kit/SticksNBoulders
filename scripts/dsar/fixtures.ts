@@ -97,11 +97,11 @@ export function world(): FakeStore {
 
   const program = (id: string, athlete: string | null) => {
     const perms = programPermissions({ coachId: C, athleteId: athlete });
-    s.addRow("programs", { $id: id, $permissions: perms, coach_id: C, athlete_id: athlete, name: `Block ${id}`, status: athlete ? "published" : "draft", start_on: athlete ? "2026-10-05" : null, notes: null, template_id: null, created_at: "2026-10-01T00:00:00.000Z", updated_at: "2026-10-01T00:00:00.000Z" });
-    s.addRow("program_blocks", { $id: `${id}-blk`, $permissions: perms, program_id: id, coach_id: C, athlete_id: athlete, position: 0, name: "Volume", notes: null });
-    s.addRow("program_weeks", { $id: `${id}-wk`, $permissions: perms, program_id: id, block_id: `${id}-blk`, coach_id: C, athlete_id: athlete, position: 0, label: "W1", status: "published", notes: null });
-    s.addRow("program_days", { $id: `${id}-day`, $permissions: perms, program_id: id, block_id: `${id}-blk`, week_id: `${id}-wk`, coach_id: C, athlete_id: athlete, position: 0, label: "Day 1", scheduled_on: athlete ? "2026-10-06" : null, notes: null });
-    s.addRow("prescriptions", { $id: `${id}-rx`, $permissions: perms, program_id: id, week_id: `${id}-wk`, day_id: `${id}-day`, coach_id: C, athlete_id: athlete, exercise_id: "exC", position: 0, set_count: 3, reps: 5, load: "75%", updated_at: "2026-10-01T00:00:00.000Z" });
+    s.addRow("programs", { $id: id, $permissions: perms, coach_id: C, athlete_id: athlete, name: `Block ${id}`, status: athlete ? "published" : "draft", start_on: athlete ? "2026-10-05" : null, notes: `Coach note on ${id}`, template_id: null, created_at: "2026-10-01T00:00:00.000Z", updated_at: "2026-10-01T00:00:00.000Z" });
+    s.addRow("program_blocks", { $id: `${id}-blk`, $permissions: perms, program_id: id, coach_id: C, athlete_id: athlete, position: 0, name: "Volume", notes: `Block note on ${id}` });
+    s.addRow("program_weeks", { $id: `${id}-wk`, $permissions: perms, program_id: id, block_id: `${id}-blk`, coach_id: C, athlete_id: athlete, position: 0, label: "W1", status: "published", notes: `Week note on ${id}` });
+    s.addRow("program_days", { $id: `${id}-day`, $permissions: perms, program_id: id, block_id: `${id}-blk`, week_id: `${id}-wk`, coach_id: C, athlete_id: athlete, position: 0, label: "Day 1", scheduled_on: athlete ? "2026-10-06" : null, notes: `Day note on ${id}` });
+    s.addRow("prescriptions", { $id: `${id}-rx`, $permissions: perms, program_id: id, week_id: `${id}-wk`, day_id: `${id}-day`, coach_id: C, athlete_id: athlete, exercise_id: "exC", position: 0, set_count: 3, reps: 5, load: "75%", notes: `Line note on ${id}`, updated_at: "2026-10-01T00:00:00.000Z" });
   };
   program("prgA", A);
   program("prgB", B);

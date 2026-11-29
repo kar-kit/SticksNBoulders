@@ -72,7 +72,7 @@ export async function planErasure(reader: DsarReader, userId: string): Promise<E
         rowId: row.$id,
         action,
         columns,
-        ...(action === "anonymise" ? { patch: anonymisePatch(tableId, row) } : {}),
+        ...(action === "anonymise" ? { patch: anonymisePatch(tableId, row, userId) } : {}),
       });
     }
   }
