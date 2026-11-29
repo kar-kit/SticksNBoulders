@@ -53,6 +53,7 @@ import { POSTER_BUCKET, posterIdFor } from "../appwrite/documents/poster";
 import { PROXY_BUCKET, proxyIdFor } from "../appwrite/documents/proxy";
 import { AVATAR_BUCKET, newAvatarFileId } from "../appwrite/documents/avatar";
 import { authenticRows, isAuthentic, ownerProof } from "../appwrite/documents/provenance";
+import { pageAll, pageQueries } from "./dsar/paging";
 import { toReaction } from "../lib/review/reactions";
 import { FUNCTIONS } from "../appwrite/functions";
 import type { RowWriter } from "../appwrite/documents/row-writer";
@@ -1601,42 +1602,45 @@ async function scanStamps() {
     let scanned = 0;
     const drift: string[] = [];
     const broken: string[] = [];
-    let cursor: string | undefined;
-    for (;;) {
-      const queries = [Query.limit(100), Query.orderAsc("$id")];
-      if (cursor) queries.push(Query.cursorAfter(cursor));
-      const page = await adminDb.listRows({ databaseId: D, tableId: table.id, queries });
-      for (const row of page.rows as unknown as Models.DefaultRow[]) {
-        scanned += 1;
-        const data = row as unknown as Record<string, unknown>;
-        const want = expectedStamp(table.id, data);
-        if (want === null) {
-          drift.push(`${row.$id}: missing the owner fields a stamp is derived from`);
-          continue;
-        }
-        const { missing, extra } = stampDrift(want, row.$permissions);
-        if (missing.length || extra.length) {
-          drift.push(`${row.$id}: missing ${JSON.stringify(missing)} extra ${JSON.stringify(extra)}`);
-        }
-        // Authorship, not just shape: a row whose stamp matches the policy for
-        // the owner it names was written by that owner (or the server).
-        if (!isAuthentic(table.id, data)) broken.push(`${row.$id}: not written by the owner it names`);
-        for (const rule of rulesFor(table.id)) {
-          const problem = rule.invariant!(data);
-          if (problem) broken.push(`${row.$id}: ${problem}`);
-        }
-        if (table.id === "programs") {
-          programsById.set(row.$id, { coach_id: String(data.coach_id), athlete_id: typeof data.athlete_id === "string" ? data.athlete_id : null });
-        } else if (programsById.size > 0 && typeof data.program_id === "string") {
-          const parent = programsById.get(data.program_id);
-          if (!parent) broken.push(`${row.$id}: program ${data.program_id} does not exist`);
-          else if (parent.coach_id !== data.coach_id || parent.athlete_id !== (typeof data.athlete_id === "string" ? data.athlete_id : null)) {
-            broken.push(`${row.$id}: coach/athlete differ from program ${data.program_id}`);
-          }
+    // Paged by scripts/dsar/paging.ts: set_reviews and thread_reads ids are
+    // 41 to 44 characters, which Appwrite refuses as a cursor, and a short
+    // page is not the end while fewer than total rows are held.
+    const rows = await pageAll(
+      async (request) => {
+        const page = await adminDb.listRows({ databaseId: D, tableId: table.id, queries: pageQueries(request, true) });
+        return { total: page.total, items: page.rows as unknown as Models.DefaultRow[] };
+      },
+      (row) => row.$id,
+      table.id,
+    );
+    for (const row of rows) {
+      scanned += 1;
+      const data = row as unknown as Record<string, unknown>;
+      const want = expectedStamp(table.id, data);
+      if (want === null) {
+        drift.push(`${row.$id}: missing the owner fields a stamp is derived from`);
+        continue;
+      }
+      const { missing, extra } = stampDrift(want, row.$permissions);
+      if (missing.length || extra.length) {
+        drift.push(`${row.$id}: missing ${JSON.stringify(missing)} extra ${JSON.stringify(extra)}`);
+      }
+      // Authorship, not just shape: a row whose stamp matches the policy for
+      // the owner it names was written by that owner (or the server).
+      if (!isAuthentic(table.id, data)) broken.push(`${row.$id}: not written by the owner it names`);
+      for (const rule of rulesFor(table.id)) {
+        const problem = rule.invariant!(data);
+        if (problem) broken.push(`${row.$id}: ${problem}`);
+      }
+      if (table.id === "programs") {
+        programsById.set(row.$id, { coach_id: String(data.coach_id), athlete_id: typeof data.athlete_id === "string" ? data.athlete_id : null });
+      } else if (programsById.size > 0 && typeof data.program_id === "string") {
+        const parent = programsById.get(data.program_id);
+        if (!parent) broken.push(`${row.$id}: program ${data.program_id} does not exist`);
+        else if (parent.coach_id !== data.coach_id || parent.athlete_id !== (typeof data.athlete_id === "string" ? data.athlete_id : null)) {
+          broken.push(`${row.$id}: coach/athlete differ from program ${data.program_id}`);
         }
       }
-      if (page.rows.length < 100) break;
-      cursor = page.rows[page.rows.length - 1].$id;
     }
     check(
       `${table.id}: ${scanned} row(s), every stamp matches the policy`,
