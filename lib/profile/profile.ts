@@ -99,10 +99,16 @@ export const needsSex = (profile: Profile | null): boolean =>
  * showing "Athlete", and an email address in front of a third party is worse
  * than both.
  */
+/**
+ * Apple's Hide My Email addresses. The local part is random characters, so as
+ * a name in front of a coach it reads as a bug rather than as a person.
+ */
+const APPLE_RELAY = /@privaterelay\.appleid\.com$/i;
+
 export function fallbackName(accountName: string, email: string): string {
   const named = accountName.trim();
   if (named) return named.slice(0, MAX_NAME_LENGTH);
-  const local = email.split("@")[0]?.trim() ?? "";
+  const local = APPLE_RELAY.test(email.trim()) ? "" : (email.split("@")[0]?.trim() ?? "");
   if (local) return local.slice(0, MAX_NAME_LENGTH);
   return "Athlete";
 }
