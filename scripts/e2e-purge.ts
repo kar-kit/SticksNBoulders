@@ -28,9 +28,9 @@ import { AVATAR_BUCKET, isOwnAvatarFileId } from "../appwrite/documents/avatar";
 import { POSTER_BUCKET, posterIdFor } from "../appwrite/documents/poster";
 import { PROXY_BUCKET, proxyIdFor } from "../appwrite/documents/proxy";
 import { isFixtureEmail, mayDeleteRow, permissionsOwnedByFixtures, personColumnsOf } from "./e2e-fixture-scope";
+import { pageAll, pageQueries } from "./dsar/paging";
 
 const CLIP_BUCKET = "set_videos";
-const PAGE = 100;
 
 type Row = Record<string, unknown> & { $id: string };
 
@@ -63,36 +63,35 @@ export async function purgeFixtureUsers(
   const teams = new Teams(client);
   const users = new Users(client);
 
-  const listAll = async (tableId: string, column: string, value: string): Promise<Row[]> => {
-    const rows: Row[] = [];
-    let cursor: string | null = null;
-    for (;;) {
-      const queries = [Query.equal(column, value), Query.orderAsc("$id"), Query.limit(PAGE)];
-      if (cursor) queries.push(Query.cursorAfter(cursor));
-      const page = await db.listRows({ databaseId, tableId, queries, ttl: 0 });
-      if (page.rows.length === 0) break;
-      rows.push(...(page.rows as unknown as Row[]));
-      cursor = page.rows[page.rows.length - 1].$id;
-    }
-    return rows;
-  };
+  // Every list pages by the rule in scripts/dsar/paging.ts: cursor while the
+  // last id can be one, offset after that, and never done on a short page
+  // before holding `total`. set_reviews and thread_reads ids are 41 to 44
+  // characters, which Appwrite refuses as a cursor (general_query_invalid).
+  // Everything is read before anything is deleted, so offsets cannot shift.
+  const listAll = (tableId: string, column: string, value: string): Promise<Row[]> =>
+    pageAll(
+      async (request) => {
+        const queries = [Query.equal(column, value), ...pageQueries(request, true)];
+        const page = await db.listRows({ databaseId, tableId, queries, ttl: 0 });
+        return { total: page.total, items: page.rows as unknown as Row[] };
+      },
+      (row) => row.$id,
+      `${tableId}.${column}`,
+    );
 
   // The avatars bucket is small (one picture per person), so one listing
   // serves every account.
   let avatarFiles: Array<{ $id: string; $permissions: unknown }> | null = null;
   const avatars = async () => {
     if (avatarFiles) return avatarFiles;
-    const found: Array<{ $id: string; $permissions: unknown }> = [];
-    let cursor: string | null = null;
-    for (;;) {
-      // The same paging as the backup's bucket reader (scripts/backup-driver.ts).
-      const queries = [Query.limit(PAGE)];
-      if (cursor) queries.push(Query.cursorAfter(cursor));
-      const page = await storage.listFiles({ bucketId: AVATAR_BUCKET, queries });
-      if (page.files.length === 0) break;
-      found.push(...page.files.map((f) => ({ $id: f.$id, $permissions: f.$permissions })));
-      cursor = page.files[page.files.length - 1].$id;
-    }
+    const found = await pageAll(
+      async (request) => {
+        const page = await storage.listFiles({ bucketId: AVATAR_BUCKET, queries: pageQueries(request, false) });
+        return { total: page.total, items: page.files.map((f) => ({ $id: f.$id, $permissions: f.$permissions as unknown })) };
+      },
+      (file) => file.$id,
+      `bucket ${AVATAR_BUCKET}`,
+    );
     avatarFiles = found;
     return found;
   };
