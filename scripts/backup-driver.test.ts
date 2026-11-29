@@ -1,4 +1,7 @@
 // @vitest-environment node
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { AppwriteException, type Storage, type TablesDB, type Teams, type Users } from "node-appwrite";
 import type { BackupUser } from "../appwrite/backup/types";
 import { restoreBackup } from "../appwrite/backup/restore";
@@ -50,7 +53,7 @@ function fakes() {
     }),
     target: appwriteTarget(db as unknown as TablesDB, users as unknown as Users, teams as unknown as Teams, {
       databaseId: "main",
-      storage: {} as Storage,
+      upload: { endpoint: "http://127.0.0.1:85/v1", projectId: "snb", apiKey: "k" },
     }),
   };
 }
@@ -404,6 +407,52 @@ describe("appwriteTarget (restore)", () => {
     await expect(
       target.ensureMembership("circle_joey", { userId: "louis", roles: ["coach"], confirmed: true }),
     ).rejects.toThrow("Server error");
+  });
+});
+
+describe("appwriteTarget ensureFile", () => {
+  const file = {
+    $id: "clip1",
+    bucketId: "set_videos",
+    $permissions: ['read("user:joey")'],
+    $createdAt: "2026-01-01T00:00:00.000Z",
+    $updatedAt: "2026-01-01T00:00:00.000Z",
+    name: "clip.mp4",
+    mimeType: "video/mp4",
+    sizeOriginal: 3,
+    sha256: "unused",
+  };
+
+  it("uploads the store's copy with the dumped permissions, and counts a 409 as existed", async () => {
+    const store = await mkdtemp(join(tmpdir(), "snb-store-"));
+    try {
+      await mkdir(join(store, "set_videos"));
+      await writeFile(join(store, "set_videos", "clip1"), "abc");
+      const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+        const form = init.body as FormData;
+        expect(form.get("fileId")).toBe("clip1");
+        expect(form.getAll("permissions[]")).toEqual(['read("user:joey")']);
+        expect(Buffer.from(await (form.get("file") as File).arrayBuffer()).toString()).toBe("abc");
+        return Response.json({ $id: "clip1", chunksTotal: 1, chunksUploaded: 1 });
+      });
+      const { db, users, teams } = fakes();
+      const target = appwriteTarget(db as unknown as TablesDB, users as unknown as Users, teams as unknown as Teams, {
+        databaseId: "main",
+        fileStore: store,
+        upload: { endpoint: "http://127.0.0.1:85/v1", projectId: "snb", apiKey: "k", fetch: fetchMock as unknown as typeof fetch },
+      });
+
+      await expect(target.ensureFile(file)).resolves.toBe("created");
+      fetchMock.mockResolvedValueOnce(new Response("{}", { status: 409 }));
+      await expect(target.ensureFile(file)).resolves.toBe("existed");
+    } finally {
+      await rm(store, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses without upload credentials or a file store", async () => {
+    const { target } = fakes();
+    await expect(target.ensureFile(file)).rejects.toThrow(/needs upload credentials and a file store/);
   });
 });
 

@@ -242,6 +242,17 @@ checks it against the sha256 the dump recorded — in the plan too, so a bad
 copy is found before `--yes`. Re-running is safe; anything already there is
 counted and skipped.
 
+Clips go up one 5MB chunk at a time, never in parallel. The SDK's
+`storage.createFile` sends up to eight chunks at once, and on large clips that
+ran the Appwrite worker out of its 512MB PHP memory limit (`Local.php`, "Allowed
+memory size ... exhausted"); the worker died and the restore sat on undici's
+300s header timeout. A chunk with no answer for 60s
+(`SNB_RESTORE_IDLE_TIMEOUT_MS` overrides it) is aborted and re-sent up to five
+times with backoff, resuming at the first chunk the server has not
+acknowledged. A clip that still fails stops the restore, and a re-run picks it
+up. Keep it sequential while the instance runs with that limit, and run big
+backups and restores off-peak, when nobody is uploading sets.
+
 Restoring from the offsite copy works the same way: pass the dump directory
 there, with `files/` beside it.
 

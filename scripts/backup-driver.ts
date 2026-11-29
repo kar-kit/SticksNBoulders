@@ -13,10 +13,10 @@
  * new ones, so it must not go near the policy.
  */
 import { AppwriteException, Query, Storage, TablesDB, Teams, Users, type Models } from "node-appwrite";
-import { InputFile } from "node-appwrite/file";
 import { TransientDownloadError, type BucketSource } from "../appwrite/backup/bucket";
 import { cursorSafe, type BackupSource, type PageStart } from "../appwrite/backup/dump";
 import { blobPath } from "../appwrite/backup/files";
+import { uploadSequentially, type UploadOptions } from "./chunked-upload";
 import type { RestoreTarget, Outcome } from "../appwrite/backup/restore";
 import type { BackupRow, BackupTeam, BackupUser } from "../appwrite/backup/types";
 import type { ClipStore } from "../appwrite/documents/clip-admin";
@@ -382,8 +382,12 @@ export function appwriteTarget(
   teams: Teams,
   options: {
     databaseId: string;
-    /** Both needed to restore files. A rows-only restore can leave them out. */
-    storage?: Storage;
+    /**
+     * Both needed to restore files. A rows-only restore can leave them out.
+     * Clips go up over HTTP rather than through storage.createFile; see
+     * ensureFile.
+     */
+    upload?: UploadOptions;
     fileStore?: string;
   },
 ): RestoreTarget {
@@ -447,20 +451,22 @@ export function appwriteTarget(
     },
 
     async ensureFile(file) {
-      if (!options.storage || !options.fileStore) {
-        throw new Error(`Restoring ${file.bucketId}/${file.$id} needs a Storage client and a file store.`);
+      if (!options.upload || !options.fileStore) {
+        throw new Error(`Restoring ${file.bucketId}/${file.$id} needs upload credentials and a file store.`);
       }
-      const storage = options.storage;
-      const path = blobPath(options.fileStore, file.bucketId, file.$id);
       // Replays the permissions the dump recorded, as putRow does for rows.
-      // The SDK chunks anything over 5MB itself.
-      return createOrExisting(() =>
-        storage.createFile({
+      // One 5MB chunk at a time, not the SDK's eight in parallel: that ran the
+      // Appwrite worker out of its 512MB and stalled the restore. A 409 is
+      // "existed", exactly as createOrExisting counts it.
+      return uploadSequentially(
+        {
           bucketId: file.bucketId,
           fileId: file.$id,
-          file: InputFile.fromPath(path, file.name),
+          name: file.name,
           permissions: file.$permissions,
-        }),
+          path: blobPath(options.fileStore, file.bucketId, file.$id),
+        },
+        options.upload,
       );
     },
 

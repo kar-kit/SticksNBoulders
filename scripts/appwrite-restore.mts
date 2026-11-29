@@ -16,7 +16,7 @@
  * table definitions would give the two a chance to disagree.
  */
 import { resolve } from "node:path";
-import { Storage, TablesDB, Teams, Users } from "node-appwrite";
+import { TablesDB, Teams, Users } from "node-appwrite";
 import { createServerClient } from "../appwrite/server-client";
 import { serverAppwriteConfig } from "../appwrite/env";
 import { dedupeSdkWarnings } from "../appwrite/dedupe-sdk-warning";
@@ -79,7 +79,7 @@ console.log("");
 const client = createServerClient(config);
 const target = appwriteTarget(new TablesDB(client), new Users(client), new Teams(client), {
   databaseId: config.databaseId,
-  storage: new Storage(client),
+  upload: { endpoint: config.endpoint, projectId: config.projectId, apiKey: config.apiKey },
   fileStore,
 });
 
