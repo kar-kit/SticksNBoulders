@@ -59,7 +59,7 @@ export const ERASED_PLACEHOLDER = "_erased_user";
  *
  * No placeholder on comments, reactions, reviews or read marks: their author
  * column is what `provenance.ts` proves against the row's
- * `update("user:<author>")` stamp, so a placeholder author is a row every
+ * update stamp for the author, so a placeholder author is a row every
  * reader drops and `validate-row` deletes. Deleting is the honest version.
  */
 export function erasureRules(consents: ConsentErasure): Readonly<Record<string, Readonly<Record<string, Action>>>> {
