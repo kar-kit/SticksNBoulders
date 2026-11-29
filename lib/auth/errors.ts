@@ -9,6 +9,8 @@
  * code.
  */
 
+import { oauthErrorMessage, type OAuthErrorKind } from "./oauth";
+
 export type AuthFailure =
   /** Wrong password, no such account, or an account with no password set. */
   | { kind: "invalid-credentials" }
@@ -26,6 +28,12 @@ export type AuthFailure =
   /** Authentication is the one thing that genuinely cannot work offline. */
   | { kind: "offline" }
   | { kind: "unknown"; message: string };
+
+/**
+ * Came back from Google or Apple without a session. Kept apart from the email
+ * failures because it says nothing about the email or password fields.
+ */
+export type OAuthFailure = { kind: "oauth"; error: OAuthErrorKind; provider: OAuthProviderName | null };
 
 export type OAuthProviderName = "google" | "apple";
 
@@ -102,6 +110,10 @@ export function failureMessage(failure: AuthFailure): string {
     case "unknown":
       return failure.message;
   }
+}
+
+export function oauthFailureMessage(failure: OAuthFailure): string {
+  return oauthErrorMessage(failure.error, failure.provider);
 }
 
 /** Whether to offer the reset link beside the message. */

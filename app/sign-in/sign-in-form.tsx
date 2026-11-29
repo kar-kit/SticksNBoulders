@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useMemo, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { ProviderButton } from "@/components/auth/provider-button";
 import { PasswordField } from "@/components/auth/password-field";
@@ -11,16 +11,29 @@ import { FieldLabel, TextField } from "@/components/ui/input";
 import {
   failureMessage,
   MINIMUM_PASSWORD_LENGTH,
+  oauthFailureMessage,
   offersPasswordReset,
   offersProvider,
   type AuthFailure,
+  type OAuthFailure,
   type OAuthProviderName,
 } from "@/lib/auth/errors";
+import { parseProvider, readOAuthReturn } from "@/lib/auth/oauth";
 import { fetchMethodHint, signInWithPassword, signUpWithPassword, startOAuth } from "@/lib/auth/session";
 import { useSession } from "@/lib/auth/session-context";
 import type { ProviderOption } from "@/lib/auth/providers";
 
 export type Mode = "sign-in" | "create";
+
+const noSubscription = () => () => {};
+const readSearch = () => window.location.search;
+
+function oauthFailureFrom(search: string): OAuthFailure | null {
+  const params = new URLSearchParams(search);
+  const returned = readOAuthReturn(params);
+  if (returned.kind !== "error") return null;
+  return { kind: "oauth", error: returned.error, provider: parseProvider(params.get("provider")) };
+}
 
 export interface SignInFormProps {
   providers: ProviderOption[];
@@ -56,6 +69,28 @@ export function SignInForm({ providers, destination }: SignInFormProps) {
     if (session.status === "signed-in") router.replace(destination);
   }, [session.status, router, destination]);
 
+  /**
+   * Back from Google or Apple with `?error`. This screen used to ignore it, so
+   * a failed round trip looked exactly like nothing happening. Read from the
+   * address bar rather than useSearchParams so the page stays static and
+   * precached; the server snapshot is empty, like the root gate's.
+   */
+  const arrivedWith = useSyncExternalStore(noSubscription, readSearch, () => "");
+  const oauthFailure = useMemo(() => oauthFailureFrom(arrivedWith), [arrivedWith]);
+
+  /**
+   * Drops the `?error` once they act, so a reload or the next render does not
+   * repeat a message about an attempt they have moved past.
+   */
+  function clearOAuthFailure() {
+    if (window.location.search) window.history.replaceState(window.history.state, "", window.location.pathname);
+  }
+
+  function startProvider(provider: OAuthProviderName) {
+    clearOAuthFailure();
+    startOAuth(provider, window.location.origin);
+  }
+
   function switchMode(next: Mode) {
     setMode(next);
     // The previous mode's error does not describe this one.
@@ -67,6 +102,7 @@ export function SignInForm({ providers, destination }: SignInFormProps) {
     if (busy) return;
     setBusy(true);
     setFailure(null);
+    clearOAuthFailure();
 
     const result = creating
       ? await signUpWithPassword(email, password, name.trim() || email.split("@")[0])
@@ -108,6 +144,14 @@ export function SignInForm({ providers, destination }: SignInFormProps) {
         <h1 className="m-0 text-wordmark font-semibold tracking-[0.01em]">Sticks N Boulders</h1>
       </header>
 
+      {oauthFailure ? (
+        // Beside the buttons it is about, not under the password field: it
+        // says nothing about what was typed there.
+        <p role="alert" className="m-0 text-center text-ui leading-snug text-foreground">
+          {oauthFailureMessage(oauthFailure)}
+        </p>
+      ) : null}
+
       {providers.length > 0 ? (
         <>
           <div className="flex flex-col gap-2.5">
@@ -117,7 +161,7 @@ export function SignInForm({ providers, destination }: SignInFormProps) {
                 provider={provider.name}
                 label={provider.label}
                 disabled={busy}
-                onClick={() => startOAuth(provider.name, window.location.origin)}
+                onClick={() => startProvider(provider.name)}
               />
             ))}
           </div>
@@ -191,7 +235,7 @@ export function SignInForm({ providers, destination }: SignInFormProps) {
               <ProviderButton
                 provider={suggestedProvider}
                 label={labelFor(providers, suggestedProvider)}
-                onClick={() => startOAuth(suggestedProvider, window.location.origin)}
+                onClick={() => startProvider(suggestedProvider)}
               />
             ) : null}
           </div>
