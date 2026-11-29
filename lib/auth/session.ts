@@ -10,7 +10,7 @@ import { detachQueue } from "@/lib/offline/client";
 import { forgetPushDevice } from "@/lib/push/push-store";
 import { toAuthFailure, type AuthFailure, type OAuthProviderName } from "./errors";
 import { normaliseEmail } from "./method-hint";
-import { AFTER_SIGN_IN } from "./destinations";
+import { exchangeErrorKind, oauthReturnUrls, type OAuthErrorKind } from "./oauth";
 
 /**
  * Sign in, sign up, sign out.
@@ -86,17 +86,39 @@ const PROVIDERS: Record<OAuthProviderName, OAuthProvider> = {
 /**
  * Leaves the page. Appwrite returns the browser to `success` or `failure`.
  *
- * Success is the root, like every other sign-in. It used to be /today, which
- * skipped the root's decision entirely: a Google sign-up never saw the
- * coach-or-athlete question and a coach landed in the athlete app.
+ * Token, not session: `createOAuth2Session` left the session in a cookie on
+ * Appwrite's domain, which Safari, Firefox and Brave treat as third-party and
+ * drop, so the person came back signed out. The token comes back in the query
+ * and `completeOAuth` swaps it over fetch. See lib/auth/oauth.ts.
+ *
+ * Success is the callback page, which then goes to the root like every other
+ * sign-in. It once went to /today, which skipped the root's decision: a Google
+ * sign-up never saw the coach-or-athlete question.
  */
 export function startOAuth(provider: OAuthProviderName, origin: string) {
   const { account } = browserAppwrite();
-  account.createOAuth2Session({
-    provider: PROVIDERS[provider],
-    success: `${origin}${AFTER_SIGN_IN}`,
-    failure: `${origin}/sign-in?error=oauth`,
-  });
+  const { success, failure } = oauthReturnUrls(origin, provider);
+  account.createOAuth2Token({ provider: PROVIDERS[provider], success, failure });
+}
+
+/**
+ * Swaps the token from the success URL for a session.
+ *
+ * Over fetch, so Appwrite answers with the `X-Fallback-Cookies` header and the
+ * SDK keeps the session in localStorage, exactly as it does for the email form.
+ */
+export async function completeOAuth(
+  userId: string,
+  secret: string,
+): Promise<{ ok: true } | { ok: false; error: OAuthErrorKind | "signed-in" }> {
+  const { account } = browserAppwrite();
+  try {
+    await account.createSession({ userId, secret });
+    return { ok: true };
+  } catch (error) {
+    const online = typeof navigator === "undefined" || navigator.onLine !== false;
+    return { ok: false, error: exchangeErrorKind(error, online) };
+  }
 }
 
 /**
