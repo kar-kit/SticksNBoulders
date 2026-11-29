@@ -14,6 +14,7 @@ import {
   PricingCards,
   Section,
   Step,
+  Testimonial,
 } from "./blocks";
 import { Hero } from "./hero";
 import { HeroProgression } from "./hero-progression";
@@ -352,6 +353,14 @@ export function MarketingPage() {
         <Compare />
         <Features />
         <Platform />
+
+        <section className="relative border-t border-border py-16 sm:py-24" aria-label="What a coach says">
+          <div className="mx-auto max-w-6xl px-5 sm:px-8">
+            <Live reveal>
+              <Testimonial />
+            </Live>
+          </div>
+        </section>
 
         <section id="pricing-teaser" className="relative border-t border-border py-16 sm:py-24" aria-label="Pricing and questions">
           <Glow />

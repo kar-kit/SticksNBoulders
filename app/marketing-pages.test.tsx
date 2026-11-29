@@ -14,7 +14,7 @@ import MePage from "./(athlete)/me/page";
 import { LegalLinks } from "@/components/legal/legal-links";
 import { MarketingPage } from "@/components/marketing/marketing-page";
 import { COACH_SEES, linkConsentSentence } from "@/lib/coach/link";
-import { LEGAL_REVIEWED, REVIEWED, REVIEWED_AS_OF } from "@/lib/marketing/config";
+import { LEGAL_REVIEWED, REVIEWED, REVIEWED_AS_OF, TESTIMONIAL, VAT_NOTE } from "@/lib/marketing/config";
 import { FAQS } from "@/lib/marketing/faq";
 
 /**
@@ -152,6 +152,62 @@ describe("the hero's proof clips", () => {
     expect(container.textContent).toContain("Ruairi Mullan coaches");
     // The comment count is a snapshot, so the page prints the date it was taken.
     expect(container.textContent).toContain(`As of ${REVIEWED_AS_OF}, Ruairi has reviewed ${REVIEWED} of Joey`);
+  });
+});
+
+const flat = (container: HTMLElement) => (container.textContent ?? "").replace(/\s+/g, " ");
+
+describe("the VAT statement", () => {
+  it("is one plain sentence with no dashes", () => {
+    expect(VAT_NOTE).toBe("No VAT is added: I am not VAT registered.");
+    expect(VAT_NOTE).not.toMatch(/[\u2013\u2014]/);
+  });
+
+  it("renders beside the price on the pricing page, the cards, the billing note and the FAQ", () => {
+    const { container } = render(PAGES.pricing());
+    const text = flat(container);
+    expect(text.split(VAT_NOTE).length - 1).toBeGreaterThanOrEqual(3);
+    expect(text).toContain(`Do my athletes pay?`);
+    expect(FAQS[0].a).toContain(VAT_NOTE);
+  });
+
+  it("renders on the home page in the hero price strip and the pricing cards", () => {
+    const { container } = render(PAGES.home());
+    expect(flat(container).split(VAT_NOTE).length - 1).toBeGreaterThanOrEqual(3);
+  });
+
+  it("renders on the About page, which also quotes the price", () => {
+    const { container } = render(PAGES.about());
+    expect(flat(container)).toContain(VAT_NOTE);
+  });
+});
+
+describe("the coach's testimonial", () => {
+  it("keeps Ruairi's exact words, typo included, and names who he is", () => {
+    expect(TESTIMONIAL.quote).toBe(
+      "SnB has really helped me monitor progress, it turns a program that would of taken like 30 mins into a 5 minute job. I don't have to chase you up anymore and wait for a response too.",
+    );
+    expect(TESTIMONIAL.attribution).toBe("Ruairi Mullan, powerlifting coach and beta tester");
+  });
+
+  for (const name of ["home", "about"] as const) {
+    it(`appears once on the ${name} page, in quotation marks, with its attribution`, () => {
+      const { container } = render(PAGES[name]());
+      const text = flat(container);
+      expect(text.split(TESTIMONIAL.quote).length - 1).toBe(1);
+      expect(text).toContain(`\u201c${TESTIMONIAL.quote}\u201d`);
+      const caption = container.querySelector("blockquote + figcaption");
+      expect(caption?.textContent).toContain(TESTIMONIAL.attribution);
+      expect(caption?.textContent).toContain(TESTIMONIAL.connection);
+    });
+  }
+
+  it("is not on the pricing or contact pages", () => {
+    for (const page of [PAGES.pricing, PAGES.contact]) {
+      const { container } = render(page());
+      expect(flat(container)).not.toContain(TESTIMONIAL.quote);
+      cleanup();
+    }
   });
 });
 

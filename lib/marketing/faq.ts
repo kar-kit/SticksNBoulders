@@ -1,4 +1,4 @@
-import { ATHLETE_CAP } from "./config";
+import { ATHLETE_CAP, VAT_NOTE } from "./config";
 
 /**
  * Questions a coach asks before handing over a squad. Every answer stays
@@ -16,7 +16,7 @@ export interface Faq {
 export const FAQS: Faq[] = [
   {
     q: "Do my athletes pay?",
-    a: `No. Athletes join with your invite code and use the app free. You pay one price per coach, for up to ${ATHLETE_CAP} athletes.`,
+    a: `No. Athletes join with your invite code and use the app free. You pay one price per coach, for up to ${ATHLETE_CAP} athletes. ${VAT_NOTE}`,
   },
   {
     q: "Is this an AI coach?",

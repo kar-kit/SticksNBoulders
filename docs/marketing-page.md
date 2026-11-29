@@ -116,3 +116,9 @@ The app-side links are `components/legal/legal-links.tsx`: a server component wi
 Build at an equal-length path when comparing: building the same commit in a different directory reshuffled chunk splitting enough that the worker's URL extraction cut a stylesheet URL in two at an RSC push boundary and `check:sw` failed (`/log`, `.../css/<hash>` with no `.css`). That is a latent bug in `assetsIn` in `public/sw.js`, not something this change causes, and it can surface on any build.
 
 Turning on the legal pages alone needs: the sign-up tick for 18 and over merged (the text says it exists), the postal address decision, and Joey's read of the drafts. The draft banner and `noindex` stay until `LEGAL_REVIEWED`.
+
+## VAT and the coach testimonial (2026-11-29)
+
+- `VAT_NOTE` in `lib/marketing/config.ts` ("No VAT is added: I am not VAT registered.") is the one source. It renders under the pricing cards (home and `/pricing`), under the hero price strip, in the `/pricing` billing note, in the "Do my athletes pay?" FAQ answer (so in the FAQPage JSON-LD too) and in the About page's closing lead. Meta descriptions are unchanged: the price they quote is the price paid. `app/terms` and `app/privacy` are untouched (legal council). If Joey registers for VAT, change the sentence and the prices together.
+- `TESTIMONIAL` in the same file holds Ruairi's quote verbatim ("would of" is his), his attribution and one line stating the connection (he is Joey's coach). Source: his WhatsApp message of 28 Nov 2026; Joey keeps the screenshot. It renders once on the home page (own section after "Made by a lifter who competes") and once on About ("The people"), via `Testimonial` in `blocks.tsx`. `app/marketing-pages.test.tsx` checks the exact text, the quotation marks, the attribution and that it appears once per page.
+

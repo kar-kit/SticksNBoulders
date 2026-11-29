@@ -1,8 +1,8 @@
 import { notFound } from "next/navigation";
 import { publicSiteOn } from "@/lib/marketing/flag";
-import { COACH, FOUNDER, FOUNDING_PRICE } from "@/lib/marketing/config";
+import { COACH, FOUNDER, FOUNDING_PRICE, VAT_NOTE } from "@/lib/marketing/config";
 import { pageMetadata, publicViewport } from "@/lib/marketing/seo";
-import { Caption, Photo, Point, Section } from "@/components/marketing/blocks";
+import { Caption, Photo, Point, Section, Testimonial } from "@/components/marketing/blocks";
 import { BriefList, InfographicStyles, PrincipleCards, RoleDiagram, StatusBoard } from "@/components/marketing/infographics";
 import { JoinBlock, PageHero, PageShell } from "@/components/marketing/page-shell";
 import { RequestAccessForm } from "@/components/marketing/request-access-form";
@@ -128,6 +128,9 @@ export default function AboutPage() {
             </div>
           </div>
         </div>
+        <div className="mt-12">
+          <Testimonial />
+        </div>
       </Section>
 
       <Section eyebrow="Where it is today" title="Private beta. Here is what is built." tone="raised">
@@ -159,7 +162,7 @@ export default function AboutPage() {
           />
         }
         title="Want to be one of the first coaches in?"
-        lead={`Leave your email and we will tell you when founding places open. Your price stays at £${FOUNDING_PRICE} for as long as you stay subscribed.`}
+        lead={`Leave your email and we will tell you when founding places open. Your price stays at £${FOUNDING_PRICE} for as long as you stay subscribed. ${VAT_NOTE}`}
       >
         <RequestAccessForm source="about" className="mt-8 max-w-xl" />
       </JoinBlock>

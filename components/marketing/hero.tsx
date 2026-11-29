@@ -1,6 +1,6 @@
 import Image from "next/image";
 import type { CSSProperties } from "react";
-import { COACH, FOUNDER, FOUNDING_PRICE, REVIEWED, REVIEWED_AS_OF } from "@/lib/marketing/config";
+import { COACH, FOUNDER, FOUNDING_PRICE, REVIEWED, REVIEWED_AS_OF, VAT_NOTE } from "@/lib/marketing/config";
 import { FOCUS } from "./blocks";
 import { ClipRamp } from "./clip-ramp";
 import { RequestAccessForm } from "./request-access-form";
@@ -122,6 +122,9 @@ export function Hero() {
               </div>
             ))}
           </dl>
+          <p className="hero-rise m-0 mt-3 text-caption text-muted-2" style={rise(700)}>
+            {VAT_NOTE}
+          </p>
         </div>
 
         <div className="hero-rise relative mx-auto w-full max-w-[30rem] lg:max-w-none" style={rise(300)}>

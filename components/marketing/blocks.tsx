@@ -1,6 +1,6 @@
 import Image from "next/image";
 import type { ReactNode } from "react";
-import { ATHLETE_CAP, FOUNDING_PRICE, LIST_PRICE } from "@/lib/marketing/config";
+import { ATHLETE_CAP, FOUNDING_PRICE, LIST_PRICE, TESTIMONIAL, VAT_NOTE } from "@/lib/marketing/config";
 import type { Faq } from "@/lib/marketing/faq";
 
 /** Pieces every public page is built from. */
@@ -143,6 +143,7 @@ export function Photo({
 
 export function PricingCards({ stacked = false }: { stacked?: boolean }) {
   return (
+    <>
     <div className={`mt-10 grid gap-5 ${stacked ? "" : "max-w-3xl sm:grid-cols-2"}`}>
       <div className="rounded-card border border-accent-line bg-surface p-7">
         <p className="m-0 font-mono text-meta uppercase tracking-[0.12em] text-accent-fill">Founding coach</p>
@@ -163,6 +164,23 @@ export function PricingCards({ stacked = false }: { stacked?: boolean }) {
         <p className="m-0 mt-3 text-ui text-muted">The standard price for coaches who join after the founding coaches.</p>
       </div>
     </div>
+    <p className="m-0 mt-4 text-ui text-muted">{VAT_NOTE}</p>
+    </>
+  );
+}
+
+/** Ruairi's own words, in quotation marks, with who he is and how he is connected. Text lives in config. */
+export function Testimonial() {
+  return (
+    <figure className="relative m-0 max-w-3xl rounded-card border border-accent-line bg-surface p-7 sm:p-9">
+      <blockquote className="m-0 text-[22px] font-medium leading-[1.35] tracking-[-0.01em] sm:text-[26px]">
+        &ldquo;{TESTIMONIAL.quote}&rdquo;
+      </blockquote>
+      <figcaption className="mt-5">
+        <span className="block font-mono text-meta uppercase tracking-[0.1em] text-accent-fill">{TESTIMONIAL.attribution}</span>
+        <span className="mt-2 block text-ui text-muted">{TESTIMONIAL.connection}</span>
+      </figcaption>
+    </figure>
   );
 }
 
