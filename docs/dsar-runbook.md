@@ -181,12 +181,18 @@ named equals the user being erased.
 | `comment_reactions` | `athlete_id`, `author_id` | delete |
 | `set_reviews`, `thread_reads` | `athlete_id`, `coach_id` | delete |
 | `reference_maxes` | `athlete_id` | delete, including maxes a coach typed for them |
-| `reference_maxes` | `recorded_by` only | **retain**: another athlete's max that this person typed as coach. Required column, and deleting it would change that athlete's percentages. Open decision below |
+| `reference_maxes` | `recorded_by` only | **anonymise**: another athlete's max that this person typed as coach. The max, its date and its stamp stay (deleting it would change that athlete's percentages); `recorded_by` is overwritten with the placeholder `_erased_user` (`ERASED_PLACEHOLDER`). A leading underscore is not allowed in an Appwrite id, so it can never be a real account. The Athlete View reads any recorder who is neither the viewer nor the athlete as someone else |
 | `programs`, `program_blocks`, `program_weeks`, `program_days`, `prescriptions` | `coach_id` | delete (what they wrote as coach) |
-| same five | `athlete_id` only | **anonymise**: `athlete_id` set to null (the one nullable person column), `start_on` / `scheduled_on` cleared, permissions restamped to the coach-only template stamp from `programPermissions`. The coach keeps their work as an unassigned template, as docs/coach-links.md already promises on unlink |
+| same five | `athlete_id` only | **anonymise**: `athlete_id` set to null (the one nullable person column), `start_on` / `scheduled_on` cleared, the coach's free-text `notes` cleared to null on every program, block, week, day and line (nullable on all five), permissions restamped to the coach-only template stamp from `programPermissions`. Names, labels and the lines themselves (exercise, sets, reps, load) stay: the coach keeps the structure as an unassigned template, as docs/coach-links.md promises on unlink. The coach's existing templates never name the athlete and are not touched |
 | `invite_codes` | `coach_id` | delete |
 | `coach_athlete_links` | either side | delete. Normally links are revoked, never deleted (docs/coach-links.md); for erasure the row itself names the person |
-| `push_subscriptions`, `api_tokens`, `api_requests`, `consents` | `user_id` / `owner_id` | delete. Consents are deleted too: open decision below |
+| `push_subscriptions`, `api_tokens`, `api_requests` | `user_id` / `owner_id` | delete |
+| `consents` | `user_id` | **kept as evidence, minimised** [SME to confirm]: `user_id` becomes `h` plus the first 35 hex characters of the operator log's subject hash (the 36 characters the column holds; matches the log line by prefix), permissions emptied so only the API key reads it. The other columns are already the minimum: kind, version, granted, `accepted_at`, and `source`, a required enum naming the screen that asked, which the schema will not let us null. One switch flips this to delete-all: `CONSENTS_ON_ERASURE` in `scripts/dsar/scope.ts` |
+
+No placeholder is used on comments, reactions, reviews or read marks, so those
+delete instead. Their author column is what `appwrite/documents/provenance.ts`
+proves against the row's `update("user:<author>")` stamp: a placeholder author
+would be a row every reader drops and `validate-row` deletes.
 
 Files: every file in the four buckets whose permissions name them (or their
 circle) and no one else. That finds clips attached to their sets, posters and
@@ -243,11 +249,13 @@ until their retention runs out:
   runs with `--keep 14`: check the crontab. If a dump fails validation, the
   script prunes nothing (docs/backups.md), so a run of failed dumps stretches
   the window.
-- **Offsite copy (`SNB_BACKUP_OFFSITE`).** [Fact] docs/backups.md: "Nothing
-  is ever deleted at the destination." The offsite copy keeps erased data
-  until someone prunes it by hand. Until that is automated, prune dumps older
-  than the erasure from the offsite location once they have aged out locally,
-  and note it in the register.
+- **Offsite copy (`SNB_BACKUP_OFFSITE`).** Kept 30 days (Joey, 29 Nov
+  2026). `npm run backup:prune-offsite -- <offsite dir> --yes`, run daily on
+  the offsite box, removes dumps taken more than 30 days ago and the clips
+  only they named (docs/backups.md, section 3). So erased data leaves the
+  offsite copy within 30 days of the erasure. [Unverified] that the prune is
+  scheduled on that box; until it is, run it by hand 30 days after each
+  erasure and note it in the register.
 - **Host-level backups** of the Appwrite VM (Docker volumes, MariaDB).
   [Unverified] retention: whoever runs the box decides. Find out and state it
   in the privacy policy.
@@ -301,12 +309,13 @@ Match the formality of their message. Plain text, no legal boilerplate.
 > Your account and everything linked to it has been deleted from Sticks N
 > Boulders today: your profile, training, clips, comments and settings. Your
 > coach can no longer see any of it. Copies in our backups will be gone within
-> [N] days; they are only kept in case the system needs restoring, and nobody
+> 30 days; they are only kept in case the system needs restoring, and nobody
 > uses them otherwise. If you want to come back later you are welcome to sign
 > up again, but nothing from before will be there.
 
-Fill in [N] from section 4 once the real retention is known, including the
-offsite copy.
+30 days is the longest window (the offsite copy, section 4), and holds only
+while the offsite prune runs and the host-level backup retention is no longer
+than that [Unverified].
 
 **To each athlete of an erased coach:**
 
@@ -336,7 +345,7 @@ request is closed. When closed, replace the name and email with the
 | Export run | 2026-12-03, sent 2026-12-03 by encrypted zip, folder deleted |
 | Erasure run | 2026-12-03, `outcome: complete`, coach-ok: no |
 | Backup check | `appwrite:backup` passed 2026-12-03 |
-| Offsite pruned | 2026-12-18 |
+| Offsite pruned | 2027-01-02 (30 days on) |
 | Closed | 2026-12-03, reply sent |
 
 The operator log (`SNB_DSAR_LOG`) is the machine half: one JSON line per
@@ -359,25 +368,25 @@ that would.
 - [ ] `appwrite:backup` run, no blocking problem.
 - [ ] Coach's athletes told (if any).
 - [ ] Requester told, with the backup window.
-- [ ] Calendar reminder at +14 days: prune offsite dumps older than the erasure.
+- [ ] Calendar reminder at +30 days: confirm the offsite prune has removed every dump older than the erasure (`backup:prune-offsite -- <dir>` lists none older than the erasure date).
 - [ ] Register closed, personal details replaced with the hash.
 
 ---
 
-## Open decisions
+## Decisions (Joey, 29 Nov 2026)
 
-1. **Consent evidence on erasure.** The script deletes `consents` rows. Art.
-   17(3)(e) may justify keeping proof of what someone agreed to for legal
-   claims. [SME to confirm] whether to keep them (and for how long) instead.
-2. **Maxes a coach typed for another athlete** (`reference_maxes.recorded_by`)
-   are retained, still naming the erased coach's id. The id points at no
-   account once it is gone, but it is still a pseudonymous identifier. The
-   alternative is overwriting it with a fixed placeholder, which needs every
-   reader of `recorded_by` checked first.
-3. **Anonymised programs keep the coach's free text** (`notes`, names), which
-   can mention the erased athlete. Delete those programs instead, or have the
-   operator review them by hand?
-4. **Offsite retention** is unbounded today (section 4). Needs a pruning job
-   or a stated manual cadence before the privacy policy can give a number.
-5. **Rectification** (Art. 16) has no script: today it is an edit in the
-   console or the athlete fixing it in the app.
+1. **Consent evidence** is kept on erasure, minimised (table above).
+   [SME to confirm] with a solicitor; flip `CONSENTS_ON_ERASURE` to `"delete"`
+   if the answer is to delete.
+2. **Maxes a coach typed for another athlete** keep their number with the
+   recorder overwritten by `_erased_user`.
+3. **Anonymised programs** lose the coach's free-text notes and keep their
+   structure.
+4. **Offsite retention** is 30 days, enforced by `backup:prune-offsite`.
+
+## Still open
+
+- **Rectification** (Art. 16) has no script: today it is an edit in the
+  console or the athlete fixing it in the app.
+- **Host-level backup retention** [Unverified]: if it is longer than 30 days,
+  it, not the offsite copy, sets the window the requester is told.
