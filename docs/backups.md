@@ -182,9 +182,34 @@ The copy runs in three steps — `files/`, then the dump without its manifest,
 then the manifest — so an interrupted copy leaves a directory the restore
 refuses, never one it trusts. Clips already at the destination are not sent
 again. rsync checks a whole-file checksum on everything it transfers.
-Nothing is ever deleted at the destination: pruning is local, so a bad local
-prune cannot reach the far copy, and the far copy's retention is whoever owns
-that box.
+`appwrite:backup` never deletes anything at the destination: its pruning is
+local, so a bad local prune cannot reach the far copy.
+
+**Offsite retention is 30 days** (Joey, 29 Nov 2026). The far copy is pruned
+by a separate command, run on the box that holds it (or against a mount of
+it), dry run by default:
+
+```bash
+npm run backup:prune-offsite -- /mnt/offsite/snb          # lists what would go
+npm run backup:prune-offsite -- /mnt/offsite/snb --yes    # prunes
+```
+
+It removes dump directories whose manifest says they were taken more than 30
+days ago, never the newest dump (however old) and never a directory without
+a manifest (still being copied). It then removes only the clips in `files/`
+that a pruned dump named and no kept dump names; a clip named by nothing, such
+as one copied for a dump whose manifest has not arrived, is left alone, and if
+any kept dump's file list cannot be read no clip is removed at all
+(`appwrite/backup/offsite-prune.ts`). Schedule it daily beside the backup, for
+example:
+
+```
+45 4 * * *  cd /path/to/SticksNBoulders && /usr/bin/npm run backup:prune-offsite -- /mnt/offsite/snb --yes >> /var/log/snb-offsite-prune.log 2>&1
+```
+
+So data erased from the instance (docs/dsar-runbook.md) leaves the offsite
+copy within 30 days of the erasure, provided this job runs. [Unverified] that
+it is scheduled: nothing in this repo can check the offsite box's crontab.
 
 Without the variable the dump stays local, and the script says so on every
 run. B2, R2 or Drive are reachable by mounting them (e.g. `rclone mount`) and
