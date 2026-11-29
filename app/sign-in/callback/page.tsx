@@ -1,6 +1,6 @@
 import { OAuthCallback } from "./oauth-callback";
 
-export const metadata = { title: "Signing in — Sticks N Boulders" };
+export const metadata = { title: "Signing in | Sticks N Boulders" };
 
 /**
  * Where Appwrite returns the browser after Google or Apple. Static on purpose:
