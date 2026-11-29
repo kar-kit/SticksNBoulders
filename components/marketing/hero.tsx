@@ -1,6 +1,6 @@
 import Image from "next/image";
 import type { CSSProperties } from "react";
-import { COACH, FOUNDER, FOUNDING_PRICE } from "@/lib/marketing/config";
+import { COACH, FOUNDER, FOUNDING_PRICE, REVIEWED, REVIEWED_AS_OF } from "@/lib/marketing/config";
 import { FOCUS } from "./blocks";
 import { ClipRamp } from "./clip-ramp";
 import { RequestAccessForm } from "./request-access-form";
@@ -20,9 +20,6 @@ import { RequestAccessForm } from "./request-access-form";
  * Everything decorative is aria-hidden and only moves when the visitor has not
  * asked for less motion; with motion off the page is the finished still.
  */
-
-/** Clips Ruairi had reviewed in the live app on 28 Nov 2026 (rows in `set_comments`); refresh when it moves. */
-const REVIEWED = 30;
 
 const CSS = `
 @media (prefers-reduced-motion: no-preference){
@@ -108,14 +105,14 @@ export function Hero() {
               <span className="text-foreground">
                 {COACH.name} coaches. {FOUNDER.name} lifts.
               </span>{" "}
-              Ruairi has reviewed {REVIEWED} of Joey’s training clips in it since mid-October, comment by comment.
+              As of {REVIEWED_AS_OF}, Ruairi has reviewed {REVIEWED} of Joey’s training clips in it since mid-October, comment by comment.
               Not an AI. It never writes your program.
             </p>
           </div>
 
           <dl className="hero-rise m-0 mt-6 grid max-w-xl grid-cols-3 gap-4" style={rise(640)}>
             {[
-              [`£${FOUNDING_PRICE}`, "a month, locked for life"],
+              [`£${FOUNDING_PRICE}`, "a month for as long as you stay subscribed"],
               ["Free", "for every athlete"],
               ["Offline", "logging in the gym"],
             ].map(([figure, label]) => (

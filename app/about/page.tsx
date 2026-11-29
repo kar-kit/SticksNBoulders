@@ -133,7 +133,7 @@ export default function AboutPage() {
       <Section eyebrow="Where it is today" title="Private beta. Here is what is built." tone="raised">
         <div className="mt-10 grid items-start gap-8 lg:grid-cols-[1fr_minmax(0,17rem)] lg:gap-12">
           <div className="flex flex-col gap-5">
-            <Point>One coach uses it now. It opens to a small group of coaches from January 2027.</Point>
+            <Point>One coach uses it now. It opens to the first coaches from January 2027.</Point>
             <StatusBoard />
             <Caption>Updated 27 November 2026.</Caption>
           </div>
@@ -159,7 +159,7 @@ export default function AboutPage() {
           />
         }
         title="Want to be one of the first coaches in?"
-        lead={`Leave your email and we will tell you when founding places open. £${FOUNDING_PRICE} a month, locked for life.`}
+        lead={`Leave your email and we will tell you when founding places open. Your price stays at £${FOUNDING_PRICE} for as long as you stay subscribed.`}
       >
         <RequestAccessForm source="about" className="mt-8 max-w-xl" />
       </JoinBlock>

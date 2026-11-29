@@ -14,7 +14,7 @@ import MePage from "./(athlete)/me/page";
 import { LegalLinks } from "@/components/legal/legal-links";
 import { MarketingPage } from "@/components/marketing/marketing-page";
 import { COACH_SEES, linkConsentSentence } from "@/lib/coach/link";
-import { LEGAL_REVIEWED } from "@/lib/marketing/config";
+import { LEGAL_REVIEWED, REVIEWED, REVIEWED_AS_OF } from "@/lib/marketing/config";
 import { FAQS } from "@/lib/marketing/faq";
 
 /**
@@ -58,6 +58,8 @@ const NOT_PROMISED = [
   /delete your account (and|&) (all )?your data/i,
   /\bunder-?18s? (are )?(welcome|supported)\b/i,
   /trusted by|thousands of coaches|\b#1\b/i,
+  /locked for life/i, // the Terms say: while the subscription runs without a break
+  /founding places are limited/i, // no number of places is decided
   /—/, // house style: no em dashes in page copy
 ];
 
@@ -148,6 +150,8 @@ describe("the hero's proof clips", () => {
     expect(container.querySelector('button[aria-label="Play the clips"]')).not.toBeNull();
     expect(container.textContent).toContain("Moved slow but very good");
     expect(container.textContent).toContain("Ruairi Mullan coaches");
+    // The comment count is a snapshot, so the page prints the date it was taken.
+    expect(container.textContent).toContain(`As of ${REVIEWED_AS_OF}, Ruairi has reviewed ${REVIEWED} of Joey`);
   });
 });
 

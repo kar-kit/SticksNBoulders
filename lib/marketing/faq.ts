@@ -1,8 +1,8 @@
 import { ATHLETE_CAP } from "./config";
 
 /**
- * Questions a coach asks before handing over a squad. Every answer is limited
- * to what is built or to a stated plan; where something is not built, the
+ * Questions a coach asks before handing over a squad. Every answer stays
+ * within what is built or to a stated plan; where something is not built, the
  * answer says so, because a coach who finds out later does not forgive it.
  *
  * Plain strings on purpose: the same list renders the accordion and the
@@ -44,6 +44,6 @@ export const FAQS: Faq[] = [
   },
   {
     q: "When do founding places open?",
-    a: "The product is in private beta with one coach. A small group of coaches get in from January 2027. Join the list and you hear first.",
+    a: "The product is in private beta with one coach. The first coaches get in from January 2027. Join the list and you hear first.",
   },
 ];
