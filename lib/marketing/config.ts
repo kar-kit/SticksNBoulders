@@ -11,6 +11,13 @@ export const LIST_PRICE = 39;
 export const ATHLETE_CAP = 30;
 
 /**
+ * Said next to every price. Joey is a sole trader and is not VAT registered, so
+ * the price is the price. If registration happens, change this one sentence and
+ * the prices around it together.
+ */
+export const VAT_NOTE = "No VAT is added: I am not VAT registered.";
+
+/**
  * Clips Ruairi had reviewed in the live app, a snapshot of `set_comments` rows
  * where `author_id` is his profile. The hero prints `REVIEWED_AS_OF` next to the
  * count so a stale number is visibly dated. Change both together.
@@ -28,6 +35,19 @@ export const SITE_URL = "https://www.sticksnboulders.co.uk";
  */
 export const FOUNDER = { name: "Joey Pang" } as const;
 export const COACH = { name: "Ruairi Mullan" } as const;
+
+/**
+ * Ruairi's testimonial, word for word, typos included ("would of" stays).
+ * Source: Ruairi's WhatsApp message of 28 Nov 2026; Joey keeps the screenshot as
+ * evidence, along with his verbal OK to use his name, photo and comments.
+ * `connection` states the material connection beside the quote.
+ */
+export const TESTIMONIAL = {
+  quote:
+    "SnB has really helped me monitor progress, it turns a program that would of taken like 30 mins into a 5 minute job. I don't have to chase you up anymore and wait for a response too.",
+  attribution: "Ruairi Mullan, powerlifting coach and beta tester",
+  connection: "Ruairi is my coach and has helped shape the product.",
+} as const;
 
 /**
  * Where a person writes to. TODO(Joey): swap for a project address; this is a

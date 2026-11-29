@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { publicSiteOn } from "@/lib/marketing/flag";
 import Link from "next/link";
-import { ATHLETE_CAP, FOUNDING_PRICE } from "@/lib/marketing/config";
+import { ATHLETE_CAP, FOUNDING_PRICE, VAT_NOTE } from "@/lib/marketing/config";
 import { FAQS } from "@/lib/marketing/faq";
 import { pageMetadata, publicViewport } from "@/lib/marketing/seo";
 import { FaqJsonLd, FaqList, FOCUS, INCLUDED, PricingCards, Section } from "@/components/marketing/blocks";
@@ -68,7 +68,7 @@ export default function PricingPage() {
         <div className="mt-8 flex max-w-2xl flex-col gap-4 text-body text-muted">
           <p className="m-0">
             Billing is not switched on. When it is, founding coaches pay £{FOUNDING_PRICE} a month and we will tell you the
-            date, in writing, before the first charge. You can leave before then at no cost.
+            date, in writing, before the first charge. {VAT_NOTE} You can leave before then at no cost.
           </p>
           <p className="m-0">
             The {ATHLETE_CAP}-athlete figure is the size of squad the price is set for. If you coach more, talk to us
