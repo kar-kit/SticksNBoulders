@@ -1,0 +1,340 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>SNB early access</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0e1013;
+    --surface: #171a20;
+    --surface-2: #1f232b;
+    --line: #2a2f39;
+    --text: #e8eaee;
+    --muted: #9099a8;
+    --accent: #f2b544;
+    --ok: #4cc38a;
+    --info: #6aa9ff;
+    --warn: #9099a8;
+    --bad: #ff6b6b;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-size: 15px; line-height: 1.45; }
+  header, main { max-width: 1100px; margin: 0 auto; padding: 0 16px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 20px; padding-bottom: 8px; }
+  h1 { font-size: 20px; margin: 0; }
+  h2 { font-size: 16px; margin: 0 0 12px; display: flex; align-items: baseline; gap: 8px; }
+  h2 .count { color: var(--muted); font-weight: 400; font-size: 13px; }
+  section { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin: 16px 0; }
+  .sub { color: var(--muted); font-size: 13px; margin: 0; }
+  button { font: inherit; color: var(--text); background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; min-height: 40px; cursor: pointer; }
+  button:hover { border-color: #3b4250; }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #1a1405; font-weight: 600; }
+  button.danger { color: var(--bad); border-color: #4a2a2e; }
+  button:disabled { opacity: 0.55; cursor: default; }
+  form { display: grid; grid-template-columns: 1.2fr 1.6fr 0.7fr auto; gap: 12px; align-items: end; }
+  label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+  input, select { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; min-height: 40px; width: 100%; }
+  .flash { margin: 12px 0 0; min-height: 1.4em; font-size: 14px; }
+  .flash.error { color: var(--bad); }
+  .flash.ok { color: var(--ok); }
+  .issued { margin-top: 14px; padding: 14px; border: 1px dashed var(--accent); border-radius: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
+  .issued output { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 32px; font-weight: 700; letter-spacing: 0.06em; color: var(--accent); user-select: all; word-break: break-all; }
+  .issued .sub { flex-basis: 100%; }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th { text-align: left; font-weight: 500; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; padding: 6px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  td { padding: 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  tr:last-child td { border-bottom: 0; }
+  .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; letter-spacing: 0.03em; }
+  .muted { color: var(--muted); }
+  .abs { display: block; color: var(--muted); font-size: 12px; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; border: 1px solid currentColor; text-transform: capitalize; white-space: nowrap; }
+  .badge.active { color: var(--ok); }
+  .badge.claimed { color: var(--info); }
+  .badge.expired { color: var(--warn); }
+  .badge.revoked, .badge.blocked { color: var(--bad); }
+  .badge.coach { color: var(--accent); }
+  .badge.athlete { color: var(--info); }
+  .badge.none { color: var(--warn); }
+  .empty { color: var(--muted); padding: 8px 0; margin: 0; }
+
+  @media (max-width: 760px) {
+    form { grid-template-columns: 1fr; }
+    .issued output { font-size: 26px; }
+    /* A wide table is unreadable one-handed; each row becomes a labelled card. */
+    table, tbody, tr, td { display: block; width: 100%; }
+    thead { position: absolute; left: -9999px; }
+    tr { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; margin-bottom: 10px; background: var(--surface-2); }
+    td { display: flex; justify-content: space-between; gap: 16px; border-bottom: 0; padding: 5px 0; text-align: right; }
+    td::before { content: attr(data-label); color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; text-align: left; flex: none; padding-top: 2px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Early-access codes</h1>
+    <p class="sub">SticksNBoulders. Codes are single-use and never create an account for anyone.</p>
+  </div>
+  <button type="button" id="refresh">Refresh</button>
+</header>
+<main>
+  <section aria-labelledby="issue-h">
+    <h2 id="issue-h">Issue a code</h2>
+    <form id="issue-form" autocomplete="off">
+      <label>Coach
+        <select id="coach" name="coach"><option value="">No coach</option></select>
+      </label>
+      <label>Label
+        <input id="label" name="label" maxlength="64" placeholder="First name or initials, no emails" autocomplete="off">
+      </label>
+      <label>Expires in (days)
+        <input id="days" name="days" type="number" inputmode="numeric" min="1" max="90" step="1" value="14" required>
+      </label>
+      <button type="submit" class="primary" id="issue-btn">Issue code</button>
+    </form>
+    <p id="flash" class="flash" role="status" aria-live="polite"></p>
+    <div id="issued" class="issued" hidden>
+      <output id="issued-code" aria-label="New access code"></output>
+      <button type="button" id="copy">Copy</button>
+      <p class="sub" id="issued-meta"></p>
+    </div>
+  </section>
+
+  <section aria-labelledby="codes-h">
+    <h2 id="codes-h">Codes <span class="count" id="codes-count"></span></h2>
+    <div class="table-wrap">
+      <table id="codes-table">
+        <thead><tr><th>Code</th><th>Label</th><th>Coach</th><th>Status</th><th>Created</th><th>Expires</th><th>Claimed</th><th>Claimed by</th><th></th></tr></thead>
+        <tbody id="codes-body"></tbody>
+      </table>
+    </div>
+    <p class="empty" id="codes-empty" hidden>No codes yet.</p>
+  </section>
+
+  <section aria-labelledby="people-h">
+    <h2 id="people-h">People <span class="count" id="people-count"></span></h2>
+    <div class="table-wrap">
+      <table id="people-table">
+        <thead><tr><th>Name</th><th>Role</th><th>Coach</th><th>Account</th><th>Registered</th><th>Last accessed</th><th>Via code</th></tr></thead>
+        <tbody id="people-body"></tbody>
+      </table>
+    </div>
+    <p class="empty" id="people-empty" hidden>Nobody has registered yet.</p>
+  </section>
+</main>
+<script>
+(function () {
+  "use strict";
+
+  var $ = function (id) { return document.getElementById(id); };
+  var rtf = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+  var abs = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" });
+
+  // Every value that came from the server goes in through textContent, never
+  // markup: a label or a display name is somebody else's text.
+  function el(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = text;
+    return node;
+  }
+
+  function cell(label, content, className) {
+    var td = el("td", className);
+    td.setAttribute("data-label", label);
+    if (content instanceof Node) td.appendChild(content);
+    else td.textContent = content;
+    return td;
+  }
+
+  function badge(kind) { return el("span", "badge " + kind, kind); }
+
+  function relative(iso) {
+    var seconds = (new Date(iso).getTime() - Date.now()) / 1000;
+    var steps = [["day", 86400], ["hour", 3600], ["minute", 60]];
+    for (var i = 0; i < steps.length; i++) {
+      if (Math.abs(seconds) >= steps[i][1]) return rtf.format(Math.round(seconds / steps[i][1]), steps[i][0]);
+    }
+    return "just now";
+  }
+
+  function when(iso, withRelative) {
+    if (!iso) return el("span", "muted", "never");
+    var box = el("span");
+    box.appendChild(document.createTextNode(withRelative ? relative(iso) : abs.format(new Date(iso))));
+    if (withRelative) box.appendChild(el("span", "abs", abs.format(new Date(iso))));
+    return box;
+  }
+
+  function dash() { return el("span", "muted", "none"); }
+
+  function flash(message, kind) {
+    var node = $("flash");
+    node.textContent = message || "";
+    node.className = "flash" + (kind ? " " + kind : "");
+  }
+
+  async function api(path, method, body) {
+    var init = { method: method || "GET", headers: {} };
+    if (init.method !== "GET") {
+      // The server refuses a state change without both of these.
+      init.headers["X-SNB-Admin"] = "1";
+      init.headers["Content-Type"] = "application/json";
+      init.body = JSON.stringify(body || {});
+    }
+    var res = await fetch(path, init);
+    var data = null;
+    try { data = await res.json(); } catch (e) { /* non-JSON error page */ }
+    return { ok: res.ok, status: res.status, data: data };
+  }
+
+  function renderCoaches(coaches) {
+    var select = $("coach");
+    var keep = select.value;
+    select.textContent = "";
+    var none = el("option", null, "No coach");
+    none.value = "";
+    select.appendChild(none);
+    coaches.forEach(function (c) {
+      var o = el("option", null, c.name);
+      o.value = c.coachId;
+      select.appendChild(o);
+    });
+    select.value = keep;
+    if (select.value !== keep) select.value = "";
+  }
+
+  function renderCodes(codes) {
+    var body = $("codes-body");
+    body.textContent = "";
+    $("codes-count").textContent = codes.length ? "(" + codes.length + ")" : "";
+    $("codes-empty").hidden = codes.length > 0;
+    $("codes-table").hidden = codes.length === 0;
+    codes.forEach(function (c) {
+      var tr = el("tr");
+      tr.setAttribute("data-code", c.code);
+      tr.appendChild(cell("Code", c.code, "mono"));
+      tr.appendChild(cell("Label", c.label || dash()));
+      tr.appendChild(cell("Coach", c.coachName || dash()));
+      tr.appendChild(cell("Status", badge(c.status)));
+      tr.appendChild(cell("Created", when(c.createdAt, false)));
+      tr.appendChild(cell("Expires", when(c.expiresAt, true)));
+      tr.appendChild(cell("Claimed", c.claimedAt ? when(c.claimedAt, false) : dash()));
+      tr.appendChild(cell("Claimed by", c.claimant ? c.claimant.displayName : dash()));
+      var action = el("td");
+      action.setAttribute("data-label", "");
+      if (c.status === "active") {
+        var button = el("button", "danger", "Revoke");
+        button.type = "button";
+        button.addEventListener("click", function () { revoke(c.code, button); });
+        action.appendChild(button);
+      }
+      tr.appendChild(action);
+      body.appendChild(tr);
+    });
+  }
+
+  function renderPeople(people) {
+    var body = $("people-body");
+    body.textContent = "";
+    $("people-count").textContent = people.length ? "(" + people.length + ")" : "";
+    $("people-empty").hidden = people.length > 0;
+    $("people-table").hidden = people.length === 0;
+    people.forEach(function (p) {
+      var tr = el("tr");
+      tr.appendChild(cell("Name", p.displayName));
+      tr.appendChild(cell("Role", badge(p.role)));
+      tr.appendChild(cell("Coach", p.coachName || dash()));
+      tr.appendChild(cell("Account", badge(p.accountStatus)));
+      tr.appendChild(cell("Registered", when(p.registeredAt, false)));
+      tr.appendChild(cell("Last accessed", p.lastAccessedAt ? when(p.lastAccessedAt, true) : el("span", "muted", "never")));
+      tr.appendChild(cell("Via code", p.viaCode ? p.viaCode : dash(), p.viaCode ? "mono" : ""));
+      body.appendChild(tr);
+    });
+  }
+
+  async function load() {
+    var r = await api("/api/overview");
+    if (!r.ok) {
+      flash("Could not load: " + ((r.data && r.data.error) || "HTTP " + r.status), "error");
+      return;
+    }
+    renderCoaches(r.data.coaches);
+    renderCodes(r.data.codes);
+    renderPeople(r.data.people);
+  }
+
+  async function revoke(code, button) {
+    // Revoking is not undoable and the code may already be in someone's messages.
+    if (!window.confirm("Revoke " + code + "? Nobody will be able to use it.")) return;
+    button.disabled = true;
+    var r = await api("/api/codes/" + encodeURIComponent(code) + "/revoke", "POST");
+    if (r.ok) flash("Revoked " + code + ".", "ok");
+    else if (r.status === 409) flash(code + " was claimed before the revoke landed, so it stays claimed.", "error");
+    else if (r.status === 404) flash(code + " no longer exists.", "error");
+    else flash("Could not revoke: " + ((r.data && r.data.error) || "HTTP " + r.status), "error");
+    await load();
+  }
+
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (e) {
+      // No clipboard permission (or an insecure context): select the text so a manual copy works.
+      var range = document.createRange();
+      range.selectNodeContents($("issued-code"));
+      var sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      try { return document.execCommand("copy"); } catch (e2) { return false; }
+    }
+  }
+
+  $("issue-form").addEventListener("submit", async function (event) {
+    event.preventDefault();
+    var button = $("issue-btn");
+    button.disabled = true;
+    flash("");
+    var days = Number($("days").value);
+    var r = await api("/api/codes", "POST", {
+      coachId: $("coach").value || null,
+      label: $("label").value,
+      expiresInDays: days
+    });
+    button.disabled = false;
+    if (!r.ok) {
+      $("issued").hidden = true;
+      flash((r.data && r.data.error) || "Could not issue a code (HTTP " + r.status + ").", "error");
+      return;
+    }
+    $("issued-code").textContent = r.data.code;
+    var coachName = $("coach").value ? $("coach").selectedOptions[0].textContent : "no coach";
+    $("issued-meta").textContent = "For " + coachName + ". Expires " + abs.format(new Date(r.data.expiresAt)) + ". Single use.";
+    $("copy").textContent = "Copy";
+    $("issued").hidden = false;
+    $("label").value = "";
+    await load();
+  });
+
+  $("copy").addEventListener("click", async function () {
+    var ok = await copyText($("issued-code").textContent);
+    $("copy").textContent = ok ? "Copied" : "Press Ctrl+C";
+  });
+
+  $("refresh").addEventListener("click", function () { flash(""); load(); });
+  // A tab left open overnight should not show yesterday's "active".
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) load(); });
+
+  load();
+})();
+</script>
+</body>
+</html>
