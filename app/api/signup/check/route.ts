@@ -50,6 +50,13 @@ const byIp = createRateLimiter({ limit: 20, windowMs: 10 * 60_000 });
 
 const NO_STORE = { "Cache-Control": "no-store" };
 
+/**
+ * The limiter is keyed by a caller-chosen address, so past this many keys each
+ * request sweeps the expired ones, as lib/api/v1/serve.ts does. The limit is
+ * untouched.
+ */
+const SWEEP_ABOVE = 1000;
+
 /** Longer than any code a person could paste with its spaces. A longer string is not a code and is not read. */
 const MAX_CODE_INPUT = 64;
 
@@ -74,6 +81,7 @@ export async function POST(request: Request) {
   const code = normaliseAccessCode(body.code);
   if (!code) return NextResponse.json({ valid: false }, { headers: NO_STORE });
 
+  if (byIp.size > SWEEP_ABOVE) byIp.sweep();
   const verdict = byIp.check(callerKey(request));
   if (!verdict.allowed) {
     return NextResponse.json(

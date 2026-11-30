@@ -89,10 +89,15 @@ the dialog is inert.
   `prefers-reduced-motion`.
 - Google and Apple are hidden in create mode (email and password only). In
   sign-in mode they stay, for existing accounts.
-- A real name is required: trimmed, not empty, no `@`. The form says so inline
-  and the server answers 400 `invalid-name`, so Appwrite's fallback name (the
-  email's local part) can never be created through this route. The dashboard
-  shows names, so an address must not get there.
+- A real name is required: trimmed, not empty, no `@`. The server folds the name
+  to NFKC first, so a full-width `＠` or a small commercial at is caught as well,
+  and it is the folded form that is stored. The form says so inline and the
+  server answers 400 `invalid-name`, so Appwrite's fallback name (the email's
+  local part) can never be created through this route. The dashboard shows names,
+  so an address must not get there.
+- An email longer than 254 characters, or one that is not shaped like an
+  address, is a 400 `invalid-email`, refused before any code is spent or any
+  rate-limit budget counted.
 
 ### POST /api/signup/check
 
@@ -111,7 +116,8 @@ or writes, and a `true` reserves nothing.
   minutes, with its own in-memory limiter (`lib/auth/rate-limit.ts`), so per
   instance. Together with the signup route's 20 that is at most 40 guesses per
   address per window per instance, against 6.6 * 10^11 codes. [Inference]
-- 500 `{ error: "failed" }` when the database is down, never `valid: false`.
+- 500 `{ error: "failed" }` when the database is down or the schema is missing
+  (a missing table or database), never `valid: false`.
 - 404 for every other method, and for POST while the kill switch is set.
 
 ## Claim flow
@@ -121,7 +127,7 @@ browser                POST /api/signup                         Appwrite
   |  { code, email,           |                                    |
   |    password, name } ----->|                                    |
   |                           | kill switch set?     -> 404        |
-  |                           | shape checks (incl. name) -> 400   |
+  |                           | shape checks (name, email) -> 400  |
   |                           | rate limit (IP, email) -> 429      |
   |                           | normalise code; bad -> invalid-code|
   |                           | password < 8        -> weak-password
@@ -132,9 +138,12 @@ browser                POST /api/signup                         Appwrite
   |                           | 3. increment uses, max 1  -------->| atomic
   |                           |    refused       -> invalid-code   |
   |                           | 4. Users.create  ----------------->|
-  |                           |    fails: release the claim,       |
+  |                           |    refused: release the claim,     |
   |                           |    then email-taken / weak-password|
-  |                           |    / 500                           |
+  |                           |    / 400 invalid-email / 500       |
+  |                           |    unknown failure: look the email |
+  |                           |    up, release only if no account, |
+  |                           |    then 500                        |
   |                           | 5. record claimed_by, claimed_at   |
   |                           | 6. link coach (row, then circle)   |
   |<-- 200 created, linked ---|                                    |
@@ -155,10 +164,22 @@ e2e:access-code` are written to prove it live and have not been run.]
   oracle for which codes exist. The password-length check does not depend on the
   code, so it leaks nothing either. `email-taken` is only reachable with a valid
   unspent code.
-- **`Users.create` fails** (taken email, refused password): the claim is
-  released, so a typo does not burn a code. Release only touches a claim with no
-  `claimed_by`, so a recorded claim is never handed to a second person. Any
-  other failure also releases, then returns 500.
+- **`Users.create` refused** (taken email, refused password, refused address):
+  Appwrite rejected the request before making an account, so the claim is
+  released and a typo does not burn a code. Release only touches a claim with no
+  `claimed_by`, so a recorded claim is never handed to a second person.
+  `general_argument_invalid` is read by the parameter its message names:
+  `password` is `weak-password`, `email` is a 400 `invalid-email`, and one that
+  names neither is released and then a 500, not guessed at.
+- **`Users.create` fails without saying whether it made the account** (a
+  timeout, a dropped response, a 5xx): the account may exist, so the address is
+  looked up first (admin Users list, email equal). If it exists the claim is
+  kept, nothing is recorded (the account may be one from before), a masked
+  warning is logged (no email, no whole code) and the answer is 500. The person
+  signs in with the password they chose; the code shows as claimed with no
+  claimant. If no account exists the claim is released and the answer is 500. If
+  the lookup itself fails the code is left burned, because a burned code Joey
+  can reissue and a code spent twice he cannot.
 - **Recording the claimant fails:** the account exists and the code is spent,
   which is true. Logged. The cost is a blank "claimed by" on the dashboard.
 - **Linking fails after the account exists:** the claim and account stay,
@@ -170,13 +191,20 @@ e2e:access-code` are written to prove it live and have not been run.]
 - **A coach whose account is gone:** the claim still succeeds and links nobody.
 - **The session after sign-up fails** (dropped connection): the account exists
   and the code is spent, so the form switches to sign-in mode with a message.
-- **Database down:** thrown as 500, never turned into `invalid-code`, so an
-  outage is not mistaken for a wrong code.
+- **Database down, or schema missing:** thrown as 500 and logged, never turned
+  into `invalid-code`, so an outage is not mistaken for a wrong code. Only
+  `row_not_found` means "no such code". Appwrite answers 404 for a missing table
+  (`table_not_found`) and a missing database (`database_not_found`) as well, and
+  those throw, as does any other error. [Fact: type strings read from
+  `app/config/errors.php` in the Appwrite 1.9.6 container.]
 - **Rate limits:** 20 attempts per caller address and 5 per email in 10 minutes,
   checked before the code is looked up. The limiter is in memory
   (`lib/auth/rate-limit.ts`), so on a multi-instance deploy each instance counts
   alone. [Inference] Even diluted a hundredfold that is nowhere near a search of
-  6.6 * 10^11 codes with a handful live.
+  6.6 * 10^11 codes with a handful live. Once a limiter holds more than 1000
+  keys each request sweeps its expired entries (as `lib/api/v1/serve.ts` does),
+  so a run of invented addresses does not grow the maps for the life of the
+  process. The limits are unchanged.
 - **Kill switch set (`NEXT_PUBLIC_ACCESS_CODE_GATE=off`):** both routes answer
   404 to every method; the form (no popup, providers in create mode, browser
   `account.create`, the email's local part as a stand-in name), the error mapping
@@ -188,9 +216,10 @@ e2e:access-code` are written to prove it live and have not been run.]
   the default. Google and Apple stay for existing accounts (sign-in mode). A
   brand-new OAuth user is refused by the cap, and the form says an early-access
   code is needed.
-- **Schema v29 not applied** and the gate on: the route cannot read
-  `access_codes`, so sign-up fails closed with a 500 and nobody can create an
-  account. That is safe, and it is why the schema goes first (below).
+- **Schema v29 not applied** and the gate on: the read of `access_codes` fails
+  with `table_not_found`, which throws, so sign-up fails closed with a 500 in
+  the log and nobody can create an account. That is safe, and it is why the
+  schema goes first (below).
 
 ## What the dashboard may show
 

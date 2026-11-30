@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type RequestListener, type Server } from "node:http";
 import type {
   AccessCodeView,
@@ -17,7 +17,8 @@ import type {
  *
  * The dashboard has no password. It is reachable only because it binds to
  * loopback and `tailscale serve` is the one thing that forwards to it, so the
- * tailnet is the authentication. Everything below is the second line behind
+ * tailnet is the authentication, narrowed to one person by the mandatory
+ * `Tailscale-User-Login` check. Everything below is the second line behind
  * that: checks that still hold if a browser on the tailnet is tricked into
  * talking to it (DNS rebinding, cross-site POSTs), and a response shape that
  * cannot carry personal data even if the layer underneath starts returning more.
@@ -49,10 +50,13 @@ export interface AdminDeps {
   /** Typed input to canonical form, or null. Injected so this file needs no module from lib/. */
   normaliseCode: (typed: string) => string | null;
   /**
-   * If set, `Tailscale-User-Login` must equal it. Unset means any tailnet user
-   * that can reach the serve port is accepted, which is the tailnet ACL's call.
+   * `Tailscale-User-Login` must equal this, on every request. Mandatory: with no
+   * login the dashboard would accept any tailnet user who can reach the serve
+   * port, and it can mint codes that let strangers into the app. A handler is
+   * not built without one (createAdminHandler throws), so there is no
+   * configuration in which the check is silently skipped.
    */
-  requiredLogin?: string | null;
+  requiredLogin: string;
   /** Hostnames accepted in the Host header beyond loopback and `*.ts.net`. Lowercase, no port. */
   extraHosts?: string[];
   log?: (line: string) => void;
@@ -197,6 +201,23 @@ function sameOrigin(headers: AdminRequest["headers"]): boolean {
 const LOOKS_LIKE_EMAIL = /\S+@\S+/;
 
 /**
+ * The page's name for a coach: an HMAC of the id under a key made when the
+ * handler was built. The page needs something to post back to say which coach a
+ * code is for, but an internal id must not leave the process (the doc promises
+ * no user id or coach id), and a bare index would be wrong: a coach joining
+ * between the overview and the issue would shift every index, and the code
+ * would be issued for somebody else without any error. A keyed digest is stable
+ * for the life of the process, says nothing about the id, and cannot be
+ * computed by a caller who was not shown it. A page left open across a restart
+ * posts a key nobody recognises and gets "unknown coach", which is the safe way
+ * to be wrong.
+ */
+function coachKeyer(): (coachId: string) => string {
+  const secret = randomBytes(32);
+  return (coachId) => createHmac("sha256", secret).update(coachId).digest("base64url").slice(0, 22);
+}
+
+/**
  * Whitelisted copies, field by field. The contract in access-code-admin.ts says
  * a PersonView never holds an email, but "never" is a promise made one module
  * away; spreading the object into the response would let a future field (or a
@@ -235,7 +256,7 @@ function codeOut(view: AccessCodeView) {
   };
 }
 
-type IssueInput = { coachId: string | null; label?: string; expiresInDays: number };
+type IssueInput = { coachKey: string | null; label?: string; expiresInDays: number };
 
 /** The parsed body of an issue request, or the message that says what was wrong with it. */
 function parseIssue(raw: string): IssueInput | string {
@@ -246,10 +267,14 @@ function parseIssue(raw: string): IssueInput | string {
     return "body must be JSON";
   }
   if (typeof body !== "object" || body === null || Array.isArray(body)) return "body must be an object";
-  const { coachId, label, expiresInDays } = body as Record<string, unknown>;
+  const { coach, coachId, label, expiresInDays } = body as Record<string, unknown>;
 
-  if (coachId !== undefined && coachId !== null && (typeof coachId !== "string" || coachId === "")) {
-    return "coachId must be a coach id or null";
+  // Refused, not ignored: an old page posting `coachId` would otherwise issue a
+  // code for no coach and say 201, and nobody would notice until a claimant
+  // was not linked.
+  if (coachId !== undefined) return "coachId is not accepted; send the coach key from the overview as coach";
+  if (coach !== undefined && coach !== null && (typeof coach !== "string" || coach === "")) {
+    return "coach must be a coach key or null";
   }
   if (
     typeof expiresInDays !== "number" ||
@@ -274,7 +299,7 @@ function parseIssue(raw: string): IssueInput | string {
   }
 
   return {
-    coachId: typeof coachId === "string" ? coachId : null,
+    coachKey: typeof coach === "string" ? coach : null,
     ...(cleanLabel ? { label: cleanLabel } : {}),
     expiresInDays,
   };
@@ -286,7 +311,13 @@ const REVOKE_PATH = /^\/api\/codes\/([^/]+)\/revoke$/;
 export function createAdminHandler(deps: AdminDeps): (req: AdminRequest) => Promise<AdminResponse> {
   const { core, html, normaliseCode } = deps;
   const extraHosts = (deps.extraHosts ?? []).map((h) => h.toLowerCase());
-  const requiredLogin = deps.requiredLogin?.trim() || null;
+  // The type already says string; this is for a caller that reads an unset
+  // environment variable and passes it on anyway.
+  const requiredLogin = typeof deps.requiredLogin === "string" ? deps.requiredLogin.trim() : "";
+  if (requiredLogin === "") {
+    throw new Error("createAdminHandler: requiredLogin is mandatory (set SNB_ADMIN_LOGIN to the Tailscale login that may use the dashboard)");
+  }
+  const coachKey = coachKeyer();
   const log = deps.log ?? (() => {});
   const csp = contentSecurityPolicy(html);
 
@@ -314,7 +345,7 @@ export function createAdminHandler(deps: AdminDeps): (req: AdminRequest) => Prom
         core.listPeople(),
       ]);
       return json(200, {
-        coaches: coaches.map((c) => ({ coachId: c.coachId, name: c.name })),
+        coaches: coaches.map((c) => ({ key: coachKey(c.coachId), name: c.name })),
         codes: codes.map(codeOut),
         people: people.map(personOut),
       });
@@ -329,17 +360,22 @@ export function createAdminHandler(deps: AdminDeps): (req: AdminRequest) => Prom
     if (typeof input === "string") return fail(400, input);
 
     try {
-      // A typo'd or stale coach id would mint a code that links every claimant
-      // to nobody, silently. The dropdown cannot produce one, so this only
-      // fires for a hand-made request or a page left open across a change.
-      if (input.coachId !== null) {
-        const coaches = await core.listCoaches();
-        if (!coaches.some((c) => c.coachId === input.coachId)) return fail(400, "unknown coach");
+      // The key is resolved against the coaches as they are now. A typo'd,
+      // stale or invented key would otherwise mint a code that links every
+      // claimant to nobody, silently. The dropdown cannot produce one, so this
+      // only fires for a hand-made request or a page left open across a restart.
+      let coachId: string | null = null;
+      if (input.coachKey !== null) {
+        const match = (await core.listCoaches()).find((c) => coachKey(c.coachId) === input.coachKey);
+        if (!match) return fail(400, "unknown coach");
+        coachId = match.coachId;
       }
-      const issued = await core.issueAccessCode(input);
-      log(
-        `issued ${maskCode(issued.code)} coach=${input.coachId ? "yes" : "no"} days=${input.expiresInDays}`,
-      );
+      const issued = await core.issueAccessCode({
+        coachId,
+        ...(input.label ? { label: input.label } : {}),
+        expiresInDays: input.expiresInDays,
+      });
+      log(`issued ${maskCode(issued.code)} coach=${coachId ? "yes" : "no"} days=${input.expiresInDays}`);
       return json(201, { code: issued.code, expiresAt: issued.expiresAt });
     } catch (error) {
       logFailure("issue", error);
@@ -378,10 +414,8 @@ export function createAdminHandler(deps: AdminDeps): (req: AdminRequest) => Prom
     if (headers["x-forwarded-host"] && !hostAllowed(headers["x-forwarded-host"], extraHosts)) {
       return fail(403, "forbidden");
     }
-    if (requiredLogin) {
-      const login = headers["tailscale-user-login"];
-      if (!login || !sameText(login, requiredLogin)) return fail(403, "forbidden");
-    }
+    const login = headers["tailscale-user-login"];
+    if (!login || !sameText(login, requiredLogin)) return fail(403, "forbidden");
 
     // 2. Routes. Anything that is not a known path is a 404 whatever the method,
     // so a probe learns nothing about which verbs exist.

@@ -22,12 +22,17 @@ const normaliseCode = (typed: string) => {
   return /^[A-Z0-9]{8}$/.test(body) ? `EA-${body}` : null;
 };
 
+// The login check is mandatory, so the browser plays the part of the one
+// tailnet user `tailscale serve` would identify.
+const LOGIN = "you@example.test";
+
 const { core, calls, codes } = createFakeCore();
 const server = createAdminServer(
   createAdminHandler({
     core,
     html: readFileSync(new URL("./index.html", import.meta.url), "utf8"),
     normaliseCode,
+    requiredLogin: LOGIN,
   }),
 );
 const port = await listenLoopback(server, 0);
@@ -41,7 +46,10 @@ function check(name: string, ok: boolean, detail = "") {
 
 const browser = await chromium.launch();
 try {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const context = await browser.newContext({
+    viewport: { width: 1280, height: 900 },
+    extraHTTPHeaders: { "Tailscale-User-Login": LOGIN },
+  });
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: `http://127.0.0.1:${port}` });
   const page = await context.newPage();
 
@@ -152,7 +160,7 @@ try {
   check("no console errors, page errors or CSP violations", problems.length === 0, problems.join(" | "));
 
   // --- Phone -------------------------------------------------------------
-  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, extraHTTPHeaders: { "Tailscale-User-Login": LOGIN } });
   const small = await phone.newPage();
   await small.goto(url);
   await small.waitForSelector("#codes-body tr");

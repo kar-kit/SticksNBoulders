@@ -1,4 +1,4 @@
-import { ID, Users } from "node-appwrite";
+import { ID, Query, Users } from "node-appwrite";
 import { NextResponse } from "next/server";
 import { serverAppwriteConfig } from "@/appwrite/env";
 import { createServerClient } from "@/appwrite/server-client";
@@ -25,7 +25,7 @@ import { performSignup, type SignupDeps } from "./signup";
  *   POST { code, email, password, name }
  *     -> 200 { status: "created", linked }
  *      | 200 { status: "invalid-code" | "email-taken" | "weak-password" }
- *      | 400 { error }            the body is not usable (an unusable email or name included)
+ *      | 400 { error }            the body is not usable (an unusable or over-long email, or an unusable name, included)
  *      | 429 { error }            too many attempts
  *      | 500 { error: "failed" }
  *
@@ -69,6 +69,16 @@ const NO_STORE = { "Cache-Control": "no-store" };
 /** Appwrite's own ceilings, so an oversize value is a 400 here and not an SDK error. */
 const MAX_PASSWORD_LENGTH = 256;
 const MAX_NAME_LENGTH = 128;
+/** The longest address SMTP allows (RFC 5321). Longer is not an address, and Appwrite refuses it with a type that reads like a weak password. */
+const MAX_EMAIL_LENGTH = 254;
+
+/**
+ * The limiters are keyed by caller address and by email, both chosen by the
+ * caller, so an unbounded run of distinct ones would grow the maps for the life
+ * of the process. Past this many keys each request sweeps the expired ones, as
+ * lib/api/v1/serve.ts does. The limits themselves are untouched.
+ */
+const SWEEP_ABOVE = 1000;
 
 /**
  * Every other method answers 404, flag on or off, so the path looks absent.
@@ -98,11 +108,14 @@ export async function POST(request: Request) {
   // fallback for a nameless account is that local part, and the name is shown
   // to the coach and on the dashboard, so an address must never end up there.
   // Refused before anything is counted or looked up, like every shape check.
-  const name = body.name.trim();
+  // NFKC first, because "@" has look-alikes that fold to it ("＠", "﹫") and
+  // would otherwise slip an address into the name. The folded form is the one
+  // stored, so what was checked is what is kept.
+  const name = body.name.normalize("NFKC").trim();
   if (name === "" || name.includes("@")) return bad("invalid-name");
 
   const email = normaliseEmail(body.email);
-  if (!looksLikeEmail(email)) return bad("invalid-email");
+  if (email.length > MAX_EMAIL_LENGTH || !looksLikeEmail(email)) return bad("invalid-email");
   if (body.password.length > MAX_PASSWORD_LENGTH) return bad("bad request");
 
   // Rate limited before the code is judged. What failed the shape checks
@@ -112,6 +125,7 @@ export async function POST(request: Request) {
     [byIp, callerKey(request)],
     [byEmail, email],
   ] as const) {
+    if (limiter.size > SWEEP_ABOVE) limiter.sweep();
     const verdict = limiter.check(key);
     if (!verdict.allowed) {
       return NextResponse.json(
@@ -145,12 +159,19 @@ export async function POST(request: Request) {
       createUser: async (input) => ({
         userId: (await users.create({ userId: ID.unique(), ...input })).$id,
       }),
+      findUser: async (address) => {
+        const { users: found } = await users.list({ queries: [Query.equal("email", address), Query.limit(1)] });
+        return found.length > 0 ? { userId: found[0].$id } : null;
+      },
       recordClaimant: (claimed, userId) => recordClaimant(access, config.databaseId, claimed, userId),
       link: (userId, coachId) => linkAthleteToCoach(links, config.databaseId, userId, coachId),
       log: (message, error) => (error === undefined ? console.error(message) : console.error(message, error)),
     };
 
     const result = await performSignup(deps, { code, email, password: body.password, name: name.slice(0, MAX_NAME_LENGTH) });
+    // Appwrite's own refusal of the address, after the claim was released: the
+    // same 400 as the shape check above, not a 200 the client reads as a result.
+    if (result.status === "invalid-email") return bad("invalid-email");
     return NextResponse.json(result, { headers: NO_STORE });
   } catch (error) {
     // Logged, never the body: it holds a password.

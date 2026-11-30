@@ -21,6 +21,23 @@ const state = vi.hoisted(() => ({
   failure: null as unknown,
 }));
 
+/**
+ * Wraps the real limiter so a test can see how many keys it holds and move its
+ * clock. Everything else about it is the real thing.
+ */
+const limiters = vi.hoisted(() => ({ all: [] as Array<{ size: number }>, skewMs: 0 }));
+vi.mock("@/lib/auth/rate-limit", async (actual) => {
+  const real = await actual<typeof import("@/lib/auth/rate-limit")>();
+  return {
+    ...real,
+    createRateLimiter: (options: Parameters<typeof real.createRateLimiter>[0]) => {
+      const limiter = real.createRateLimiter({ ...options, now: () => Date.now() + limiters.skewMs });
+      limiters.all.push(limiter);
+      return limiter;
+    },
+  };
+});
+
 vi.mock("node-appwrite", async (actual) => ({
   ...(await actual<object>()),
   Users: class {
@@ -72,6 +89,7 @@ beforeEach(() => {
   state.recordCalls = [];
   state.created = [];
   state.failure = null;
+  limiters.skewMs = 0;
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 afterEach(() => {
@@ -198,6 +216,17 @@ describe("rate limit", () => {
     noMutation();
   });
 
+  it("sweeps expired entries once the limiter holds many addresses, so the map stays bounded", async () => {
+    // A distinct caller address per request, as an attacker rotating them would
+    // send. Without a sweep the map keeps every one for the life of the process.
+    for (let n = 0; n < 1100; n++) await post({ code: "EA-ZZZZZZZZ" }, `10.8.${n >> 8}.${n & 255}`);
+    expect(Math.max(...limiters.all.map((l) => l.size))).toBeGreaterThan(1000);
+
+    limiters.skewMs = 11 * 60_000; // past the ten minute window
+    await post({ code: "EA-ZZZZZZZZ" }, "10.8.200.1");
+    expect(Math.max(...limiters.all.map((l) => l.size))).toBeLessThan(10);
+  });
+
   it("counts each address on its own", async () => {
     const busy = freshIp();
     for (let n = 0; n < 21; n++) await post({ code: "EA-ZZZZZZZZ" }, busy);
@@ -216,6 +245,17 @@ describe("rate limit", () => {
 });
 
 describe("when the database is down", () => {
+  it("is a 500, never valid: false, when the table is missing: a 404 that is not row_not_found is a fault", async () => {
+    state.failure = Object.assign(new Error("Table with the requested ID could not be found."), {
+      code: 404,
+      type: "table_not_found",
+    });
+    const response = await post({ code: CODE }, freshIp());
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: "failed" });
+    noMutation();
+  });
+
   it("is a 500, never valid: false, so an outage is not shown as a wrong code, and logs no code", async () => {
     state.failure = Object.assign(new Error("Appwrite is down"), { code: 503 });
     const response = await post({ code: CODE }, freshIp());

@@ -39,8 +39,11 @@ In order, before any route runs:
    `SNB_ADMIN_HOSTS`). This is what stops DNS rebinding: a page on another
    domain that resolves to `127.0.0.1` still sends its own Host. A foreign
    `X-Forwarded-Host` is refused too.
-2. **`Tailscale-User-Login`**, only when `SNB_ADMIN_LOGIN` is set: it must equal
-   that value (case-insensitive) or the answer is 403.
+2. **`Tailscale-User-Login`**, always: it must equal `SNB_ADMIN_LOGIN`
+   (case-insensitive) or the answer is 403. The variable is mandatory: the
+   process exits non-zero with a message if it is unset or empty, and the
+   handler refuses to be built without it, so there is no configuration that
+   skips the check.
 
 Then, for `POST` only (issue and revoke):
 
@@ -51,7 +54,11 @@ Then, for `POST` only (issue and revoke):
 6. Body of at most 4 KB.
 
 Responses never carry an email, phone, preferences, sex, units, avatar,
-training data, user id or coach id. Every field is copied by name in
+training data, user id or coach id. The issue form's coach dropdown is keyed
+by an opaque per-process digest of the id, not the id; the server maps the
+posted key back through the coaches as they are now, and a key it does not
+recognise (a page left open across a restart) is refused as "unknown coach".
+Every field is copied by name in
 `personOut` / `codeOut`, so a field added to `PersonView` later does not leak
 until someone adds it on purpose. A display name that looks like an email
 address is replaced with "(name hidden)". Backend errors become a generic 502,
@@ -108,14 +115,20 @@ On forge, from a checkout that has the code and a `node_modules`:
 
 ```bash
 source ~/.nvm/nvm.sh
+SNB_ADMIN_LOGIN="your-login@example.com" \
 SNB_REASON="issue early-access codes" \
   ~/personal/snb-ops/with-snb-env.sh \
   env NEXT_PUBLIC_APPWRITE_ENDPOINT=http://127.0.0.1:85/v1 npm run snb-admin
 ```
 
 `with-snb-env.sh` decrypts the API key into this process's environment and logs
-the use to `admin-access.log`; the dashboard never prints it. Open
-`http://127.0.0.1:8788/` through an SSH tunnel, or use the serve mapping below.
+the use to `admin-access.log`; the dashboard never prints it. `SNB_ADMIN_LOGIN`
+is your Tailscale login (the one `tailscale whois` shows for your device); the
+process will not start without it. `with-snb-env.sh` ends in `exec "$@"`
+and logs only the command line, so the variable reaches the process and is not
+written to `admin-access.log` [Fact: read from `snb-ops/with-snb-env.sh`]. Opening `http://127.0.0.1:8788/` directly through an SSH tunnel gets
+a 403, because no `Tailscale-User-Login` header is sent there; use the serve
+mapping below.
 
 ## systemd unit
 
@@ -144,8 +157,8 @@ WorkingDirectory=/home/websprint-server/personal/snb-wt/admin-run
 Environment=PATH=/home/websprint-server/.nvm/versions/node/v26.5.1/bin:/usr/local/bin:/usr/bin:/bin
 Environment=SNB_REASON=access-code-dashboard-systemd
 Environment=SNB_ADMIN_PORT=8788
-# Joey's Tailscale login. Leave it out and any tailnet user who can reach the port is accepted.
-Environment=SNB_ADMIN_LOGIN=REPLACE-WITH-JOEYS-TAILSCALE-LOGIN
+# Joey's Tailscale login. Required: the service exits at start without it.
+Environment=SNB_ADMIN_LOGIN=your-login@example.com
 ExecStart=/home/websprint-server/personal/snb-ops/with-snb-env.sh env NEXT_PUBLIC_APPWRITE_ENDPOINT=http://127.0.0.1:85/v1 npm run snb-admin
 Restart=on-failure
 RestartSec=5
@@ -179,8 +192,9 @@ only. Drop `sudo` if the operator is set. Confirm it is `(tailnet only)` and not
 
 ## Checking it works
 
-Set `SNB_ADMIN_LOGIN` to the real login. If the page loads through the serve
-URL, the header is being injected and matches. A 403 there means either serve is
+Replace the `your-login@example.com` placeholder with the real login in the
+unit before starting it. If the page loads through the serve URL, the header is
+being injected and matches. A 403 there means either serve is
 not injecting it or the value differs: compare with `tailscale whois <your
 tailnet IP>`.
 

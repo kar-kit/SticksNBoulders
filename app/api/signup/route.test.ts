@@ -18,17 +18,53 @@ const state = vi.hoisted(() => ({
   created: [] as Array<{ userId: string; email: string; password: string; name: string }>,
   links: [] as Array<{ athleteId: string; coachId: string }>,
   createError: null as unknown,
+  /** The account is made and THEN the call fails: a timeout that lands after the write. */
+  createThenFail: false,
+  /** Makes the user lookup fail, as an outage during the compensating check would. */
+  listError: null as unknown,
+  /** Every address the route looked up. */
+  lookups: [] as string[],
+  /** Makes the claim itself throw, as a missing table would. */
+  claimError: null as unknown,
   linkStatus: "linked",
   claimCalls: [] as string[],
 }));
+
+/**
+ * Wraps the real limiter so a test can see how many keys it holds and move its
+ * clock. Everything else about it is the real thing.
+ */
+const limiters = vi.hoisted(() => ({ all: [] as Array<{ size: number }>, skewMs: 0 }));
+vi.mock("@/lib/auth/rate-limit", async (actual) => {
+  const real = await actual<typeof import("@/lib/auth/rate-limit")>();
+  return {
+    ...real,
+    createRateLimiter: (options: Parameters<typeof real.createRateLimiter>[0]) => {
+      const limiter = real.createRateLimiter({ ...options, now: () => Date.now() + limiters.skewMs });
+      limiters.all.push(limiter);
+      return limiter;
+    },
+  };
+});
 
 vi.mock("node-appwrite", async (actual) => ({
   ...(await actual<object>()),
   Users: class {
     async create(input: { userId: string; email: string; password: string; name: string }) {
-      if (state.createError) throw state.createError;
+      if (state.createError) {
+        if (state.createThenFail) state.created.push(input);
+        throw state.createError;
+      }
       state.created.push(input);
       return { $id: input.userId };
+    }
+    async list({ queries }: { queries: string[] }) {
+      const equal = queries.map((q) => JSON.parse(q) as { method: string; values: string[] }).find((q) => q.method === "equal");
+      const address = equal?.values[0] ?? "";
+      state.lookups.push(address);
+      if (state.listError) throw state.listError;
+      const found = state.created.filter((u) => u.email === address);
+      return { total: found.length, users: found.map((u) => ({ $id: u.userId })) };
     }
   },
 }));
@@ -38,6 +74,7 @@ vi.mock("@/appwrite/documents/access-code-admin", () => ({
   adminAccessTables: () => ({}),
   claimAccessCode: async (_t: unknown, _db: string, typed: string) => {
     state.claimCalls.push(typed);
+    if (state.claimError) throw state.claimError;
     const row = state.codes.get(typed);
     if (!row || row.uses >= 1 || row.expired) return { status: "invalid-code" };
     row.uses = 1;
@@ -82,8 +119,13 @@ beforeEach(() => {
   state.created = [];
   state.links = [];
   state.createError = null;
+  state.createThenFail = false;
+  state.listError = null;
+  state.lookups = [];
+  state.claimError = null;
   state.linkStatus = "linked";
   state.claimCalls = [];
+  limiters.skewMs = 0;
   errors = vi.spyOn(console, "error").mockImplementation(() => {});
 });
 afterEach(() => {
@@ -144,6 +186,8 @@ describe("a body it cannot use", () => {
     ["a blank name", { ...BODY, name: "   " }],
     ["a name that is an address", { ...BODY, name: "joey@example.com" }],
     ["a name with an @ in it", { ...BODY, name: "Joey @ home" }],
+    ["a name with a full-width at-sign", { ...BODY, name: "joey\uFF20example.com" }],
+    ["a name with a small commercial at", { ...BODY, name: "joey\uFE6Bexample.com" }],
     ["a password over Appwrite's limit", { ...BODY, password: "x".repeat(257) }],
   ])("400 for %s, spending no code", async (_label, body) => {
     const response = await post(body);
@@ -158,9 +202,32 @@ describe("a body it cannot use", () => {
     expect(await response.json()).toEqual({ error: "invalid-email" });
     expect(state.claimCalls).toEqual([]);
   });
+
+  it("400 invalid-email for an address over 254 characters, before any code is spent or budget counted", async () => {
+    const tooLong = `${"a".repeat(243)}@example.com`;
+    expect(tooLong).toHaveLength(255);
+    for (let n = 0; n < 30; n++) {
+      const response = await post({ ...BODY, email: tooLong }, "203.0.113.55");
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: "invalid-email" });
+    }
+    expect(state.claimCalls).toEqual([]);
+    expect((await post({ ...BODY, email: freshEmail() }, "203.0.113.55")).status).toBe(200);
+  });
+
+  it("accepts an address of exactly 254 characters", async () => {
+    const longest = `${"a".repeat(242)}@example.com`;
+    expect(longest).toHaveLength(254);
+    expect((await post({ ...BODY, email: longest })).status).toBe(200);
+  });
 });
 
 describe("creating an account", () => {
+  it("stores the name in NFKC form, so what was checked for an @ is what is kept", async () => {
+    await post({ ...BODY, email: freshEmail(), name: "\uFF2Aoey Pang" });
+    expect(state.created.at(-1)?.name).toBe("Joey Pang");
+  });
+
   it("claims the code, creates the user with what was sent, and says so", async () => {
     const response = await post({ ...BODY, email: freshEmail() });
     expect(response.status).toBe(200);
@@ -260,6 +327,27 @@ describe("refusals", () => {
     expect(state.codes.get(CODE)?.uses).toBe(0);
   });
 
+  it("weak-password from a general_argument_invalid that names the password", async () => {
+    state.createError = Object.assign(new Error("Invalid `password` param: Password must be between 8 and 256 characters long."), {
+      code: 400,
+      type: "general_argument_invalid",
+    });
+    const response = await post({ ...BODY, email: freshEmail() });
+    expect(await response.json()).toEqual({ status: "weak-password" });
+    expect(state.codes.get(CODE)?.uses).toBe(0);
+  });
+
+  it("an address Appwrite refuses is a 400 invalid-email, never weak-password, and the code is released", async () => {
+    state.createError = Object.assign(new Error("Invalid `email` param: Value must be a valid email address"), {
+      code: 400,
+      type: "general_argument_invalid",
+    });
+    const response = await post({ ...BODY, email: freshEmail() });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "invalid-email" });
+    expect(state.codes.get(CODE)?.uses).toBe(0);
+  });
+
   it("email-taken releases the code so the next try can use it", async () => {
     state.createError = Object.assign(new Error("exists"), { code: 409, type: "user_already_exists" });
     const response = await post({ ...BODY, email: freshEmail() });
@@ -283,9 +371,62 @@ describe("refusals", () => {
     expect(logged).not.toContain(CODE);
     expect(logged).not.toContain(email);
   });
+
+  it("500 and no release when Users.create timed out AFTER making the account", async () => {
+    state.createError = Object.assign(new Error("request timed out"), { code: 504, type: "general_server_error" });
+    state.createThenFail = true;
+    const email = freshEmail();
+    const response = await post({ ...BODY, email });
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: "failed" });
+    // The lookup used the normalised address, and found the account.
+    expect(state.lookups).toEqual([email]);
+    expect(state.created).toHaveLength(1);
+    expect(state.codes.get(CODE)?.uses).toBe(1);
+
+    const logged = JSON.stringify(errors.mock.calls.map((call: unknown[]) => call.map(String)));
+    expect(logged).toContain("not released");
+    expect(logged).not.toContain("hunter2222");
+    expect(logged).not.toContain(CODE);
+    expect(logged).not.toContain(email);
+  });
+
+  it("500 and the code left burned when the lookup after a timeout fails too", async () => {
+    state.createError = Object.assign(new Error("request timed out"), { code: 504 });
+    state.listError = new Error("users down");
+    const response = await post({ ...BODY, email: freshEmail() });
+    expect(response.status).toBe(500);
+    expect(state.codes.get(CODE)?.uses).toBe(1);
+  });
+
+  it("500, never invalid-code, when the claim cannot read its table, and no account is made", async () => {
+    state.claimError = Object.assign(new Error("Table with the requested ID could not be found."), {
+      code: 404,
+      type: "table_not_found",
+    });
+    const response = await post({ ...BODY, email: freshEmail() });
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: "failed" });
+    expect(state.created).toEqual([]);
+    expect(errors).toHaveBeenCalled();
+  });
 });
 
 describe("rate limits", () => {
+  it("sweeps expired entries once a limiter holds many keys, so the maps stay bounded", async () => {
+    // Every one of these is a distinct caller and a distinct address, which is
+    // what an attacker rotating both would send. Without a sweep the maps hold
+    // all of them for as long as the process lives.
+    for (let n = 0; n < 1100; n++) {
+      await post({ ...BODY, email: freshEmail(), code: "EA-ZZZZZZZZ" }, `10.9.${n >> 8}.${n & 255}`);
+    }
+    expect(Math.max(...limiters.all.map((l) => l.size))).toBeGreaterThan(1000);
+
+    limiters.skewMs = 11 * 60_000; // past the ten minute window
+    await post({ ...BODY, email: freshEmail(), code: "EA-ZZZZZZZZ" }, "10.9.200.1");
+    expect(Math.max(...limiters.all.map((l) => l.size))).toBeLessThan(10);
+  });
+
   it("refuses the 21st attempt from one address, whoever it is for", async () => {
     for (let n = 0; n < 20; n++) {
       const response = await post({ ...BODY, email: freshEmail(), code: "EA-ZZZZZZZZ" }, "203.0.113.9");

@@ -43,7 +43,12 @@ type RawUser = {
   prefs: Record<string, unknown>;
 };
 
-const refusal = (code: number, message = "refused") => Object.assign(new Error(message), { code });
+const refusal = (code: number, message = "refused", type?: string) =>
+  Object.assign(new Error(message), { code }, type ? { type } : {});
+/** What Appwrite 1.9.6 sends for a missing row, table or database: all three are a 404. */
+const rowMissing = () => refusal(404, "Row with the requested ID could not be found.", "row_not_found");
+const tableMissing = () => refusal(404, "Table with the requested ID could not be found.", "table_not_found");
+const databaseMissing = () => refusal(404, "Database with the requested ID could not be found.", "database_not_found");
 
 const rawUser = (id: string, name: string, extra: Partial<RawUser> = {}): RawUser => ({
   $id: id,
@@ -109,7 +114,7 @@ function harness(
       await Promise.resolve();
       if (fail.get) throw fail.get;
       const row = store[tableId]?.find((r) => r.$id === rowId);
-      if (!row) throw refusal(404, "not found");
+      if (!row) throw rowMissing();
       const snapshot = { ...row };
       hooks.afterRead?.(row);
       return snapshot;
@@ -148,7 +153,7 @@ function harness(
         writes.push({ op: "update", rowId, data, permissions });
         if (fail.update) throw fail.update;
         const row = store[tableId].find((r) => r.$id === rowId);
-        if (!row) throw refusal(404);
+        if (!row) throw rowMissing();
         Object.assign(row, data);
         return { $id: rowId };
       },
@@ -161,7 +166,7 @@ function harness(
         await Promise.resolve();
         if (fail.increment) throw fail.increment;
         const row = store[tableId].find((r) => r.$id === rowId);
-        if (!row) throw refusal(404, "not found");
+        if (!row) throw rowMissing();
         hooks.beforeIncrement?.(row);
         // The atomic part: check and apply with no await between them.
         const next = Number(row[column] ?? 0) + value;
@@ -173,7 +178,7 @@ function harness(
         calls.push(`decrement ${rowId} ${column} -${value} min=${min}`);
         if (fail.decrement) throw fail.decrement;
         const row = store[tableId].find((r) => r.$id === rowId);
-        if (!row) throw refusal(404, "not found");
+        if (!row) throw rowMissing();
         const next = Number(row[column] ?? 0) - value;
         if (min !== undefined && next < min) throw refusal(400, "below minimum");
         row[column] = next;
@@ -583,11 +588,31 @@ describe("claiming a code", () => {
     it.each([
       [400, "past its max"],
       [409, "a write conflict"],
-      [404, "a row deleted since the read"],
     ])("treats a %s from the increment (%s) as losing", async (code) => {
       const h = withCode();
       h.fail.increment = refusal(code);
       expect(await claimAccessCode(h.tables, DB, CODE, () => NOW)).toEqual({ status: "invalid-code" });
+    });
+
+    it("treats a row_not_found from the increment (a row deleted since the read) as losing", async () => {
+      const h = withCode();
+      h.fail.increment = rowMissing();
+      expect(await claimAccessCode(h.tables, DB, CODE, () => NOW)).toEqual({ status: "invalid-code" });
+    });
+
+    it.each([
+      ["table_not_found", tableMissing],
+      ["database_not_found", databaseMissing],
+    ])("throws on a 404 %s from the increment: a missing table is not a lost race", async (_type, make) => {
+      const h = withCode();
+      h.fail.increment = make();
+      await expect(claimAccessCode(h.tables, DB, CODE, () => NOW)).rejects.toMatchObject({ code: 404 });
+    });
+
+    it("throws on a 404 with no type from the increment, since only row_not_found is an answer", async () => {
+      const h = withCode();
+      h.fail.increment = refusal(404, "not found");
+      await expect(claimAccessCode(h.tables, DB, CODE, () => NOW)).rejects.toThrow("not found");
     });
 
     it.each([401, 403, 429, 500, 503])("throws on a %s from the increment rather than calling the code invalid", async (code) => {
@@ -965,6 +990,16 @@ describe("listing people", () => {
     expect(byId.get("u_b")).toBe("Real Account Name");
   });
 
+  it("never shows a name with a full-width or other NFKC at-sign either", async () => {
+    const h = harness({
+      users: [rawUser("u_a", "a.person\uFF20example.invalid"), rawUser("u_b", "Real Account Name")],
+      profiles: [{ $id: "u_b", user_id: "u_b", display_name: "b.person\uFE6Bexample.invalid" }],
+    });
+    const byId = new Map((await listPeople(h.tables, DB)).map((p) => [p.userId, p.displayName]));
+    expect(byId.get("u_a")).toBe("(no name)");
+    expect(byId.get("u_b")).toBe("Real Account Name");
+  });
+
   it("honours the limit, taking the newest", async () => {
     const people = await listPeople(world().tables, DB, { limit: 2 });
     expect(people.map((p) => p.userId)).toEqual(["u_noname", SAM]);
@@ -1133,7 +1168,7 @@ describe("the Users adapter", () => {
       async get(params: { userId: string }) {
         calls.push({ method: "get", params });
         const found = accounts.find((a) => a.$id === params.userId);
-        if (!found) throw refusal(404, "user_not_found");
+        if (!found) throw refusal(404, "User with the requested ID could not be found.", "user_not_found");
         return found;
       },
       async list(params: { queries?: string[] }) {
@@ -1188,5 +1223,75 @@ describe("the Users adapter", () => {
     const { tables } = tablesFor([]);
     expect(typeof tables.writer.incrementRowColumn).toBe("function");
     expect(typeof tables.writer.decrementRowColumn).toBe("function");
+  });
+});
+
+/* -------------------------------------------------------------------------
+ * A fault that is not an answer about the code
+ * ---------------------------------------------------------------------- */
+
+describe("a 404 that is not row_not_found", () => {
+  // Appwrite answers 404 for a missing row, a missing table and a missing
+  // database alike. Only the first means "no such code". Without the type
+  // check every one of these was a quiet invalid-code, so an unapplied schema
+  // looked like every friend mistyping, and nothing was logged.
+  const faults: Array<[string, () => Error]> = [
+    ["table_not_found", tableMissing],
+    ["database_not_found", databaseMissing],
+    ["a 404 with no type", () => refusal(404, "not found")],
+    ["a 404 with an unrelated type", () => refusal(404, "no such project", "project_not_found")],
+  ];
+
+  const operations: Array<[string, (h: ReturnType<typeof harness>) => Promise<unknown>]> = [
+    ["check", (h) => checkAccessCode(h.tables, DB, CODE, () => NOW)],
+    ["claim", (h) => claimAccessCode(h.tables, DB, CODE, () => NOW)],
+    ["release", (h) => releaseAccessCode(h.tables, DB, CODE)],
+    ["record", (h) => recordClaimant(h.tables, DB, CODE, SAM, () => NOW)],
+    ["revoke", (h) => revokeAccessCode(h.tables, DB, CODE)],
+  ];
+
+  describe.each(faults)("%s", (_name, make) => {
+    it.each(operations)("makes %s throw, so the route answers 500, and writes nothing", async (_op, run) => {
+      const h = withCode({ uses: 1 });
+      h.fail.get = make();
+      await expect(run(h)).rejects.toMatchObject({ code: 404 });
+      expect(h.writes).toEqual([]);
+      expect(h.calls.filter((c) => c.startsWith("increment") || c.startsWith("decrement"))).toEqual([]);
+    });
+  });
+
+  it("is a real missing table end to end: the table is gone, not the row", async () => {
+    const h = withCode();
+    delete (h.store as Record<string, unknown>).access_codes;
+    const getRow = h.tables.getRow;
+    h.tables.getRow = async (params) => {
+      if (!(params.tableId in h.store)) throw tableMissing();
+      return getRow(params);
+    };
+    await expect(checkAccessCode(h.tables, DB, CODE, () => NOW)).rejects.toMatchObject({ type: "table_not_found" });
+    await expect(claimAccessCode(h.tables, DB, CODE, () => NOW)).rejects.toMatchObject({ type: "table_not_found" });
+  });
+
+  it("still answers row_not_found as no such code, for every operation that reads one", async () => {
+    const h = withCode();
+    h.fail.get = rowMissing();
+    expect(await checkAccessCode(h.tables, DB, CODE, () => NOW)).toBe(false);
+    expect(await claimAccessCode(h.tables, DB, CODE, () => NOW)).toEqual({ status: "invalid-code" });
+    await expect(releaseAccessCode(h.tables, DB, CODE)).resolves.toBeUndefined();
+    expect(await revokeAccessCode(h.tables, DB, CODE)).toBe("not-found");
+    await expect(recordClaimant(h.tables, DB, CODE, SAM, () => NOW)).rejects.toThrow("no such code");
+    expect(h.writes).toEqual([]);
+  });
+
+  it("reads a missing user as null only for user_not_found", async () => {
+    const missingUser = (type?: string) =>
+      adminAccessTables(new Client(), {
+        get: async () => {
+          throw refusal(404, "missing", type);
+        },
+      } as unknown as Users);
+    expect(await missingUser("user_not_found").users.get(JOEY)).toBeNull();
+    await expect(missingUser("project_not_found").users.get(JOEY)).rejects.toThrow("missing");
+    await expect(missingUser().users.get(JOEY)).rejects.toThrow("missing");
   });
 });

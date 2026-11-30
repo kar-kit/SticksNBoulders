@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { request as httpRequest } from "node:http";
 import type { Server } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -53,7 +54,10 @@ const codeView = (over: Partial<AccessCodeView> = {}): AccessCodeView => ({
 
 function fakeCore(over: Partial<AdminCore> = {}) {
   const core = {
-    listCoaches: vi.fn(async () => [{ coachId: "coach-1", name: "Ruairi" }]),
+    listCoaches: vi.fn(async () => [
+      { coachId: "coach-1", name: "Ruairi" },
+      { coachId: "coach-2", name: "Sam" },
+    ]),
     listAccessCodes: vi.fn(async () => [codeView()]),
     listPeople: vi.fn(async () => [person()]),
     issueAccessCode: vi.fn(async () => ({ code: "EA-4F7K2X9M", expiresAt: "2026-12-14T10:00:00.000Z" })),
@@ -63,9 +67,12 @@ function fakeCore(over: Partial<AdminCore> = {}) {
   return core satisfies AdminCore;
 }
 
+/** The one login the dashboard accepts. It is mandatory, so every request in here carries it unless a test removes it. */
+const LOGIN = "joey@example.test";
+
 function setup(deps: Partial<AdminDeps> = {}, core = fakeCore()) {
   const log = vi.fn();
-  const handle = createAdminHandler({ core, html: "<html></html>", normaliseCode, log, ...deps });
+  const handle = createAdminHandler({ core, html: "<html></html>", normaliseCode, requiredLogin: LOGIN, log, ...deps });
   return { handle, core, log };
 }
 
@@ -77,6 +84,7 @@ const post = (path: string, body: unknown, headers: Record<string, string | unde
   path,
   headers: {
     host: HOST,
+    "tailscale-user-login": LOGIN,
     origin: `https://${HOST}`,
     "content-type": "application/json",
     "x-snb-admin": "1",
@@ -89,11 +97,17 @@ const post = (path: string, body: unknown, headers: Record<string, string | unde
 const get = (path: string, headers: Record<string, string | undefined> = {}): AdminRequest => ({
   method: "GET",
   path,
-  headers: { host: HOST, ...headers },
+  headers: { host: HOST, "tailscale-user-login": LOGIN, ...headers },
   body: "",
 });
 
-const ISSUE = { coachId: "coach-1", label: "Maya", expiresInDays: 14 };
+const ISSUE = { label: "Maya", expiresInDays: 14 };
+
+/** What the page does: read the coaches from the overview, post the key of the one chosen. */
+async function coachKeys(handle: (req: AdminRequest) => Promise<{ body: string }>): Promise<Record<string, string>> {
+  const { coaches } = JSON.parse((await handle(get("/api/overview"))).body) as { coaches: Array<{ key: string; name: string }> };
+  return Object.fromEntries(coaches.map((c) => [c.name, c.key]));
+}
 
 describe("who may talk to the dashboard", () => {
   it("refuses a Host that is neither loopback nor the tailnet, before touching the core", async () => {
@@ -129,34 +143,41 @@ describe("who may talk to the dashboard", () => {
     expect((await handle(get("/", { host: "other.example.test" }))).status).toBe(403);
   });
 
-  describe("with SNB_ADMIN_LOGIN set", () => {
-    const login = "joey@example.test";
-
-    it("refuses a request with no Tailscale-User-Login, or a different one", async () => {
-      const { handle, core } = setup({ requiredLogin: login });
-      expect((await handle(get("/api/overview"))).status).toBe(403);
+  describe("the login check (SNB_ADMIN_LOGIN, mandatory)", () => {
+    it("refuses a request with no Tailscale-User-Login, an empty one, or a different one", async () => {
+      const { handle, core } = setup();
+      const noLogin = { "tailscale-user-login": undefined };
+      expect((await handle(get("/api/overview", noLogin))).status).toBe(403);
+      expect((await handle(get("/api/overview", { "tailscale-user-login": "" }))).status).toBe(403);
+      expect((await handle(get("/", noLogin))).status).toBe(403);
       expect((await handle(get("/api/overview", { "tailscale-user-login": "brandon@example.test" }))).status).toBe(403);
       expect((await handle(post("/api/codes", ISSUE, { "tailscale-user-login": "brandon@example.test" }))).status).toBe(403);
+      expect((await handle(post("/api/codes/EA-4F7K2X9M/revoke", {}, noLogin))).status).toBe(403);
       expect(core.listAccessCodes).not.toHaveBeenCalled();
       expect(core.issueAccessCode).not.toHaveBeenCalled();
+      expect(core.revokeAccessCode).not.toHaveBeenCalled();
     });
 
     it("accepts the matching login, ignoring case", async () => {
-      const { handle } = setup({ requiredLogin: login });
+      const { handle } = setup();
       expect((await handle(get("/api/overview", { "tailscale-user-login": "Joey@Example.test" }))).status).toBe(200);
     });
 
     it("does not let a matching login stand in for the mutation checks", async () => {
-      const { handle, core } = setup({ requiredLogin: login });
-      const res = await handle(post("/api/codes", ISSUE, { "tailscale-user-login": login, "x-snb-admin": undefined }));
+      const { handle, core } = setup();
+      const res = await handle(post("/api/codes", ISSUE, { "x-snb-admin": undefined }));
       expect(res.status).toBe(403);
       expect(core.issueAccessCode).not.toHaveBeenCalled();
     });
-  });
 
-  it("asks for no login when SNB_ADMIN_LOGIN is unset", async () => {
-    const { handle } = setup({ requiredLogin: undefined });
-    expect((await handle(get("/api/overview"))).status).toBe(200);
+    it.each([undefined, null, "", "   "])("will not build a handler with requiredLogin %j: there is no mode that skips the check", (login) => {
+      expect(() => setup({ requiredLogin: login as unknown as string })).toThrow(/requiredLogin is mandatory/);
+    });
+
+    it("compares the trimmed value, so stray whitespace in the environment does not lock Joey out", async () => {
+      const { handle } = setup({ requiredLogin: `  ${LOGIN}\n` });
+      expect((await handle(get("/api/overview"))).status).toBe(200);
+    });
   });
 });
 
@@ -253,9 +274,34 @@ describe("what leaves the process", () => {
     expect(JSON.parse(res.body).people[0].displayName).toBe("(name hidden)");
   });
 
-  it("offers coaches by id and name for the dropdown", async () => {
+  it("offers coaches by an opaque key and a name for the dropdown, never by id", async () => {
     const { handle } = setup();
-    expect(JSON.parse((await handle(get("/api/overview"))).body).coaches).toEqual([{ coachId: "coach-1", name: "Ruairi" }]);
+    const res = await handle(get("/api/overview"));
+    const { coaches } = JSON.parse(res.body);
+    expect(coaches).toHaveLength(2);
+    expect(coaches.map((c: { name: string }) => c.name)).toEqual(["Ruairi", "Sam"]);
+    for (const c of coaches) expect(Object.keys(c).sort()).toEqual(["key", "name"]);
+    expect(coaches[0].key).not.toBe(coaches[1].key);
+    // The docs promise no coach id in a response, so look for the ids themselves
+    // and for the field that carried them, anywhere in the body.
+    for (const id of ["coach-1", "coach-2", "coach-internal-id"]) expect(res.body).not.toContain(id);
+    expect(res.body).not.toContain("coachId");
+  });
+
+  it("gives the same coach the same key on every overview, so a page left open still works", async () => {
+    const { handle } = setup();
+    expect(await coachKeys(handle)).toEqual(await coachKeys(handle));
+  });
+
+  it("does not let one handler's keys stand in for another's, so a key cannot be worked out or carried over a restart", async () => {
+    const a = setup();
+    const b = setup();
+    const [keyA, keyB] = [(await coachKeys(a.handle)).Ruairi, (await coachKeys(b.handle)).Ruairi];
+    expect(keyA).not.toBe(keyB);
+    const res = await b.handle(post("/api/codes", { ...ISSUE, coach: keyA }));
+    expect(res.status).toBe(400);
+    expect(JSON.parse(res.body).error).toBe("unknown coach");
+    expect(b.core.issueAccessCode).not.toHaveBeenCalled();
   });
 
   it("sends no-store and nosniff on every kind of response", async () => {
@@ -280,17 +326,41 @@ describe("what leaves the process", () => {
 });
 
 describe("issuing a code", () => {
-  it("passes the coach, label and expiry through and returns the code and expiry only", async () => {
+  it("resolves the coach key to the coach and passes it, with the label and expiry, to the core; returns the code and expiry only", async () => {
     const { handle, core } = setup();
-    const res = await handle(post("/api/codes", ISSUE));
+    const keys = await coachKeys(handle);
+    const res = await handle(post("/api/codes", { ...ISSUE, coach: keys.Ruairi }));
     expect(res.status).toBe(201);
     expect(JSON.parse(res.body)).toEqual({ code: "EA-4F7K2X9M", expiresAt: "2026-12-14T10:00:00.000Z" });
     expect(core.issueAccessCode).toHaveBeenCalledWith({ coachId: "coach-1", label: "Maya", expiresInDays: 14 });
   });
 
-  it("issues with no coach when coachId is null or absent", async () => {
+  it("maps each key back to its own coach, not to a neighbour", async () => {
     const { handle, core } = setup();
-    await handle(post("/api/codes", { coachId: null, expiresInDays: 7 }));
+    const keys = await coachKeys(handle);
+    await handle(post("/api/codes", { ...ISSUE, coach: keys.Sam }));
+    await handle(post("/api/codes", { ...ISSUE, coach: keys.Ruairi }));
+    expect(core.issueAccessCode).toHaveBeenNthCalledWith(1, expect.objectContaining({ coachId: "coach-2" }));
+    expect(core.issueAccessCode).toHaveBeenNthCalledWith(2, expect.objectContaining({ coachId: "coach-1" }));
+  });
+
+  it("keeps the same coach when the list of coaches changes between the overview and the issue", async () => {
+    // The reason keys are digests and not positions: a coach added (or one
+    // removed) in between must not move anyone else's key.
+    const { handle, core } = setup();
+    const keys = await coachKeys(handle);
+    vi.mocked(core.listCoaches).mockResolvedValue([
+      { coachId: "coach-0", name: "Aaron" },
+      { coachId: "coach-1", name: "Ruairi" },
+      { coachId: "coach-2", name: "Sam" },
+    ]);
+    await handle(post("/api/codes", { ...ISSUE, coach: keys.Ruairi }));
+    expect(core.issueAccessCode).toHaveBeenCalledWith(expect.objectContaining({ coachId: "coach-1" }));
+  });
+
+  it("issues with no coach when coach is null or absent", async () => {
+    const { handle, core } = setup();
+    await handle(post("/api/codes", { coach: null, expiresInDays: 7 }));
     await handle(post("/api/codes", { expiresInDays: 7 }));
     expect(core.issueAccessCode).toHaveBeenNthCalledWith(1, { coachId: null, expiresInDays: 7 });
     expect(core.issueAccessCode).toHaveBeenNthCalledWith(2, { coachId: null, expiresInDays: 7 });
@@ -299,8 +369,9 @@ describe("issuing a code", () => {
 
   it("trims the label and drops it when it is blank", async () => {
     const { handle, core } = setup();
-    await handle(post("/api/codes", { ...ISSUE, label: "  Maya  " }));
-    await handle(post("/api/codes", { ...ISSUE, label: "   " }));
+    const { Ruairi } = await coachKeys(handle);
+    await handle(post("/api/codes", { ...ISSUE, coach: Ruairi, label: "  Maya  " }));
+    await handle(post("/api/codes", { ...ISSUE, coach: Ruairi, label: "   " }));
     expect(core.issueAccessCode).toHaveBeenNthCalledWith(1, { coachId: "coach-1", label: "Maya", expiresInDays: 14 });
     expect(core.issueAccessCode).toHaveBeenNthCalledWith(2, { coachId: "coach-1", expiresInDays: 14 });
   });
@@ -316,14 +387,17 @@ describe("issuing a code", () => {
     ["91 days", { ...ISSUE, expiresInDays: 91 }],
     ["a fractional number of days", { ...ISSUE, expiresInDays: 1.5 }],
     ["days as text", { ...ISSUE, expiresInDays: "14" }],
-    ["no days", { coachId: "coach-1" }],
+    ["no days", { label: "Maya" }],
     ["a negative number of days", { ...ISSUE, expiresInDays: -3 }],
     ["a 65 character label", { ...ISSUE, label: "x".repeat(65) }],
     ["an email as the label", { ...ISSUE, label: "maya@example.test" }],
     ["a control character in the label", { ...ISSUE, label: "Ma\nya" }],
     ["a numeric label", { ...ISSUE, label: 12 }],
-    ["an empty coach id", { ...ISSUE, coachId: "" }],
-    ["a numeric coach id", { ...ISSUE, coachId: 7 }],
+    ["an empty coach key", { ...ISSUE, coach: "" }],
+    ["a numeric coach key", { ...ISSUE, coach: 7 }],
+    // An old page posting the id would otherwise be read as "no coach" and get a 201.
+    ["a coach id in the retired field", { ...ISSUE, coachId: "coach-1" }],
+    ["a null coach id in the retired field", { ...ISSUE, coachId: null }],
     ["an array body", [ISSUE]],
     ["a JSON null body", null],
     ["malformed JSON", "{nope"],
@@ -336,9 +410,12 @@ describe("issuing a code", () => {
     expect(core.issueAccessCode).not.toHaveBeenCalled();
   });
 
-  it("refuses a coach id that is not a coach", async () => {
+  it.each([
+    ["a key nobody was shown", "somebody-else"],
+    ["a real coach id, which is not a key", "coach-1"],
+  ])("refuses %s as an unknown coach and mints nothing", async (_name, coach) => {
     const { handle, core } = setup();
-    const res = await handle(post("/api/codes", { ...ISSUE, coachId: "somebody-else" }));
+    const res = await handle(post("/api/codes", { ...ISSUE, coach }));
     expect(res.status).toBe(400);
     expect(JSON.parse(res.body).error).toBe("unknown coach");
     expect(core.issueAccessCode).not.toHaveBeenCalled();
@@ -460,7 +537,8 @@ describe("the listening server", () => {
 
   function send(port: number, opts: { method?: string; path: string; headers?: Record<string, string>; body?: string }) {
     return new Promise<{ status: number; body: string }>((resolve, reject) => {
-      const req = httpRequest({ host: "127.0.0.1", port, method: opts.method ?? "GET", path: opts.path, headers: opts.headers }, (res) => {
+      const headers = { "Tailscale-User-Login": LOGIN, ...opts.headers };
+      const req = httpRequest({ host: "127.0.0.1", port, method: opts.method ?? "GET", path: opts.path, headers }, (res) => {
         let body = "";
         res.on("data", (c) => (body += c));
         res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
@@ -484,6 +562,20 @@ describe("the listening server", () => {
     expect(page.body).toContain("Early-access codes");
     const overview = await send(port, { path: "/api/overview?x=1", headers: { Host: `127.0.0.1:${port}` } });
     expect(JSON.parse(overview.body).codes).toHaveLength(1);
+  });
+
+  it("refuses a request without the login over a real socket", async () => {
+    const { port, core } = await start();
+    const bare = await new Promise<number>((resolve, reject) => {
+      const req = httpRequest({ host: "127.0.0.1", port, path: "/api/overview", headers: { Host: `127.0.0.1:${port}` } }, (res) => {
+        res.resume();
+        res.on("end", () => resolve(res.statusCode ?? 0));
+      });
+      req.on("error", reject);
+      req.end();
+    });
+    expect(bare).toBe(403);
+    expect(core.listAccessCodes).not.toHaveBeenCalled();
   });
 
   it("refuses a rebound Host over a real socket", async () => {
@@ -518,4 +610,29 @@ describe("the listening server", () => {
     expect(res.status).toBe(413);
     expect(core.issueAccessCode).not.toHaveBeenCalled();
   });
+});
+
+describe("server.mts", () => {
+  // The process is the only place SNB_ADMIN_LOGIN is read, so the refusal to
+  // start without it is tested on the process, not on a function. It must exit
+  // before it asks for the Appwrite key, so none is set and none is needed.
+  const run = (env: Record<string, string>) =>
+    spawnSync(process.execPath, ["--import", "tsx", "admin/server.mts"], {
+      cwd: process.cwd(),
+      env: { NODE_ENV: "test", PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", ...env },
+      encoding: "utf8",
+      timeout: 60_000,
+    });
+
+  it.each([
+    ["unset", {}],
+    ["empty", { SNB_ADMIN_LOGIN: "" }],
+    ["only whitespace", { SNB_ADMIN_LOGIN: "   " }],
+  ])("exits non-zero with a clear message when SNB_ADMIN_LOGIN is %s", (_name, env) => {
+    const result = run(env);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("SNB_ADMIN_LOGIN is required");
+    // It never got as far as listening.
+    expect(result.stdout).not.toContain("listening");
+  }, 90_000);
 });

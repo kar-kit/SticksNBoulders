@@ -204,7 +204,7 @@
     select.appendChild(none);
     coaches.forEach(function (c) {
       var o = el("option", null, c.name);
-      o.value = c.coachId;
+      o.value = c.key;
       select.appendChild(o);
     });
     select.value = keep;
@@ -305,7 +305,7 @@
     flash("");
     var days = Number($("days").value);
     var r = await api("/api/codes", "POST", {
-      coachId: $("coach").value || null,
+      coach: $("coach").value || null,
       label: $("label").value,
       expiresInDays: days
     });

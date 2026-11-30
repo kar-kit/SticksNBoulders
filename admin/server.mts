@@ -21,7 +21,9 @@
  *
  * Environment (beyond the Appwrite variables the other scripts read):
  *   SNB_ADMIN_PORT          default 8788
- *   SNB_ADMIN_LOGIN         if set, `Tailscale-User-Login` must equal it
+ *   SNB_ADMIN_LOGIN         REQUIRED. `Tailscale-User-Login` must equal it; the
+ *                           process exits without it rather than run open to
+ *                           the whole tailnet
  *   SNB_ADMIN_HOSTS         extra Host names to accept, comma separated
  *                           (loopback and *.ts.net are always accepted)
  *   SNB_ADMIN_PEOPLE_LIMIT  newest N people to list, default 200
@@ -55,6 +57,16 @@ function intFromEnv(name: string, fallback: number, min: number, max: number): n
   return value;
 }
 
+// Before anything that reads the API key. The dashboard can mint codes that let
+// strangers into the app, so "any tailnet user may use it" is not a mode it runs in.
+const requiredLogin = (process.env.SNB_ADMIN_LOGIN ?? "").trim();
+if (requiredLogin === "") {
+  console.error(
+    "SNB_ADMIN_LOGIN is required: set it to the Tailscale login that may use the dashboard (see docs/access-code-dashboard.md).",
+  );
+  process.exit(1);
+}
+
 const port = intFromEnv("SNB_ADMIN_PORT", 8788, 1, 65535);
 const peopleLimit = intFromEnv("SNB_ADMIN_PEOPLE_LIMIT", 200, 1, 1000);
 
@@ -77,7 +89,7 @@ const handle = createAdminHandler({
   core,
   html: readFileSync(new URL("./index.html", import.meta.url), "utf8"),
   normaliseCode: normaliseAccessCode,
-  requiredLogin: process.env.SNB_ADMIN_LOGIN,
+  requiredLogin,
   extraHosts: (process.env.SNB_ADMIN_HOSTS ?? "")
     .split(",")
     .map((h) => h.trim().toLowerCase())
@@ -89,11 +101,7 @@ const server = createAdminServer(handle, log);
 await listenLoopback(server, port);
 
 log(`snb-admin listening on http://${BIND_ADDRESS}:${port} (project ${config.projectId}, database ${databaseId})`);
-log(
-  process.env.SNB_ADMIN_LOGIN
-    ? "login check on: Tailscale-User-Login must match SNB_ADMIN_LOGIN"
-    : "login check off: any tailnet user that can reach the serve port is accepted",
-);
+log("login check on: Tailscale-User-Login must match SNB_ADMIN_LOGIN");
 
 // systemd stops the unit with SIGTERM; finish in-flight requests rather than cut a revoke in half.
 for (const signal of ["SIGTERM", "SIGINT"] as const) {

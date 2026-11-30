@@ -16,9 +16,17 @@
  *   - Claim refused: `invalid-code`, whatever the reason (unknown, expired,
  *     revoked, already claimed). One answer, so the route is not an oracle for
  *     which codes exist.
- *   - Users.create fails: release the claim, then say why. A taken email and a
- *     weak password are results; anything else is thrown to the route as a 500
- *     AFTER the release, so no failure path leaves a code burned.
+ *   - Users.create refused (a taken email, a refused password or email): the
+ *     request was rejected before any account was made, so release the claim,
+ *     then say why. Anything Appwrite refuses that this does not recognise is
+ *     thrown to the route as a 500 after the release.
+ *   - Users.create failed in a way that says nothing about whether the account
+ *     exists (a timeout, a dropped response, a 5xx): the account may have been
+ *     made. Look the address up first. If it is there, keep the claim: releasing
+ *     would hand a code with an account behind it to a second person. If the
+ *     lookup finds nobody, release as before. If the lookup itself fails the
+ *     answer is unknown, and the code stays burned, which Joey can repair and a
+ *     double-spent code he cannot. Always a 500 to the route.
  *   - Recording the claimant fails: the account exists and the code is spent,
  *     which is the truth. Logged, not surfaced; the only loss is the
  *     dashboard's "claimed by" name.
@@ -42,6 +50,12 @@ export interface SignupDeps {
   release(code: string): Promise<void>;
   /** Admin `Users.create`. Rejects with the SDK's error, `type` and `code` intact. */
   createUser(input: { email: string; password: string; name: string }): Promise<{ userId: string }>;
+  /**
+   * Admin Users list filtered on the normalised address: whether an account
+   * with it exists now. For the one question a failed `createUser` cannot
+   * answer, whether it failed before or after the account was made.
+   */
+  findUser(email: string): Promise<{ userId: string } | null>;
   recordClaimant(code: string, userId: string): Promise<void>;
   /** Resolves with the link's status; `redeemInviteCode`'s vocabulary. */
   link(userId: string, coachId: string): Promise<{ status: string }>;
@@ -61,7 +75,9 @@ export type SignupResult =
   | { status: "created"; linked: boolean; linkStatus?: "linked-not-visible" }
   | { status: "invalid-code" }
   | { status: "email-taken" }
-  | { status: "weak-password" };
+  | { status: "weak-password" }
+  /** Appwrite refused the address's shape. The route answers it as a 400, like its own check. */
+  | { status: "invalid-email" };
 
 /**
  * A code for a log line. Enough to find the row by eye, not enough to redeem
@@ -76,19 +92,52 @@ export function maskCode(code: string): string {
 interface AppwriteLikeError {
   code?: number;
   type?: string;
+  message?: string;
+}
+
+/**
+ * True when Appwrite rejected the request before making any account, so a
+ * release is safe without looking anything up: a taken address (409), a
+ * password policy refusal (`password_*`), a user argument refusal
+ * (`user_invalid_*`), or a malformed argument (`general_argument_invalid`).
+ * Anything else, a timeout above all, proves nothing about whether the account
+ * exists.
+ */
+function refusedBeforeCreating(error: unknown): boolean {
+  const e = (error ?? {}) as AppwriteLikeError;
+  const type = e.type ?? "";
+  return (
+    e.code === 409 ||
+    type === "user_already_exists" ||
+    type === "general_argument_invalid" ||
+    type.startsWith("password_") ||
+    type.startsWith("user_invalid_")
+  );
 }
 
 /**
  * What Users.create refusing means for the person typing, or null when it is
- * not a mistake of theirs. Mirrors lib/auth/errors.ts for the browser path:
- * `general_argument_invalid` is how Appwrite words a short password, and the
- * `password_*` types are its policy checks (personal data, dictionary,
- * history).
+ * not a mistake of theirs. Mirrors lib/auth/errors.ts for the browser path,
+ * except where that one is coarser than it can afford to be here.
+ *
+ * `general_argument_invalid` is one type for every argument Appwrite refuses,
+ * so the type alone cannot say which. Its message names the parameter
+ * ("Invalid `email` param: ..."), and that is what is read: `password` is a
+ * weak password, `email` is an unusable address (a 400 from the route, not a
+ * password complaint under the wrong field). An argument this does not
+ * recognise, or a message that names none, is null: a 500 in the log, not a
+ * guess shown to the person. The `password_*` types are Appwrite's policy
+ * checks (personal data, dictionary, history).
  */
-export function refusalOf(error: unknown): "email-taken" | "weak-password" | null {
+export function refusalOf(error: unknown): "email-taken" | "weak-password" | "invalid-email" | null {
   const e = (error ?? {}) as AppwriteLikeError;
   if (e.type === "user_already_exists" || e.code === 409) return "email-taken";
-  if (e.type === "general_argument_invalid" || (e.type ?? "").startsWith("password_")) return "weak-password";
+  if ((e.type ?? "").startsWith("password_")) return "weak-password";
+  if (e.type === "general_argument_invalid") {
+    const message = e.message ?? "";
+    if (message.includes("`password`")) return "weak-password";
+    if (message.includes("`email`")) return "invalid-email";
+  }
   return null;
 }
 
@@ -100,9 +149,37 @@ export async function performSignup(deps: SignupDeps, input: SignupInput): Promi
   try {
     ({ userId } = await deps.createUser({ email: input.email, password: input.password, name: input.name }));
   } catch (error) {
-    // Released first, for every failure, including the ones that go on to be a
-    // 500. A release that itself fails leaves the code burned, which is
-    // visible on the dashboard as claimed with no claimant, and is logged.
+    if (!refusedBeforeCreating(error)) {
+      // A timeout or a dropped response can arrive after the account was made.
+      // Releasing then would give a code with an account behind it to a second
+      // person, so the address is looked up first.
+      let exists: boolean;
+      try {
+        exists = (await deps.findUser(input.email)) !== null;
+      } catch (lookupError) {
+        deps.log(
+          `[signup] Users.create failed and the address could not be looked up; claim ${maskCode(claim.code)} left burned`,
+          lookupError,
+        );
+        throw error;
+      }
+      if (exists) {
+        // No claimant is recorded: the account may be someone else's from
+        // before, and the claimant is an audit trail that must not be guessed.
+        // The code shows as claimed with no claimant, which is the dashboard's
+        // existing sign for "look at this one".
+        deps.log(
+          `[signup] Users.create failed but an account with that address exists; claim ${maskCode(claim.code)} kept, not released`,
+          error,
+        );
+        throw error;
+      }
+    }
+
+    // Released for every failure that is known to have made no account,
+    // including the ones that go on to be a 500. A release that itself fails
+    // leaves the code burned, which is visible on the dashboard as claimed with
+    // no claimant, and is logged.
     try {
       await deps.release(claim.code);
     } catch (releaseError) {

@@ -40,7 +40,9 @@ import {
  *      code, an expired one, a revoked one and a spent one all answer
  *      `invalid-code`, so the signup form is not an oracle for which codes
  *      exist or why one stopped working. The dashboard knows the difference;
- *      the person typing does not.
+ *      the person typing does not. A fault in the database itself (no such
+ *      table, no such database, a 5xx) is not a claim failure and is thrown, so
+ *      an outage or an unapplied schema is a 500 in the log and not a wrong code.
  */
 
 /** Collisions are about the pathological case, as for invite codes: 30^8 is large. */
@@ -114,7 +116,7 @@ export function adminAccessTables(client: Client, users: Users): AccessCodeTable
         try {
           return summariseAccount(await users.get({ userId }));
         } catch (error) {
-          if (isNotFound(error)) return null;
+          if (isUserNotFound(error)) return null;
           throw error;
         }
       },
@@ -466,9 +468,10 @@ export async function claimAccessCode(
     spent = await claimAccessCodeUse(deps, code);
   } catch (error) {
     // 400 is Appwrite's refusal to take `uses` past its max; 409 is a write
-    // conflict; 404 is a row deleted since the read. Each of them means this
-    // request did not get the code. 401, 403, 429 and 5xx mean something else
-    // is wrong, and are not an answer about the code.
+    // conflict; `row_not_found` is a row deleted since the read. Each of them
+    // means this request did not get the code. 401, 403, 429, 5xx and a 404 for
+    // a missing table or database mean something else is wrong, and are not an
+    // answer about the code.
     if (isRefusal(error)) return INVALID;
     throw error;
   }
@@ -633,7 +636,8 @@ const stamp = (value: unknown): number => {
  */
 const shown = (value: unknown): string => {
   const name = str(value).trim();
-  return name.includes("@") ? "" : name;
+  // NFKC first: a full-width "＠" is not "@" to includes() but is one to a reader.
+  return name.normalize("NFKC").includes("@") ? "" : name;
 };
 const unique = <T>(values: T[]): T[] => [...new Set(values)];
 const chunks = <T>(values: T[], size: number): T[][] =>
@@ -641,17 +645,42 @@ const chunks = <T>(values: T[], size: number): T[][] =>
 
 const errorCode = (error: unknown): number | null =>
   typeof (error as { code?: unknown })?.code === "number" ? (error as { code: number }).code : null;
-const isNotFound = (error: unknown) => errorCode(error) === 404;
-const isRefusal = (error: unknown) => [400, 404, 409].includes(errorCode(error) ?? 0);
+const errorType = (error: unknown): string | null =>
+  typeof (error as { type?: unknown })?.type === "string" ? (error as { type: string }).type : null;
+
+/**
+ * "There is no such row" and nothing else. Appwrite answers 404 for a missing
+ * row, but also for a missing table (`table_not_found`) and a missing database
+ * (`database_not_found`). Only the first is an answer about a code. The others
+ * mean the schema was never applied or the database id is wrong, and reading
+ * them as "no such code" would show an operator's mistake as a friend's typo:
+ * every sign-up would say "invalid code" and nothing would be logged. So the
+ * `type` is what decides, never the bare 404. [Fact: type strings read from
+ * app/config/errors.php and Extend/Exception.php in the Appwrite 1.9.6
+ * container: row_not_found, table_not_found, database_not_found, user_not_found.]
+ */
+const isRowNotFound = (error: unknown) => errorType(error) === "row_not_found";
+/** Same reasoning for the Users service: a 404 that is not `user_not_found` is not "no such account". */
+const isUserNotFound = (error: unknown) => errorType(error) === "user_not_found";
+/**
+ * Appwrite refusing this request's claim on a code: 400 is the increment past
+ * its max, 409 is a write conflict, and a vanished row (not a vanished table)
+ * is a code deleted since the read.
+ */
+const isRefusal = (error: unknown) => [400, 409].includes(errorCode(error) ?? 0) || isRowNotFound(error);
 
 const isSpent = (row: Record<string, unknown>) => typeof row.uses === "number" && row.uses >= 1;
 
-/** A point read of one code, or null when there is none. Never cached: a point read is not. */
+/**
+ * A point read of one code, or null when there is none. Never cached: a point
+ * read is not. Only `row_not_found` is "none"; a missing table or database
+ * throws, so the routes answer 500 and log it instead of a quiet invalid code.
+ */
 async function readCode(tables: AccessCodeTables, databaseId: string, code: string): Promise<RawRow | null> {
   try {
     return await tables.getRow({ databaseId, tableId: "access_codes", rowId: code });
   } catch (error) {
-    if (isNotFound(error)) return null;
+    if (isRowNotFound(error)) return null;
     throw error;
   }
 }
