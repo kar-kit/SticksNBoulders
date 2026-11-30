@@ -158,6 +158,9 @@ export type RedeemResult =
    */
   | { status: "linked-not-visible"; coachId: string; coachName: string };
 
+/** What linking can come to once the code, if there was one, has already been accepted. */
+export type LinkAthleteResult = Exclude<RedeemResult, { status: "unknown-code" }>;
+
 export async function redeemInviteCode(
   tables: LinkTables,
   databaseId: string,
@@ -170,6 +173,45 @@ export async function redeemInviteCode(
   const resolved = await resolveInviteCode(tables, databaseId, code);
   if (!resolved) return { status: "unknown-code" };
 
+  return linkResolved(tables, databaseId, athleteId, resolved, now);
+}
+
+/**
+ * Links an athlete to a coach the caller has already decided on.
+ *
+ * Redeeming an invite code is "look the code up, then this". An early-access
+ * code that names a coach (access-code-admin.ts claimAccessCode) is the same
+ * second half with the lookup already done at claim time, so it calls this
+ * directly rather than minting a coach's invite code to redeem. Everything
+ * redemption guarantees holds here unchanged: the athlete id comes from the
+ * caller, the decision is lib/coach/link.ts's, and the row is written before
+ * the circle membership so a failure between the two is recoverable and
+ * visible rather than silent access.
+ *
+ * `coachId` is trusted to be a real coach. The invite path knows that because
+ * the code's row names them; an access-code caller checks the account exists
+ * before it gets here.
+ */
+export async function linkAthleteToCoach(
+  tables: LinkTables,
+  databaseId: string,
+  athleteId: string,
+  coachId: string,
+  now: () => Date = () => new Date(),
+): Promise<LinkAthleteResult> {
+  if (!athleteId) throw new Error("linkAthleteToCoach: athleteId is required");
+  if (!coachId) throw new Error("linkAthleteToCoach: coachId is required");
+  const coachName = await tables.userName(coachId).catch(() => "");
+  return linkResolved(tables, databaseId, athleteId, { coachId, coachName }, now);
+}
+
+async function linkResolved(
+  tables: LinkTables,
+  databaseId: string,
+  athleteId: string,
+  resolved: { coachId: string; coachName: string },
+  now: () => Date,
+): Promise<LinkAthleteResult> {
   const existing = await linksFor(tables, databaseId, athleteId);
   const decision = decideRedemption(athleteId, resolved.coachId, existing);
 

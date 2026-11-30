@@ -3,6 +3,7 @@ import {
   bodyweightPermissions,
   exercisePermissions,
   invitePermissions,
+  accessCodePermissions,
   linkPermissions,
   LIBRARY_TEAM_ID,
   POLICIES,
@@ -388,6 +389,7 @@ describe("a coach's read mark on a thread (F26)", () => {
 describe("policy hygiene", () => {
   it("covers every table, so one cannot be added without a policy", () => {
     expect(Object.keys(POLICIES).sort()).toEqual([
+      "access_codes",
       "api_requests",
       "api_tokens",
       "bodyweight_entries",
@@ -422,6 +424,7 @@ describe("policy hygiene", () => {
       ...exercisePermissions({ athleteId: ATHLETE, isGlobal: true }),
       ...linkPermissions({ coachId: COACH, athleteId: ATHLETE }),
       ...invitePermissions({ coachId: COACH }),
+      ...accessCodePermissions(),
       ...referenceMaxPermissions({ athleteId: ATHLETE }),
       ...programPermissions({ coachId: COACH, athleteId: ATHLETE }),
       ...programPermissions({ coachId: COACH, athleteId: null }),
@@ -579,5 +582,26 @@ describe("consent evidence (v28)", () => {
     expect(SERVER_ONLY_TABLES).toContain("consents");
     expect(USER_WRITABLE_TABLES).not.toContain("consents" as never);
     expect(() => consentPermissions({ userId: "" })).toThrow(/userId/);
+  });
+});
+
+describe("an access code (v29)", () => {
+  it("is read by nobody: not the coach it names, not the person who claimed it", () => {
+    // Stricter than invite_codes, whose coach reads their own row. A code a
+    // session could list is a code it could spend.
+    expect(accessCodePermissions()).toEqual([]);
+    expect(POLICIES.access_codes).toBe(accessCodePermissions);
+  });
+
+  it("grants no role at all, so nothing can be added by a caller's argument", () => {
+    // It takes no owner. If it ever grows a parameter, this fails and the new
+    // grant gets reviewed.
+    expect(accessCodePermissions.length).toBe(0);
+    expect((accessCodePermissions as (...args: unknown[]) => string[])(COACH, ATHLETE)).toEqual([]);
+  });
+
+  it("is server-only and never user-writable, so the validator never acts on it", () => {
+    expect(SERVER_ONLY_TABLES).toContain("access_codes");
+    expect(USER_WRITABLE_TABLES).not.toContain("access_codes" as never);
   });
 });

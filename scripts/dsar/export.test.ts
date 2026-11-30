@@ -178,3 +178,41 @@ describe("dsar export", () => {
     expect((await readJson(dir, "account.json")).name).toBe("New Person");
   });
 });
+
+describe("early-access codes in an export (v29)", () => {
+  it("gives a claimant their code and their label, with the coach it was issued under as someone else", async () => {
+    const dir = join(root, "out");
+    const result = await writeExport(world(), A, { outDir: dir });
+    expect(result.rows.access_codes).toBe(1);
+    const [row] = (await readJson(dir, "tables/access_codes.json")).rows;
+    expect(row.id).toBe("EA-4F7K2X9M");
+    expect(row.matchedOn).toEqual(["claimed_by"]);
+    expect(row.data).toMatchObject({ claimed_by: A, coach_id: OTHER_PERSON, label: "Alex", uses: 1 });
+  });
+
+  it("gives a coach the codes issued under them, without the claimants' ids or the notes about them", async () => {
+    const dir = join(root, "out");
+    const result = await writeExport(world(), C, { outDir: dir });
+    expect(result.rows.access_codes).toBe(3);
+    const rows = (await readJson(dir, "tables/access_codes.json")).rows;
+    expect(rows.map((r: { id: string }) => r.id).sort()).toEqual(["EA-4F7K2X9M", "EA-8HJQ3W2N", "EA-PQRSTVWX"]);
+    for (const row of rows) {
+      expect(row.matchedOn).toEqual(["coach_id"]);
+      expect(row.data.coach_id).toBe(C);
+      // Joey's note about somebody else, claimed or not yet: not the coach's data.
+      expect(row.data.label).toBe(OTHER_PERSON);
+    }
+    expect(rows.find((r: { id: string }) => r.id === "EA-4F7K2X9M").data.claimed_by).toBe(OTHER_PERSON);
+    const text = await read(dir, "tables/access_codes.json");
+    expect(text).not.toContain('"athA"');
+    expect(text).not.toContain("Alex");
+    expect(text).not.toContain("Next friend");
+  });
+
+  it("an athlete nobody coaches still gets the code they used", async () => {
+    const dir = join(root, "out");
+    const result = await writeExport(world(), "athZ", { outDir: dir });
+    expect(result.rows.access_codes).toBe(1);
+    expect((await readJson(dir, "tables/access_codes.json")).rows[0].data).toMatchObject({ claimed_by: "athZ", label: "Zed" });
+  });
+});

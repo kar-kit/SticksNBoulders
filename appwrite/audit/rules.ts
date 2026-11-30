@@ -284,6 +284,32 @@ export const RULES: readonly ResourceRule[] = [
     notes: "The athlete never reads a code row; redemption looks it up with the API key.",
   },
   {
+    key: "access_codes",
+    kind: "table",
+    resource: "access_codes",
+    target: "an early-access code issued for A's coach, through issueAccessCode (schema v29)",
+    // Nobody, the coach it names included: stricter than invite_codes. A code a
+    // session could list is a code it could spend, and one it could create or
+    // edit is an account it could open. The dashboard and the signup route read
+    // and write it with the API key.
+    allow: serverOnly(nobody),
+    ownerColumn: "coach_id",
+    // What a stamp cannot carry. A claimed row must have spent its use, and the
+    // two enums-by-convention the claim relies on: a row outside them is one the
+    // claim's derived status would misreport.
+    invariant: (row) =>
+      row.status !== "active" && row.status !== "revoked"
+        ? `status is ${JSON.stringify(row.status)}`
+        : row.uses !== 0 && row.uses !== 1
+          ? `uses is ${JSON.stringify(row.uses)}`
+          : typeof row.claimed_by === "string" && row.claimed_by !== "" && row.uses !== 1
+            ? "claimed_by is set but uses is not 1"
+            : null,
+    notes:
+      "Server-only in every direction, the named coach included. A forged row could open an account; a readable " +
+      "one could be spent by whoever read it. The audit's fixture is issued through the helper with coach_id = A's coach.",
+  },
+  {
     key: "coach_athlete_links",
     kind: "table",
     resource: "coach_athlete_links",

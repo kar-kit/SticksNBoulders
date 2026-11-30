@@ -107,6 +107,7 @@ import {
   type Outcome,
   type ResourceRule,
 } from "../appwrite/audit/rules";
+import { adminAccessTables, issueAccessCode } from "../appwrite/documents/access-code-admin";
 import { POST as circleRoute } from "../app/api/circle/route";
 import { POST as inviteRoute } from "../app/api/invite/route";
 import { POST as linkRoute } from "../app/api/link/route";
@@ -378,6 +379,14 @@ try {
     "POST /api/invite with no session is refused",
     (await callRoute(inviteRoute as Handler, "/api/invite", anon)).status === 401,
   );
+
+  // v29: an early-access code issued for A's coach. There is no route for it:
+  // the tailnet dashboard and the signup route call access-code-admin.ts
+  // directly, so the fixture goes through the same helper they do.
+  const accessCode = await issueAccessCode(adminAccessTables(admin, users), D, { coachId: C.id, label: "audit", expiresInDays: 1 });
+  targets.access_codes = accessCode.code;
+  createdRows.push({ table: "access_codes", id: accessCode.code });
+  check("issueAccessCode writes a code naming A's coach (access_codes write)", !!accessCode.code);
 
   // The link, redeemed by the athlete.
   const linked = await callRoute(linkRoute as Handler, "/api/link", A, { code });
@@ -973,6 +982,9 @@ try {
     await forged(ruleFor("api_tokens"), actor, "api_tokens", ID.unique(), { owner_id: A.id, token_hash: `${tag}`.replace(/[^a-f0-9]/g, "").padEnd(64, "f").slice(0, 64), label: "Forged", scope: "read", created_at: now(), expires_at: "2099-01-01T00:00:00.000Z" }, readableByEveryone(), `createRow minting a token for A, ${EVERYONE}`);
     await forged(ruleFor("api_requests"), actor, "api_requests", ID.unique(), { token_id: targets.api_tokens ?? "audit", owner_id: A.id, method: "GET", path: "/api/v1/forged", status: 200, at: now() }, readableByEveryone(), `createRow writing a line in A's trail, ${EVERYONE}`);
     await forged(ruleFor("invite_codes"), actor, "invite_codes", `AUD-${ACTORS.indexOf(actor)}${stamp.slice(-6)}`, { coach_id: ID.unique(), created_at: now() }, readableByEveryone(), `createRow minting a code, ${EVERYONE}`);
+    // v29: a code is an account. One a session could mint is a door it could
+    // open, so no actor's create may land, the named coach's included.
+    await forged(ruleFor("access_codes"), actor, "access_codes", `AUD-A${ACTORS.indexOf(actor)}${stamp.slice(-6)}`, { coach_id: ID.unique(), created_at: now(), expires_at: new Date(Date.now() + 86_400_000).toISOString(), status: "active", uses: 0 }, readableByEveryone(), `createRow minting an access code, ${EVERYONE}`);
     await forged(ruleFor("coach_athlete_links"), actor, "coach_athlete_links", ID.unique(), { coach_id: forgerId(actor), athlete_id: actor === "coach" ? B.id : A.id, status: "active", linked_at: now() }, readableByEveryone(), "createRow granting themselves a coach link");
     // Programming for A, written by anyone but the route. Every table of it.
     const programBase = { coach_id: forgerId(actor), athlete_id: A.id };
@@ -1261,6 +1273,9 @@ try {
       stats_rollups: { tonnage_kg: 90000 + n },
       reference_maxes: { value_kg: 500 + n },
       invite_codes: { coach_id: ID.unique() },
+      // v29: re-pointing a code at another coach would link its claimant to
+      // somebody's roster; the label is the column that differs per actor.
+      access_codes: { label: tag },
       // F27: re-pointing A's device is how a hijacker would read A's lock screen.
       push_subscriptions: { endpoint: `https://fcm.googleapis.com/fcm/send/hijacked-${n}` },
       // v28: rewriting the version is how a hijacker would make A's acceptance
@@ -1690,6 +1705,7 @@ async function teardown() {
     thread_reads: ["athlete_id", "coach_id"],
     coach_athlete_links: ["athlete_id", "coach_id"],
     invite_codes: ["coach_id"],
+    access_codes: ["coach_id", "claimed_by"],
     push_subscriptions: ["user_id"],
     consents: ["user_id"],
     api_tokens: ["owner_id"],

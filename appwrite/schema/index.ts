@@ -29,7 +29,7 @@ export const DATABASE_ID = "sticksnboulders";
 export const schema: DatabaseSpec = {
   id: DATABASE_ID,
   name: "SticksNBoulders",
-  version: 28,
+  version: 29,
   tables: [
     {
       id: "profiles",
@@ -923,6 +923,60 @@ export const schema: DatabaseSpec = {
       indexes: [
         // "What has this user agreed to?" -- the gate, Me and the route.
         { key: "idx_user", type: "key", columns: ["user_id"] },
+      ],
+    },
+
+    // v29 (early-access code gate). One table, appended last and
+    // self-contained like v25 to v28: nothing above changed for it, so applying
+    // it rewrites no existing row. docs/access-codes.md.
+    {
+      id: "access_codes",
+      name: "Access codes",
+      purpose:
+        "Early-access codes: who may create an account while the gate is on (NEXT_PUBLIC_ACCESS_CODE_GATE). Issued by Joey from the tailnet-only dashboard, single use, expiring by time or on claim. The code IS the row id, so uniqueness comes from the primary key and claiming one is a point read plus one atomic increment. A code issued for a coach links the new athlete to that coach on claim. Written only server side with the API key; no session reads it, not even the coach it names.",
+      rowSecurity: true,
+      // Server-only, like invite_codes and for the same reason, one step
+      // stronger: a code a session could mint is an account it could open, and
+      // a code a session could read is one it could spend. No row grants a
+      // read either (policy.ts accessCodePermissions), so the dashboard and the
+      // signup route are the only readers, both with the API key.
+      permissions: [],
+      columns: [
+        // The coach a claiming athlete is linked to, or null for a code that
+        // links nobody (a coach's own account, a friend). Null rather than
+        // an empty string, so "no coach" cannot be confused with a bad id.
+        // DSAR erasure overwrites it with the placeholder (scripts/dsar).
+        { key: "coach_id", type: "string", size: 36, required: false },
+        // The issuer's note, so a table of codes is readable: a first name or
+        // initials, never an email. Cleared if the person it names is erased.
+        { key: "label", type: "string", size: 64, required: false },
+        { key: "created_at", type: "datetime", required: true },
+        // Required: every code expires. "Never" is not a value an early-access
+        // code gets, and the dashboard caps the lifetime at 90 days.
+        { key: "expires_at", type: "datetime", required: true },
+        // Only ever active or revoked. Claimed and expired are DERIVED
+        // (access-code-admin.ts derivedStatus), never stored: a stored
+        // "expired" is a row a clock has to remember to update.
+        { key: "status", type: "enum", elements: ["active", "revoked"], required: true },
+        // The atomic claim. 0 or 1 and nothing else: the signup route claims
+        // with incrementRowColumn(max 1), so of two simultaneous requests
+        // exactly one gets 1 and the other is refused by the database, not by
+        // a read-then-write that two requests can both pass. The column's own
+        // max is the backstop if a caller ever forgets to pass one. Optional
+        // with a default of 0 rather than required, because Appwrite forbids
+        // defaulting a required column; the writer sends 0 explicitly anyway,
+        // so the default only matters to a row written around it.
+        { key: "uses", type: "integer", required: false, default: 0, min: 0, max: 1 },
+        // Written in a second step after the user exists, so a claim whose
+        // account creation failed (and was released) leaves no claimant.
+        { key: "claimed_by", type: "string", size: 36, required: false },
+        { key: "claimed_at", type: "datetime", required: false },
+      ],
+      indexes: [
+        // DSAR finds a person's rows by these (scripts/dsar/collect.ts), and
+        // the dashboard asks "which code did these people claim?".
+        { key: "idx_claimed_by", type: "key", columns: ["claimed_by"] },
+        { key: "idx_coach", type: "key", columns: ["coach_id"] },
       ],
     },
   ],

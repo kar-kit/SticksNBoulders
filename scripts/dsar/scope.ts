@@ -52,7 +52,11 @@ export const ERASED_PLACEHOLDER = "_erased_user";
  *   - `reference_maxes.recorded_by`: another athlete's max the person typed as
  *     coach keeps its number, with the recorder overwritten by
  *     ERASED_PLACEHOLDER;
- *   - `consents.user_id`, while CONSENTS_ON_ERASURE is "minimise".
+ *   - `consents.user_id`, while CONSENTS_ON_ERASURE is "minimise";
+ *   - `access_codes.claimed_by` and `access_codes.coach_id` (v29): a code is
+ *     Joey's record of who he let in, so it survives the person it names, with
+ *     that person overwritten by ERASED_PLACEHOLDER (and a claimant's label
+ *     cleared, because it is his note about them: a first name or initials).
  * - retain: unused today; kept so a future rule can say so explicitly.
  *
  * When one row matches several columns, delete beats anonymise beats retain.
@@ -81,6 +85,11 @@ export function erasureRules(consents: ConsentErasure): Readonly<Record<string, 
     program_days: { coach_id: "delete", athlete_id: "anonymise" },
     prescriptions: { coach_id: "delete", athlete_id: "anonymise" },
     invite_codes: { coach_id: "delete" },
+    // Both columns are optional strings the placeholder fits. Unlike the coach's
+    // invite code, which is the coach's own and goes with them, an access code
+    // belongs to the issuer: erasing a coach must not erase the record that a
+    // third person was let in, and erasing a claimant must not reopen the code.
+    access_codes: { coach_id: "anonymise", claimed_by: "anonymise" },
     coach_athlete_links: { athlete_id: "delete", coach_id: "delete" },
     push_subscriptions: { user_id: "delete" },
     api_tokens: { owner_id: "delete" },
@@ -129,6 +138,7 @@ export const ERASE_ORDER: readonly string[] = [
   "programs",
   "exercises",
   "invite_codes",
+  "access_codes",
   "coach_athlete_links",
   "push_subscriptions",
   "api_requests",
@@ -239,6 +249,21 @@ export function anonymisePatch(
     // The athlete's own stamp (athlete and circle) never named the recorder,
     // so it stays as it is.
     return { data: { recorded_by: ERASED_PLACEHOLDER }, permissions: [...row.$permissions] };
+  }
+  if (tableId === "access_codes") {
+    // Only the columns that name this person. A code can name two people (a
+    // coach it was issued for, and the athlete who spent it), and the other
+    // one is not being erased. Permissions are already empty and stay so.
+    const data: Record<string, unknown> = {};
+    if (row.claimed_by === userId) {
+      data.claimed_by = ERASED_PLACEHOLDER;
+      // Joey's note about who the code was for, written before they signed up:
+      // a first name or initials, which is the person.
+      data.label = null;
+    }
+    if (row.coach_id === userId) data.coach_id = ERASED_PLACEHOLDER;
+    if (Object.keys(data).length === 0) throw new Error(`access_codes/${row.$id} is not this person's.`);
+    return { data, permissions: [] };
   }
   if (tableId === "consents") {
     // The table's other columns are already the minimum: kind, version,

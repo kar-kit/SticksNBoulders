@@ -101,7 +101,8 @@ It prints a summary of counts. Exit code 1 means a file came back short and
 was left out; re-run into a new folder.
 
 **What "about them" means.** Every row where any person column (`user_id`,
-`athlete_id`, `coach_id`, `owner_id`, `author_id`, `recorded_by`) is their id,
+`athlete_id`, `coach_id`, `owner_id`, `author_id`, `recorded_by`, and since schema v29
+`claimed_by`) is their id,
 so as athlete and as coach. That includes rows other people wrote about them:
 a coach's comments, reviews and read marks on their sets, the programs written
 for them, the maxes the coach typed. Those rows carry `writtenBy` with the
@@ -110,6 +111,16 @@ author's display name.
 **Other people.** Another person's id in any person column is replaced with
 `"[other person]"`. Their emails never leave the instance. Their display name
 appears only where they wrote something (`writtenBy`) and in the circle list.
+
+**Access codes (v29).** An early-access code names up to two people: the coach
+it was issued under (`coach_id`) and the person who spent it (`claimed_by`).
+Joey's `label` on it is a note about who it was for, a first name or initials
+by guidance. The export gives the claimant their own row with the label. It
+gives a coach the codes issued under them with the label replaced by
+`"[other person]"` and `claimed_by` likewise, because the label describes
+somebody else. The code itself (the row id) goes out as it is: a spent code
+is spent, and an unspent one is short-lived (at most 90 days) and was issued
+for the coach it is being returned to.
 A file is included only if its own permissions name the requester and no one
 else (`fileBelongsTo`): a set pointed at somebody else's clip lists that
 clip's id under `notIncluded`, without bytes.
@@ -162,7 +173,8 @@ and, if the account is the coach of any athlete with an **active** link,
 Without `--coach-ok` the run refuses and lists the athletes. With it, the
 coach leaves every athlete's circle (access ends first), the link rows are
 deleted, and everything the coach wrote goes: programs and all their days and
-lines, comments, reviews, read marks, invite code. The athletes' own training,
+lines, comments, reviews, read marks, invite code. The access codes issued
+under the coach are kept (see the table). The athletes' own training,
 clips, profiles and maxes are untouched. The script prints the athletes again
 at the end. **Tell each of them** (template in section 6) the same day: their
 Today screen will be empty where the program was.
@@ -187,6 +199,7 @@ named equals the user being erased.
 | `programs`, `program_blocks`, `program_weeks`, `program_days`, `prescriptions` | `coach_id` | delete (what they wrote as coach) |
 | same five | `athlete_id` only | **anonymise**: `athlete_id` set to null (the one nullable person column), `start_on` / `scheduled_on` cleared, the coach's free-text `notes` cleared to null on every program, block, week, day and line (nullable on all five), permissions restamped to the coach-only template stamp from `programPermissions`. Names, labels and the lines themselves (exercise, sets, reps, load) stay: the coach keeps the structure as an unassigned template, as docs/coach-links.md promises on unlink. The coach's existing templates never name the athlete and are not touched |
 | `invite_codes` | `coach_id` | delete |
+| `access_codes` | `coach_id`, `claimed_by` | **anonymise** (schema v29). The code is Joey's record of who he let in, so it outlives the person it names. A column that names the erased person is overwritten with the placeholder `_erased_user` (`ERASED_PLACEHOLDER`); the other column is left alone, because the other person is not being erased. When the erased person is the claimant, `label` is also cleared to null: it is Joey's note about who the code was for, a first name or initials, which is the person. `uses`, `claimed_at`, `status`, the dates and the empty permissions stay, so a spent code stays spent and cannot be reopened by an erasure. An unspent code whose coach is erased stays live and links nobody: the claim treats a `coach_id` that is not a valid Appwrite id as "no coach". Unlike `invite_codes`, which is the coach's own and goes with them |
 | `coach_athlete_links` | either side | delete. Normally links are revoked, never deleted (docs/coach-links.md); for erasure the row itself names the person |
 | `push_subscriptions`, `api_tokens`, `api_requests` | `user_id` / `owner_id` | delete |
 | `consents` | `user_id` | **kept as evidence, minimised** [SME to confirm]: `user_id` becomes `h` plus the first 35 hex characters of the operator log's subject hash (the 36 characters the column holds; matches the log line by prefix), permissions emptied so only the API key reads it. The other columns are already the minimum: kind, version, granted, `accepted_at`, and `source`, a required enum naming the screen that asked, which the schema will not let us null. One switch flips this to delete-all: `CONSENTS_ON_ERASURE` in `scripts/dsar/scope.ts` |

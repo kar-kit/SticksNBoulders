@@ -93,6 +93,10 @@ export function expectedStamp(tableId: string, row: Row): string[] | null {
         return POLICIES.push_subscriptions({ userId: str(row, "user_id") });
       case "consents":
         return POLICIES.consents({ userId: str(row, "user_id") });
+      case "access_codes":
+        // Names nobody to stamp for: the policy is empty. A scan that finds a
+        // grant on one of these rows has found a row written around the helper.
+        return POLICIES.access_codes();
       case "api_tokens":
       case "api_requests":
         return POLICIES[tableId]({ ownerId: str(row, "owner_id") });

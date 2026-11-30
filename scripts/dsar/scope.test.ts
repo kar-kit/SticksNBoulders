@@ -79,6 +79,34 @@ describe("dsar scope", () => {
     expect(() => anonymisePatch("consents", { ...row, user_id: "other" }, "user123")).toThrow();
   });
 
+  it("keeps an access code for the issuer: both person columns anonymise, none delete (v29)", () => {
+    expect(ERASURE.access_codes).toEqual({ coach_id: "anonymise", claimed_by: "anonymise" });
+    expect(actionFor("access_codes", ["claimed_by"])).toBe("anonymise");
+    expect(actionFor("access_codes", ["coach_id", "claimed_by"])).toBe("anonymise");
+    // Unlike the coach's own invite code, which goes with the coach.
+    expect(ERASURE.invite_codes).toEqual({ coach_id: "delete" });
+    expect(ERASE_ORDER).toContain("access_codes");
+  });
+
+  it("anonymises an access code per column, clearing the claimant's label and nothing else (v29)", () => {
+    const row = { $id: "EA-4F7K2X9M", $permissions: [], coach_id: "c", claimed_by: "a", label: "Alex", uses: 1 };
+    expect(anonymisePatch("access_codes", row, "a")).toEqual({
+      data: { claimed_by: ERASED_PLACEHOLDER, label: null },
+      permissions: [],
+    });
+    // The coach's id goes; the athlete it let in, and the note about them, stay.
+    expect(anonymisePatch("access_codes", row, "c")).toEqual({ data: { coach_id: ERASED_PLACEHOLDER }, permissions: [] });
+    expect(anonymisePatch("access_codes", { ...row, coach_id: "x", claimed_by: "x" }, "x")).toEqual({
+      data: { claimed_by: ERASED_PLACEHOLDER, label: null, coach_id: ERASED_PLACEHOLDER },
+      permissions: [],
+    });
+    expect(() => anonymisePatch("access_codes", row, "somebody-else")).toThrow(/not this person's/);
+  });
+
+  it("finds an access code by both of its person columns (v29)", () => {
+    expect(personColumnsOf(schema.tables.find((t) => t.id === "access_codes")!).sort()).toEqual(["claimed_by", "coach_id"]);
+  });
+
   it("uses a placeholder that can never be a real account id", () => {
     expect(APPWRITE_ID.test(ERASED_PLACEHOLDER)).toBe(false);
     expect(ERASED_PLACEHOLDER.length).toBeLessThanOrEqual(36);

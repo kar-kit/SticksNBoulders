@@ -23,6 +23,7 @@ describe("schema shape", () => {
   // the old title named the phases and went stale twice in three tickets.
   it("holds every table the build has agreed on, and none it has not", () => {
     expect(schema.tables.map((t) => t.id).sort()).toEqual([
+      "access_codes",
       "api_requests",
       "api_tokens",
       "bodyweight_entries",
@@ -152,6 +153,7 @@ describe("permission invariants", () => {
     expect(table("stats_rollups").permissions).toEqual([]);
     expect(table("coach_athlete_links").permissions).toEqual([]);
     expect(table("invite_codes").permissions).toEqual([]);
+    expect(table("access_codes").permissions).toEqual([]);
   });
 
   it("keeps the coach's suggestion switch on the server-only link row, defaulting to direct", () => {
@@ -187,6 +189,71 @@ describe("invite codes", () => {
   it("allows a coach only one code, so the one they gave out stays the one", () => {
     const index = table("invite_codes").indexes.find((i) => i.columns.includes("coach_id"));
     expect(index?.type).toBe("unique");
+  });
+});
+
+describe("access codes (v29)", () => {
+  const column = (key: string) => table("access_codes").columns.find((c) => c.key === key);
+
+  it("is schema version 29 and the last table appended, so applying it rewrites no existing row", () => {
+    expect(schema.version).toBe(29);
+    expect(schema.tables.at(-1)?.id).toBe("access_codes");
+  });
+
+  it("holds exactly the columns the claim and the dashboard read, and none for the code", () => {
+    // The code IS the row id, as for invite codes.
+    expect(columnKeys("access_codes")).toEqual([
+      "coach_id",
+      "label",
+      "created_at",
+      "expires_at",
+      "status",
+      "uses",
+      "claimed_by",
+      "claimed_at",
+    ]);
+  });
+
+  it("is server-only: no table-level create, and row security on", () => {
+    expect(table("access_codes").permissions).toEqual([]);
+    expect(table("access_codes").rowSecurity).toBe(true);
+    expect(SERVER_ONLY_TABLES).toContain("access_codes");
+  });
+
+  it("stores only active or revoked, because claimed and expired are derived", () => {
+    expect(column("status")).toMatchObject({ type: "enum", elements: ["active", "revoked"], required: true });
+  });
+
+  it("bounds uses to 0 or 1 in the database itself, the backstop under the atomic claim", () => {
+    // Appwrite forbids a default on a required column, so this is optional
+    // with default 0. The max is what refuses a second claim if a caller ever
+    // omits the bound on incrementRowColumn.
+    expect(column("uses")).toEqual({ key: "uses", type: "integer", required: false, default: 0, min: 0, max: 1 });
+  });
+
+  it("requires an expiry, so no code lives forever", () => {
+    expect(column("expires_at")).toMatchObject({ type: "datetime", required: true });
+    expect(column("created_at")).toMatchObject({ type: "datetime", required: true });
+  });
+
+  it("leaves the coach, the label and the claim record optional", () => {
+    // A code for nobody's coach is normal; a claim is recorded in a second
+    // step, after the account exists.
+    for (const key of ["coach_id", "label", "claimed_by", "claimed_at"]) {
+      expect(column(key)?.required, key).toBe(false);
+    }
+  });
+
+  it("sizes every id column to an Appwrite id, and the label to what the dashboard accepts", () => {
+    expect(column("coach_id")).toMatchObject({ type: "string", size: 36 });
+    expect(column("claimed_by")).toMatchObject({ type: "string", size: 36 });
+    expect(column("label")).toMatchObject({ type: "string", size: 64 });
+  });
+
+  it("indexes the two person columns DSAR and the dashboard look rows up by", () => {
+    const indexes = table("access_codes").indexes;
+    expect(indexes.find((i) => i.columns.join() === "claimed_by")).toBeDefined();
+    expect(indexes.find((i) => i.columns.join() === "coach_id")).toBeDefined();
   });
 });
 
@@ -719,7 +786,7 @@ describe("push subscriptions (v25, F27)", () => {
     expect(schema.version).toBeGreaterThanOrEqual(25);
     const ids = schema.tables.map((t) => t.id);
     // Everything before it predates v25; only later versions come after.
-    expect(ids.slice(ids.indexOf("push_subscriptions") + 1)).toEqual(["api_tokens", "api_requests", "sick_days", "consents"]);
+    expect(ids.slice(ids.indexOf("push_subscriptions") + 1)).toEqual(["api_tokens", "api_requests", "sick_days", "consents", "access_codes"]);
   });
 
   it("carries the owner, the endpoint and its hash, both keys, a label, the two switches and two times", () => {
@@ -811,7 +878,7 @@ describe("sick days (v27, F31)", () => {
     expect(schema.version).toBeGreaterThanOrEqual(27);
     const ids = schema.tables.map((t) => t.id);
     // Only later versions come after it.
-    expect(ids.slice(ids.indexOf("sick_days") + 1)).toEqual(["consents"]);
+    expect(ids.slice(ids.indexOf("sick_days") + 1)).toEqual(["consents", "access_codes"]);
   });
 
   it("carries the athlete, a run of days, an optional note, a time and an idempotency key", () => {
@@ -852,9 +919,11 @@ describe("sick days (v27, F31)", () => {
 describe("consents (v28, GDPR)", () => {
   const consents = () => table("consents");
 
-  it("is v28, one new table appended last, so applying it rewrites no existing row", () => {
-    expect(schema.version).toBe(28);
-    expect(schema.tables.at(-1)?.id).toBe("consents");
+  it("is v28, one new table appended after v27's, so applying it rewrites no existing row", () => {
+    expect(schema.version).toBeGreaterThanOrEqual(28);
+    const ids = schema.tables.map((t) => t.id);
+    // Only v29 (access_codes) comes after it.
+    expect(ids.slice(ids.indexOf("consents") + 1)).toEqual(["access_codes"]);
   });
 
   it("carries who, what, which wording, yes or no, which screen, and the server's time", () => {

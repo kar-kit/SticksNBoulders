@@ -19,6 +19,7 @@ import { serverAppwriteConfig } from "../appwrite/env";
 import { dedupeSdkWarnings } from "../appwrite/dedupe-sdk-warning";
 import { circleTeamId, CIRCLE_ROLES } from "../appwrite/documents/circle";
 import {
+  accessCodePermissions,
   consentPermissions,
   exercisePermissions,
   invitePermissions,
@@ -171,6 +172,25 @@ check(
   (await samDb.listRows({ databaseId: db, tableId: "invite_codes" })).total === 0,
 );
 
+console.log("\nAccess codes (v29)");
+// Server-only and read by nobody: stricter than invite_codes, whose coach
+// reads their own row. Written by the API key with the policy's empty stamp.
+const accessCode = `EA-P${String(stamp).slice(-7)}`;
+const accessRow = await adminDb.createRow({
+  databaseId: db, tableId: "access_codes", rowId: accessCode,
+  data: { coach_id: ruairi.$id, label: "probe", created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 86_400_000).toISOString(), status: "active", uses: 0 },
+  permissions: accessCodePermissions(),
+});
+check("the code is the row id", accessRow.$id === accessCode);
+check("Ruairi, whom it names, cannot read it", !(await canRead(ruairiDb, "access_codes", accessCode)));
+check("Joey cannot read it", !(await canRead(joeyDb, "access_codes", accessCode)));
+check("Sam cannot read it", !(await canRead(samDb, "access_codes", accessCode)));
+check(
+  "nobody can list the table and read every code",
+  (await samDb.listRows({ databaseId: db, tableId: "access_codes" })).total === 0 &&
+    (await ruairiDb.listRows({ databaseId: db, tableId: "access_codes" })).total === 0,
+);
+
 console.log("\nReference maxes");
 /**
  * The table where the coach is the author, and still may not write from a
@@ -314,6 +334,33 @@ await cannot("Ruairi cannot rewrite his own code to point at somebody else", () 
     databaseId: db, tableId: "invite_codes", rowId: inviteCode, data: { coach_id: sam.$id },
   }),
 );
+await cannot("Joey cannot mint an access code", () =>
+  joeyDb.createRow<Models.DefaultRow>({
+    databaseId: db, tableId: "access_codes", rowId: `EA-F${String(stamp).slice(-7)}`,
+    data: { created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 86_400_000).toISOString(), status: "active", uses: 0 },
+    permissions: accessCodePermissions(),
+  }),
+);
+await cannot("Ruairi cannot edit an access code that names him", () =>
+  ruairiDb.updateRow<Models.DefaultRow>({
+    databaseId: db, tableId: "access_codes", rowId: accessCode, data: { status: "revoked" },
+  }),
+);
+// The atomic claim, against the real server. This is the one place the bound's
+// semantics are proven: the unit tests use a fake that behaves as the code
+// assumes Appwrite does. Unverified until this has been run.
+const claimOnce = () =>
+  adminDb.incrementRowColumn({ databaseId: db, tableId: "access_codes", rowId: accessCode, column: "uses", value: 1, max: 1 });
+check("the first claim takes uses to 1", (await claimOnce()).uses === 1);
+await cannot("a second claim, past max 1, is refused by the database", claimOnce);
+check("and uses is still 1", (await adminDb.getRow({ databaseId: db, tableId: "access_codes", rowId: accessCode })).uses === 1);
+const releaseOnce = () =>
+  adminDb.decrementRowColumn({ databaseId: db, tableId: "access_codes", rowId: accessCode, column: "uses", value: 1, min: 0 });
+check("a release takes it back to 0", (await releaseOnce()).uses === 0);
+await cannot("a second release, below min 0, is refused", releaseOnce);
+await cannot("uses cannot be written past the column's own max of 1", () =>
+  adminDb.updateRow<Models.DefaultRow>({ databaseId: db, tableId: "access_codes", rowId: accessCode, data: { uses: 2 } }),
+);
 await cannot("Ruairi cannot set a max from the browser, though he is the author", () =>
   ruairiDb.createRow<Models.DefaultRow>({
     databaseId: db, tableId: "reference_maxes", rowId: ID.unique(),
@@ -396,6 +443,7 @@ for (const row of [globalEx, customEx]) {
   await adminDb.deleteRow({ databaseId: db, tableId: "exercises", rowId: row.$id });
 }
 await adminDb.deleteRow({ databaseId: db, tableId: "invite_codes", rowId: inviteCode });
+await adminDb.deleteRow({ databaseId: db, tableId: "access_codes", rowId: accessCode });
 for (const row of [coachMax, athleteMax]) {
   await adminDb.deleteRow({ databaseId: db, tableId: "reference_maxes", rowId: row.$id });
 }

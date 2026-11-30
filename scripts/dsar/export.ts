@@ -235,6 +235,13 @@ export function rowView(userId: string, subject: SubjectRow, names: ReadonlyMap<
     else if (withheld[key] && value !== null && value !== undefined) data[key] = withheld[key](value);
     else data[key] = value;
   }
+  // An access code's label is the issuer's note about who it was for (a first
+  // name or initials). It is the claimant's own data and nobody else's: a coach
+  // whose code it was issued under, or the issuer's own record of an unclaimed
+  // one, is not the person it describes, so for them it goes out as "someone".
+  if (tableId === "access_codes" && typeof data.label === "string" && row.claimed_by !== userId) {
+    data.label = OTHER_PERSON;
+  }
   const authorColumn = AUTHOR_COLUMN[tableId];
   let writtenBy: string | null = null;
   if (authorColumn) {

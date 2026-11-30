@@ -47,6 +47,7 @@ describe("dry run", () => {
       api_requests: { delete: 1, anonymise: 0, retain: 0 },
       api_tokens: { delete: 1, anonymise: 0, retain: 0 },
       consents: { delete: 0, anonymise: 1, retain: 0 },
+      access_codes: { delete: 0, anonymise: 1, retain: 0 },
       profiles: { delete: 1, anonymise: 0, retain: 0 },
     });
     // clipB1 is pointed at by setA2 but stamped to B: never in scope.
@@ -295,5 +296,96 @@ describe("edge cases", () => {
     const retry = await applyErasure(store, await planErasure(store, A));
     expect(retry.stoppedAt).toBe("done");
     expect(mentions(store, A)).toEqual([]);
+  });
+});
+
+describe("early-access codes (v29)", () => {
+  const codes = (store: ReturnType<typeof world>) => store.rows.get("access_codes")!;
+
+  it("erasing an athlete keeps the code they claimed, spent, with them taken out of it", async () => {
+    const store = world();
+    const result = await applyErasure(store, await planErasure(store, A));
+    expect(result.errors).toEqual([]);
+    expect(result.rowsAnonymised.access_codes).toBe(1);
+    expect(result.rowsDeleted.access_codes).toBeUndefined();
+
+    const row = codes(store).get("EA-4F7K2X9M")!;
+    expect(row.claimed_by).toBe(ERASED_PLACEHOLDER);
+    // Joey's note about who it was for is a first name, which is the person.
+    expect(row.label).toBeNull();
+    // Still spent: erasing somebody must not reopen the door they came through.
+    expect(row.uses).toBe(1);
+    expect(row.claimed_at).toBe("2026-09-21T00:00:00.000Z");
+    expect(row.status).toBe("active");
+    expect(row.coach_id).toBe(C);
+    expect(row.$permissions).toEqual([]);
+  });
+
+  it("erasing an athlete touches no other code", async () => {
+    const store = world();
+    const before = ["EA-8HJQ3W2N", "EA-PQRSTVWX", "EA-23456789"].map((id) => JSON.stringify(codes(store).get(id)));
+    await applyErasure(store, await planErasure(store, A));
+    expect(["EA-8HJQ3W2N", "EA-PQRSTVWX", "EA-23456789"].map((id) => JSON.stringify(codes(store).get(id)))).toEqual(before);
+    expect(codes(store).size).toBe(4);
+  });
+
+  it("erasing a coach keeps every code issued for them, with the coach taken out and the claimants left", async () => {
+    const store = world();
+    const result = await applyErasure(store, await planErasure(store, C));
+    expect(result.errors).toEqual([]);
+    expect(result.rowsAnonymised.access_codes).toBe(3);
+
+    for (const id of ["EA-4F7K2X9M", "EA-8HJQ3W2N", "EA-PQRSTVWX"]) {
+      expect(codes(store).get(id)!.coach_id, id).toBe(ERASED_PLACEHOLDER);
+    }
+    // The people they let in are not the ones being erased.
+    expect(codes(store).get("EA-4F7K2X9M")!.claimed_by).toBe(A);
+    expect(codes(store).get("EA-4F7K2X9M")!.label).toBe("Alex");
+    expect(codes(store).get("EA-8HJQ3W2N")!.claimed_by).toBe(B);
+    // The unclaimed one survives as a live code for nobody's coach.
+    expect(codes(store).get("EA-PQRSTVWX")).toMatchObject({ uses: 0, status: "active", label: "Next friend" });
+    // And the coach's invite code is still deleted, as before.
+    expect(store.rows.get("invite_codes")!.size).toBe(0);
+    expect(mentions(store, C)).toEqual([]);
+  });
+
+  it("a person who is both the coach on a code and its claimant has both columns replaced", async () => {
+    const store = world();
+    store.addRow("access_codes", { $id: "EA-SELF2222", $permissions: [], created_at: "2026-09-20T00:00:00.000Z", expires_at: "2026-10-04T00:00:00.000Z", status: "active", uses: 1, coach_id: Z, claimed_by: Z, claimed_at: "2026-09-20T01:00:00.000Z", label: "me" });
+    const plan = await planErasure(store, Z);
+    expect(plan.rows.find((r) => r.rowId === "EA-SELF2222")).toMatchObject({ action: "anonymise", columns: ["coach_id", "claimed_by"] });
+    await applyErasure(store, plan);
+    expect(codes(store).get("EA-SELF2222")).toMatchObject({ coach_id: ERASED_PLACEHOLDER, claimed_by: ERASED_PLACEHOLDER, label: null, uses: 1 });
+    expect(mentions(store, Z)).toEqual([]);
+  });
+
+  it("leaves nothing for a second run to do, and does not rewrite an anonymised row", async () => {
+    const store = world();
+    await applyErasure(store, await planErasure(store, A));
+    store.mutations.length = 0;
+    const again = await planErasure(store, A);
+    expect(again.rows.filter((r) => r.tableId === "access_codes")).toEqual([]);
+    expect(nothingLeft(again)).toBe(true);
+  });
+
+  it("a failure anonymising a code stops the run before the account, and a re-run finishes", async () => {
+    const store = world();
+    let failed = false;
+    store.failWhen = (op) => {
+      if (!failed && op.startsWith("patchRow access_codes/")) {
+        failed = true;
+        return true;
+      }
+      return false;
+    };
+    const first = await applyErasure(store, await planErasure(store, A));
+    expect(first.errors).toHaveLength(1);
+    expect(store.accounts.has(A)).toBe(true);
+    expect(codes(store).get("EA-4F7K2X9M")!.claimed_by).toBe(A);
+
+    const retry = await applyErasure(store, await planErasure(store, A));
+    expect(retry.errors).toEqual([]);
+    expect(codes(store).get("EA-4F7K2X9M")!.claimed_by).toBe(ERASED_PLACEHOLDER);
+    expect(store.accounts.has(A)).toBe(false);
   });
 });

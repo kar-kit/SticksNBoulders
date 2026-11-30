@@ -241,7 +241,9 @@ describe("expectedStamp", () => {
   });
 
   it("knows every policy table and nothing else", () => {
-    for (const table of Object.keys(POLICIES)) expect(expectedStamp(table, {}), table).toBeNull();
+    // access_codes (v29) takes no owner: its stamp is empty for every row.
+    for (const table of Object.keys(POLICIES).filter((t) => t !== "access_codes")) expect(expectedStamp(table, {}), table).toBeNull();
+    expect(expectedStamp("access_codes", {})).toEqual([]);
     expect(expectedStamp("widgets", { athlete_id: A })).toBeNull();
   });
 
@@ -387,5 +389,31 @@ describe("the validator's cascade", () => {
     }
     expect(cascadeFor("set_comments", {})).toBeNull();
     expect(cascadeFor("set_comments", { $id: "" })).toBeNull();
+  });
+});
+
+describe("an access code row (v29)", () => {
+  const code = { $id: "EA-4F7K2X9M", coach_id: C, claimed_by: A, uses: 1 };
+
+  it("expects an empty stamp, whoever the row names", () => {
+    // Unlike every table above it, the stamp does not depend on a column: the
+    // policy grants nobody anything.
+    expect(expectedStamp("access_codes", code)).toEqual([]);
+    expect(expectedStamp("access_codes", { $id: "EA-4F7K2X9M" })).toEqual([]);
+  });
+
+  it("needs no proof of authorship, because no session can write the table", () => {
+    expect(ownerProof("access_codes", code)).toEqual([]);
+    expect(isAuthentic("access_codes", { ...code, $permissions: [] })).toBe(true);
+  });
+
+  it("reports a row carrying any grant as drift from the empty stamp", () => {
+    // What a write around the helper would leave: a code its coach can read.
+    const grant = [`read("user:${C}")`];
+    expect(expectedStamp("access_codes", code)).not.toEqual(grant);
+  });
+
+  it("is never acted on by the validator, which only touches tables a session can write", () => {
+    expect(verdictFor("access_codes", { ...code, $permissions: EVERYONE }).action).toBe("skip");
   });
 });
