@@ -1,0 +1,154 @@
+import { ID, Users } from "node-appwrite";
+import { NextResponse } from "next/server";
+import { serverAppwriteConfig } from "@/appwrite/env";
+import { createServerClient } from "@/appwrite/server-client";
+// By path, not through the barrel: these modules construct the server SDK and
+// the barrel is imported by client code. See access-code-admin.ts.
+import {
+  adminAccessTables,
+  claimAccessCode,
+  recordClaimant,
+  releaseAccessCode,
+} from "@/appwrite/documents/access-code-admin";
+import { adminLinkTables, linkAthleteToCoach } from "@/appwrite/documents/link-admin";
+import { normaliseAccessCode } from "@/lib/access/access-code";
+import { accessCodeGateOn } from "@/lib/access/flag";
+import { createRateLimiter } from "@/lib/auth/rate-limit";
+import { looksLikeEmail, normaliseEmail } from "@/lib/auth/method-hint";
+import { MINIMUM_PASSWORD_LENGTH } from "@/lib/auth/errors";
+import { performSignup, type SignupDeps } from "./signup";
+
+/**
+ * Creates an account for someone holding an early-access code (docs/access-codes.md).
+ *
+ *   POST { code, email, password, name }
+ *     -> 200 { status: "created", linked }
+ *      | 200 { status: "invalid-code" | "email-taken" | "weak-password" }
+ *      | 400 { error }            the body is not usable
+ *      | 429 { error }            too many attempts
+ *      | 500 { error: "failed" }
+ *
+ * Why a server route at all. The Appwrite project's Auth "Limit users" cap
+ * refuses every PUBLIC sign-up, the browser's `account.create` and OAuth
+ * included, and does not apply to the admin `Users.create`. So the cap is the
+ * gate, and this route is the only door through it: it spends a code, then
+ * makes the user with the API key. See signup.ts for the order and what
+ * happens when a step fails.
+ *
+ * The only thing this route does not do is sign the person in. The password
+ * passes through here once, on its way to `Users.create`, and is neither kept
+ * nor logged; the client then creates its own session with
+ * `createEmailPasswordSession`, as it does after the old browser sign-up.
+ *
+ * Unauthenticated by nature, so it is rate limited twice: per caller address,
+ * which bounds code guessing, and per email, which bounds hammering one
+ * address. A code is 8 characters of a 30-letter alphabet (6.6 * 10^11), so 20
+ * guesses per address per ten minutes is not a search.
+ *
+ * Every refusal to do with the code is the same `invalid-code`: unknown,
+ * malformed, expired, revoked and already claimed are indistinguishable from
+ * outside.
+ *
+ * 404 while NEXT_PUBLIC_ACCESS_CODE_GATE is off, so with the flag unset this
+ * path answers exactly as it did before it existed (lib/access/flag.ts).
+ */
+
+export const runtime = "nodejs";
+
+const byIp = createRateLimiter({ limit: 20, windowMs: 10 * 60_000 });
+const byEmail = createRateLimiter({ limit: 5, windowMs: 10 * 60_000 });
+
+const NO_STORE = { "Cache-Control": "no-store" };
+
+/** Appwrite's own ceilings, so an oversize value is a 400 here and not an SDK error. */
+const MAX_PASSWORD_LENGTH = 256;
+const MAX_NAME_LENGTH = 128;
+
+function callerKey(request: Request): string {
+  const forwarded = request.headers.get("x-forwarded-for");
+  return forwarded?.split(",")[0]?.trim() || request.headers.get("x-real-ip") || "unknown";
+}
+
+/**
+ * Every other method answers 404, flag on or off, so the path looks absent.
+ * A bare 404 with no body, as app/api/consent and app/api/request-access do.
+ */
+const absent = () => new NextResponse(null, { status: 404 });
+export { absent as GET, absent as PUT, absent as PATCH, absent as DELETE, absent as OPTIONS };
+
+const bad = (error: string) => NextResponse.json({ error }, { status: 400, headers: NO_STORE });
+
+export async function POST(request: Request) {
+  if (!accessCodeGateOn()) return absent();
+
+  let body: { code?: unknown; email?: unknown; password?: unknown; name?: unknown };
+  try {
+    body = (await request.json()) as typeof body;
+  } catch {
+    return bad("bad request");
+  }
+  if (typeof body !== "object" || body === null) return bad("bad request");
+  if (typeof body.code !== "string" || typeof body.email !== "string" || typeof body.password !== "string") {
+    return bad("bad request");
+  }
+  if (body.name !== undefined && typeof body.name !== "string") return bad("bad request");
+
+  const email = normaliseEmail(body.email);
+  if (!looksLikeEmail(email)) return bad("invalid-email");
+  if (body.password.length > MAX_PASSWORD_LENGTH) return bad("bad request");
+
+  // Rate limited before the code is judged. What failed the shape checks
+  // above cost nothing to answer and is not counted; everything from here on
+  // can reach the database, so it is.
+  for (const [limiter, key] of [
+    [byIp, callerKey(request)],
+    [byEmail, email],
+  ] as const) {
+    const verdict = limiter.check(key);
+    if (!verdict.allowed) {
+      return NextResponse.json(
+        { error: "too many attempts" },
+        { status: 429, headers: { ...NO_STORE, "Retry-After": String(verdict.retryAfterSeconds) } },
+      );
+    }
+  }
+
+  // Normalised, never trusted as typed: "ea 4f7k2x9m" and "EA-4F7K2X9M" are
+  // the same code, and anything outside the alphabet is not a code at all.
+  // The answer for that is the same one as for a code that does not exist.
+  const code = normaliseAccessCode(body.code);
+  if (!code) return NextResponse.json({ status: "invalid-code" }, { headers: NO_STORE });
+
+  // Before the claim, not after: a password Appwrite would refuse is known
+  // from its length alone, and refusing it here saves a claim and a release.
+  if (body.password.length < MINIMUM_PASSWORD_LENGTH) {
+    return NextResponse.json({ status: "weak-password" }, { headers: NO_STORE });
+  }
+
+  const name = (body.name ?? "").trim().slice(0, MAX_NAME_LENGTH) || email.split("@")[0];
+
+  try {
+    const config = serverAppwriteConfig();
+    const admin = createServerClient(config);
+    const users = new Users(admin);
+    const access = adminAccessTables(admin, users);
+    const links = adminLinkTables(admin, users);
+    const deps: SignupDeps = {
+      claim: (typed) => claimAccessCode(access, config.databaseId, typed),
+      release: (claimed) => releaseAccessCode(access, config.databaseId, claimed),
+      createUser: async (input) => ({
+        userId: (await users.create({ userId: ID.unique(), ...input })).$id,
+      }),
+      recordClaimant: (claimed, userId) => recordClaimant(access, config.databaseId, claimed, userId),
+      link: (userId, coachId) => linkAthleteToCoach(links, config.databaseId, userId, coachId),
+      log: (message, error) => (error === undefined ? console.error(message) : console.error(message, error)),
+    };
+
+    const result = await performSignup(deps, { code, email, password: body.password, name });
+    return NextResponse.json(result, { headers: NO_STORE });
+  } catch (error) {
+    // Logged, never the body: it holds a password.
+    console.error("[signup] could not create the account", error);
+    return NextResponse.json({ error: "failed" }, { status: 500, headers: NO_STORE });
+  }
+}

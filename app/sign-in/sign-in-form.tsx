@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { FieldLabel, TextField } from "@/components/ui/input";
 import {
   failureMessage,
+  isUserCapRefusal,
   MINIMUM_PASSWORD_LENGTH,
   oauthFailureMessage,
   offersPasswordReset,
@@ -19,7 +20,15 @@ import {
   type OAuthProviderName,
 } from "@/lib/auth/errors";
 import { parseProvider, readOAuthReturn } from "@/lib/auth/oauth";
-import { fetchMethodHint, signInWithPassword, signUpWithPassword, startOAuth } from "@/lib/auth/session";
+import {
+  fetchMethodHint,
+  signInWithPassword,
+  signUpWithAccessCode,
+  signUpWithPassword,
+  startOAuth,
+} from "@/lib/auth/session";
+import { normaliseAccessCode } from "@/lib/access/access-code";
+import { accessCodeGateOn } from "@/lib/access/flag";
 import { useSession } from "@/lib/auth/session-context";
 import type { ProviderOption } from "@/lib/auth/providers";
 
@@ -45,15 +54,22 @@ export function SignInForm({ providers, destination }: SignInFormProps) {
   const router = useRouter();
   const emailId = useId();
   const nameId = useId();
+  const codeId = useId();
 
   const [mode, setMode] = useState<Mode>("sign-in");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
+  const [code, setCode] = useState("");
   const [failure, setFailure] = useState<AuthFailure | null>(null);
   const [busy, setBusy] = useState(false);
 
   const creating = mode === "create";
+  // With the early-access gate on, create mode is email + password + a code,
+  // made by the server (lib/access/flag.ts). Sign-in mode is untouched, so
+  // existing accounts keep Google and Apple. Off, none of this renders.
+  const gated = accessCodeGateOn();
+  const gatedCreate = gated && creating;
   const { state: session, refresh: refreshSession } = useSession();
 
   /**
@@ -77,6 +93,14 @@ export function SignInForm({ providers, destination }: SignInFormProps) {
    */
   const arrivedWith = useSyncExternalStore(noSubscription, readSearch, () => "");
   const oauthFailure = useMemo(() => oauthFailureFrom(arrivedWith), [arrivedWith]);
+  // With the gate on, a Google or Apple return for an account that does not
+  // exist yet is the user cap refusing it. oauth.ts files that under a generic
+  // "didn't work", which sends the person round the same loop; say what is
+  // needed instead.
+  const needsCode = useMemo(
+    () => gated && isUserCapRefusal(new URLSearchParams(arrivedWith).get("error")),
+    [gated, arrivedWith],
+  );
 
   /**
    * Drops the `?error` once they act, so a reload or the next render does not
@@ -97,6 +121,16 @@ export function SignInForm({ providers, destination }: SignInFormProps) {
     setFailure(null);
   }
 
+  /**
+   * "ea 4f7k2x9m" becomes "EA-4F7K2X9M" as soon as it can. Anything that is
+   * not a code is left exactly as typed, so a mistake stays visible rather
+   * than being tidied into something else.
+   */
+  function tidyCode(typed: string) {
+    const normalised = normaliseAccessCode(typed);
+    if (normalised) setCode(normalised);
+  }
+
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (busy) return;
@@ -104,9 +138,20 @@ export function SignInForm({ providers, destination }: SignInFormProps) {
     setFailure(null);
     clearOAuthFailure();
 
-    const result = creating
-      ? await signUpWithPassword(email, password, name.trim() || email.split("@")[0])
-      : await signInWithPassword(email, password);
+    const displayName = name.trim() || email.split("@")[0];
+    if (gatedCreate && !normaliseAccessCode(code)) {
+      // Not a code at all, so there is nothing for the server to look up and
+      // no attempt to spend. Same message as a code that was refused.
+      setFailure({ kind: "invalid-code" });
+      setBusy(false);
+      return;
+    }
+
+    const result = gatedCreate
+      ? await signUpWithAccessCode(code, email, password, displayName)
+      : creating
+        ? await signUpWithPassword(email, password, displayName)
+        : await signInWithPassword(email, password);
 
     if (result.ok) {
       // The provider is told before navigating, so the shell on the other side
@@ -131,6 +176,10 @@ export function SignInForm({ providers, destination }: SignInFormProps) {
       }
     }
 
+    // The account exists and the code is spent, so another go at this form
+    // could only say "invalid code". Sign-in mode, keeping what they typed.
+    if (result.failure.kind === "account-created") setMode("sign-in");
+
     setFailure(result.failure);
     setBusy(false);
   }
@@ -144,7 +193,11 @@ export function SignInForm({ providers, destination }: SignInFormProps) {
         <h1 className="m-0 text-wordmark font-semibold tracking-[0.01em]">Sticks N Boulders</h1>
       </header>
 
-      {oauthFailure ? (
+      {needsCode ? (
+        <p role="alert" className="m-0 text-center text-ui leading-snug text-foreground">
+          {failureMessage({ kind: "access-code-required" })}
+        </p>
+      ) : oauthFailure ? (
         // Beside the buttons it is about, not under the password field: it
         // says nothing about what was typed there.
         <p role="alert" className="m-0 text-center text-ui leading-snug text-foreground">
@@ -152,7 +205,7 @@ export function SignInForm({ providers, destination }: SignInFormProps) {
         </p>
       ) : null}
 
-      {providers.length > 0 ? (
+      {providers.length > 0 && !gatedCreate ? (
         <>
           <div className="flex flex-col gap-2.5">
             {providers.map((provider) => (
@@ -174,6 +227,36 @@ export function SignInForm({ providers, destination }: SignInFormProps) {
       ) : null}
 
       <form onSubmit={submit} className="flex flex-col gap-3.5" noValidate>
+        {gatedCreate ? (
+          <div className="flex flex-col gap-2">
+            <FieldLabel htmlFor={codeId}>Early access code</FieldLabel>
+            <TextField
+              id={codeId}
+              size="lg"
+              type="text"
+              inputMode="text"
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              onBlur={(e) => tidyCode(e.target.value)}
+              onPaste={(e) => {
+                const pasted = e.clipboardData.getData("text");
+                const normalised = normaliseAccessCode(pasted);
+                if (!normalised) return;
+                e.preventDefault();
+                setCode(normalised);
+              }}
+              invalid={failure?.kind === "invalid-code"}
+              // Not a credential: stops password managers and the keyboard's
+              // history offering somebody else's code.
+              autoComplete="off"
+              autoCapitalize="characters"
+              autoCorrect="off"
+              spellCheck={false}
+              placeholder="EA-4F7K2X9M"
+            />
+          </div>
+        ) : null}
+
         {creating ? (
           <div className="flex flex-col gap-2">
             <FieldLabel htmlFor={nameId}>Name</FieldLabel>
@@ -198,7 +281,7 @@ export function SignInForm({ providers, destination }: SignInFormProps) {
             inputMode="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            invalid={Boolean(failure)}
+            invalid={Boolean(failure) && failure?.kind !== "invalid-code"}
             autoComplete="email"
             autoCapitalize="none"
             spellCheck={false}
@@ -208,7 +291,7 @@ export function SignInForm({ providers, destination }: SignInFormProps) {
         <PasswordField
           value={password}
           onChange={setPassword}
-          invalid={Boolean(failure)}
+          invalid={Boolean(failure) && failure?.kind !== "invalid-code"}
           autoComplete={creating ? "new-password" : "current-password"}
           // Stated before submission, never thrown back as an error after it.
           hint={creating ? `At least ${MINIMUM_PASSWORD_LENGTH} characters.` : undefined}

@@ -9,6 +9,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ replace }) }));
 const session = vi.hoisted(() => ({
   signInWithPassword: vi.fn(),
   signUpWithPassword: vi.fn(),
+  signUpWithAccessCode: vi.fn(),
   fetchMethodHint: vi.fn(),
   startOAuth: vi.fn(),
 }));
@@ -310,5 +311,277 @@ describe("coming back from Google or Apple without a session", () => {
   it("shows nothing on a plain visit", () => {
     setup();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+});
+
+describe("with the early-access gate off, which is how production runs", () => {
+  it("is the form it always was: no code field, providers in create mode, the browser sign-up", async () => {
+    setup();
+    await userEvent.click(screen.getByRole("button", { name: "Create account" }));
+    expect(screen.queryByLabelText("Early access code")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Continue with Google/ })).toBeInTheDocument();
+
+    session.signUpWithPassword.mockResolvedValue({ ok: true, value: {} });
+    await userEvent.type(screen.getByLabelText("Email"), "joey@example.com");
+    await userEvent.type(screen.getByLabelText("Password"), "hunter2222");
+    await userEvent.click(screen.getByRole("button", { name: "Create account" }));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/"));
+    expect(session.signUpWithPassword).toHaveBeenCalledWith("joey@example.com", "hunter2222", "joey");
+    expect(session.signUpWithAccessCode).not.toHaveBeenCalled();
+  });
+
+  it("keeps the generic message for a Google return that the user cap refused, since the cap is not in play", () => {
+    const refused = encodeURIComponent(JSON.stringify({ message: "Maximum number of users reached.", type: "user_count_exceeded", code: 501 }));
+    window.history.replaceState(null, "", `/sign-in?error=${refused}&provider=google`);
+    setup();
+    expect(screen.getByRole("alert")).toHaveTextContent(/Signing in with Google didn't work/);
+  });
+});
+
+describe("with the early-access gate on", () => {
+  const CODE = "EA-4F7K2X9M";
+
+  beforeEach(() => vi.stubEnv("NEXT_PUBLIC_ACCESS_CODE_GATE", "on"));
+  afterEach(() => vi.unstubAllEnvs());
+
+  const openCreate = () => userEvent.click(screen.getByRole("button", { name: "Create account" }));
+
+  async function fillAndSubmit({ code = CODE, email = "joey@example.com", password = "hunter2222", name = "" } = {}) {
+    if (code) await userEvent.type(screen.getByLabelText("Early access code"), code);
+    if (name) await userEvent.type(screen.getByLabelText("Name"), name);
+    await userEvent.type(screen.getByLabelText("Email"), email);
+    await userEvent.type(screen.getByLabelText("Password"), password);
+    await userEvent.click(screen.getByRole("button", { name: "Create account" }));
+  }
+
+  describe("signing in", () => {
+    it("is unchanged: providers stay for existing accounts, and there is no code field", () => {
+      setup(BOTH);
+      expect(screen.getAllByRole("button", { name: /Continue with/ })).toHaveLength(2);
+      expect(screen.queryByLabelText("Early access code")).not.toBeInTheDocument();
+    });
+
+    it("still signs in with a password", async () => {
+      session.signInWithPassword.mockResolvedValue({ ok: true, value: {} });
+      setup();
+      await submitCredentials();
+      await waitFor(() => expect(replace).toHaveBeenCalledWith("/"));
+    });
+  });
+
+  describe("the create form", () => {
+    it("puts the code first, then name, email and password", async () => {
+      setup();
+      await openCreate();
+      const order = ["Early access code", "Name", "Email", "Password"].map((label) => screen.getByLabelText(label));
+      for (let i = 1; i < order.length; i++) {
+        expect(order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      }
+    });
+
+    it("hides Google and Apple, and the OR divider that only separated them", async () => {
+      setup(BOTH);
+      await openCreate();
+      expect(screen.queryByRole("button", { name: /Continue with/ })).not.toBeInTheDocument();
+      expect(screen.queryByText("OR")).not.toBeInTheDocument();
+    });
+
+    it("brings the providers back when they switch to signing in", async () => {
+      setup(BOTH);
+      await openCreate();
+      await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+      expect(screen.getAllByRole("button", { name: /Continue with/ })).toHaveLength(2);
+      expect(screen.queryByLabelText("Early access code")).not.toBeInTheDocument();
+    });
+
+    it("sets the code field up for a code: no autofill, no autocorrect, capitals, plain text", async () => {
+      setup();
+      await openCreate();
+      const field = screen.getByLabelText("Early access code");
+      expect(field).toHaveAttribute("autocomplete", "off");
+      expect(field).toHaveAttribute("autocapitalize", "characters");
+      expect(field).toHaveAttribute("autocorrect", "off");
+      expect(field).toHaveAttribute("spellcheck", "false");
+      expect(field).toHaveAttribute("inputmode", "text");
+    });
+
+    it("keeps the password manager's attributes on the password", async () => {
+      setup();
+      await openCreate();
+      expect(screen.getByLabelText("Password")).toHaveAttribute("autocomplete", "new-password");
+    });
+
+    it("tidies a typed code into the normal form when they leave the field", async () => {
+      setup();
+      await openCreate();
+      const field = screen.getByLabelText("Early access code");
+      await userEvent.type(field, "ea 4f7k2x9m");
+      await userEvent.tab();
+      expect(field).toHaveValue(CODE);
+    });
+
+    it("leaves something that is not a code exactly as typed, so the mistake stays visible", async () => {
+      setup();
+      await openCreate();
+      const field = screen.getByLabelText("Early access code");
+      await userEvent.type(field, "ea 4f7k2x9");
+      await userEvent.tab();
+      expect(field).toHaveValue("ea 4f7k2x9");
+    });
+
+    it("normalises a pasted code on the spot", async () => {
+      setup();
+      await openCreate();
+      await userEvent.click(screen.getByLabelText("Early access code"));
+      await userEvent.paste("  ea-4f7k2x9m \n");
+      expect(screen.getByLabelText("Early access code")).toHaveValue(CODE);
+    });
+  });
+
+  describe("submitting", () => {
+    it("sends the code, address, password and name through the server route, never the browser sign-up", async () => {
+      session.signUpWithAccessCode.mockResolvedValue({ ok: true, value: {} });
+      setup();
+      await openCreate();
+      await fillAndSubmit({ name: "  Joey Pang " });
+      await waitFor(() => expect(replace).toHaveBeenCalledWith("/"));
+      expect(session.signUpWithAccessCode).toHaveBeenCalledWith(CODE, "joey@example.com", "hunter2222", "Joey Pang");
+      expect(session.signUpWithPassword).not.toHaveBeenCalled();
+    });
+
+    it("sends the normalised code even if they never left the field", async () => {
+      session.signUpWithAccessCode.mockResolvedValue({ ok: true, value: {} });
+      setup();
+      await openCreate();
+      await fillAndSubmit({ code: "ea 4f7k2x9m" });
+      await waitFor(() => expect(session.signUpWithAccessCode).toHaveBeenCalled());
+      expect(session.signUpWithAccessCode.mock.calls[0][0]).toBe(CODE);
+    });
+
+    it("falls back to the part of the address before the @ for a name", async () => {
+      session.signUpWithAccessCode.mockResolvedValue({ ok: true, value: {} });
+      setup();
+      await openCreate();
+      await fillAndSubmit();
+      await waitFor(() => expect(session.signUpWithAccessCode).toHaveBeenCalled());
+      expect(session.signUpWithAccessCode.mock.calls[0][3]).toBe("joey");
+    });
+
+    it("tells the provider before navigating, as the other sign-ins do", async () => {
+      session.signUpWithAccessCode.mockResolvedValue({ ok: true, value: {} });
+      setup();
+      await openCreate();
+      await fillAndSubmit();
+      await waitFor(() => expect(replace).toHaveBeenCalledWith("/"));
+      expect(context.refresh.mock.invocationCallOrder[0]).toBeLessThan(replace.mock.invocationCallOrder[0]);
+    });
+
+    it("does not ask for a method hint after a failed sign-up", async () => {
+      session.signUpWithAccessCode.mockResolvedValue({ ok: false, failure: { kind: "invalid-credentials" } });
+      session.fetchMethodHint.mockResolvedValue("google");
+      setup();
+      await openCreate();
+      await fillAndSubmit();
+      await screen.findByRole("alert");
+      expect(session.fetchMethodHint).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("when it is refused", () => {
+    it("says the code is not valid, inline, and marks the code field rather than the email and password", async () => {
+      session.signUpWithAccessCode.mockResolvedValue({ ok: false, failure: { kind: "invalid-code" } });
+      setup();
+      await openCreate();
+      await fillAndSubmit();
+      expect(await screen.findByRole("alert")).toHaveTextContent(/early-access code isn't valid/);
+      expect(screen.getByLabelText("Early access code")).toHaveAttribute("aria-invalid", "true");
+      expect(screen.getByLabelText("Email")).not.toHaveAttribute("aria-invalid", "true");
+      expect(screen.getByLabelText("Password")).not.toHaveAttribute("aria-invalid", "true");
+    });
+
+    it("gives the same answer for something that is not a code, without asking the server", async () => {
+      setup();
+      await openCreate();
+      await fillAndSubmit({ code: "nope" });
+      expect(await screen.findByRole("alert")).toHaveTextContent(/early-access code isn't valid/);
+      expect(session.signUpWithAccessCode).not.toHaveBeenCalled();
+    });
+
+    it("gives the same answer for an empty code", async () => {
+      setup();
+      await openCreate();
+      await fillAndSubmit({ code: "" });
+      expect(await screen.findByRole("alert")).toHaveTextContent(/early-access code isn't valid/);
+      expect(session.signUpWithAccessCode).not.toHaveBeenCalled();
+    });
+
+    it("says so when the email is already taken, and keeps what they typed", async () => {
+      session.signUpWithAccessCode.mockResolvedValue({ ok: false, failure: { kind: "email-taken" } });
+      setup();
+      await openCreate();
+      await fillAndSubmit();
+      expect(await screen.findByRole("alert")).toHaveTextContent(/already an account/i);
+      expect(screen.getByLabelText("Early access code")).toHaveValue(CODE);
+      expect(screen.getByLabelText("Email")).toHaveValue("joey@example.com");
+    });
+
+    it("states the password requirement when the password is too weak", async () => {
+      session.signUpWithAccessCode.mockResolvedValue({ ok: false, failure: { kind: "weak-password", minimumLength: 8 } });
+      setup();
+      await openCreate();
+      await fillAndSubmit();
+      expect(await screen.findByRole("alert")).toHaveTextContent("Passwords need at least 8 characters.");
+    });
+
+    it("says so plainly when sign-up needs a connection", async () => {
+      session.signUpWithAccessCode.mockResolvedValue({ ok: false, failure: { kind: "offline" } });
+      setup();
+      await openCreate();
+      await fillAndSubmit();
+      expect(await screen.findByRole("alert")).toHaveTextContent(/offline/i);
+    });
+
+    it("sends someone whose account was made but whose session was not to Sign in, with their address kept", async () => {
+      session.signUpWithAccessCode.mockResolvedValue({ ok: false, failure: { kind: "account-created" } });
+      setup();
+      await openCreate();
+      await fillAndSubmit();
+      expect(await screen.findByRole("alert")).toHaveTextContent(/account was created/);
+      // Sign-in mode now: the code field is gone and the submit button says so.
+      expect(screen.queryByLabelText("Early access code")).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Sign in" })).toBeInTheDocument();
+      expect(screen.getByLabelText("Email")).toHaveValue("joey@example.com");
+    });
+
+    it("clears the error when they switch mode", async () => {
+      session.signUpWithAccessCode.mockResolvedValue({ ok: false, failure: { kind: "invalid-code" } });
+      setup();
+      await openCreate();
+      await fillAndSubmit();
+      await screen.findByRole("alert");
+      await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+  });
+
+  describe("coming back from Google or Apple for an account that does not exist", () => {
+    const refusal = (type: string) =>
+      encodeURIComponent(JSON.stringify({ message: "Maximum number of users reached.", type, code: 501 }));
+
+    it("says a code is needed and where to enter it, instead of that signing in didn't work", () => {
+      window.history.replaceState(null, "", `/sign-in?error=${refusal("user_count_exceeded")}&provider=google`);
+      setup();
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent(/needs an early-access code/);
+      expect(alert).toHaveTextContent(/Create account/);
+      expect(alert).not.toHaveTextContent(/didn't work/);
+      expect(screen.getAllByRole("alert")).toHaveLength(1);
+    });
+
+    it("leaves every other provider failure as it was", () => {
+      window.history.replaceState(null, "", `/sign-in?error=${refusal("user_already_exists")}&provider=google`);
+      setup();
+      expect(screen.getByRole("alert")).toHaveTextContent(/already an account with that email/);
+    });
   });
 });

@@ -8,7 +8,7 @@ import { forgetAvatars } from "@/lib/profile/avatar-cache";
 import { forgetPosters } from "@/lib/video/poster-cache";
 import { detachQueue } from "@/lib/offline/client";
 import { forgetPushDevice } from "@/lib/push/push-store";
-import { toAuthFailure, type AuthFailure, type OAuthProviderName } from "./errors";
+import { MINIMUM_PASSWORD_LENGTH, toAuthFailure, type AuthFailure, type OAuthProviderName } from "./errors";
 import { normaliseEmail } from "./method-hint";
 import { exchangeErrorKind, oauthReturnUrls, type OAuthErrorKind } from "./oauth";
 
@@ -47,6 +47,60 @@ export async function signUpWithPassword(email: string, password: string, name: 
     // creating an account is friction for nothing.
     return account.createEmailPasswordSession({ email: normalised, password });
   });
+}
+
+/**
+ * Sign-up with the early-access gate on (lib/access/flag.ts).
+ *
+ * The account is made by POST /api/signup, with the API key, because the
+ * project's user cap refuses `account.create` from the browser; that cap IS the
+ * gate. The session is then created here exactly as `signUpWithPassword` does,
+ * so everything after it is unchanged.
+ *
+ * Every refusal comes back as an `AuthFailure`, so the form's one error slot
+ * handles it like the rest. `account-created` is the one that is not a plain
+ * refusal: the account exists and the code is spent, so a second submit of the
+ * same form can only say "invalid code". The form turns it into a sign-in.
+ */
+export async function signUpWithAccessCode(code: string, email: string, password: string, name: string) {
+  const { account } = browserAppwrite();
+  const normalised = normaliseEmail(email);
+
+  const created = await attempt<AuthFailure | null>(async () => {
+    const response = await fetch("/api/signup", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code, email: normalised, password, name }),
+    });
+    if (response.status === 429) return { kind: "rate-limited" };
+    if (response.status === 400) {
+      const body = (await response.json().catch(() => ({}))) as { error?: string };
+      if (body.error === "invalid-email") return { kind: "invalid-email" };
+    }
+    if (!response.ok) return { kind: "unknown", message: "Something went wrong. Try again." };
+
+    const body = (await response.json()) as { status?: string };
+    switch (body.status) {
+      case "created":
+        return null;
+      case "invalid-code":
+        return { kind: "invalid-code" };
+      case "email-taken":
+        return { kind: "email-taken" };
+      case "weak-password":
+        return { kind: "weak-password", minimumLength: MINIMUM_PASSWORD_LENGTH };
+      default:
+        return { kind: "unknown", message: "Something went wrong. Try again." };
+    }
+  });
+  if (!created.ok) return created;
+  if (created.value) return { ok: false, failure: created.value } satisfies AuthResult<never>;
+
+  const session = await attempt(() => account.createEmailPasswordSession({ email: normalised, password }));
+  // Offline here is still "the account exists": the sign-up half has already
+  // happened, so the honest message is the one about signing in.
+  if (!session.ok) return { ok: false, failure: { kind: "account-created" } } satisfies AuthResult<never>;
+  return session;
 }
 
 export async function currentUser() {
