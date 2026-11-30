@@ -37,7 +37,8 @@ export type SessionState =
 
 interface SessionContextValue {
   state: SessionState;
-  refresh: () => Promise<void>;
+  /** Resolves to the new state, so a caller can check it before navigating. */
+  refresh: () => Promise<SessionState>;
   /** Best effort. Saves which side they are on; see `useRecordMode`. */
   recordMode: (mode: Mode) => Promise<void>;
 }
@@ -126,7 +127,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
        * straight back.
        */
       refresh: async () => {
-        commit(await resolveSession());
+        const next = await resolveSession();
+        commit(next);
+        return next;
       },
       recordMode,
     }),

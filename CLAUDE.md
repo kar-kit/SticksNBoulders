@@ -185,7 +185,7 @@ Do not build these, do not scaffold for them, do not add "just the data model fo
 ### Verify before hardcoding
 
 - **The RPE → %1RM chart.** Values in the Build Plan are the widely circulated Tuchscherer/RTS figures and are **[Unverified]**. Check row 11 first (the curve has a suspicious kink). Wrong numbers here are wrong numbers in every athlete's program.
-- ~~**Appwrite passkey support.**~~ Resolved: auth is email + password, Google and Apple. Google is configured; Apple needs an Apple Developer account and is hidden behind `NEXT_PUBLIC_APPWRITE_APPLE_ENABLED` until it exists. App Store Review Guideline 4.8 forces Sign in with Apple only for store-distributed apps, and this is a PWA, so Apple is offered rather than mandatory.
+- ~~**Appwrite passkey support.**~~ Resolved: auth is email + password, Google and Apple. Google is configured; Apple needs an Apple Developer account and is hidden behind `NEXT_PUBLIC_APPLE_SIGNIN=on` until it exists (setup: `docs/apple-signin.md`). App Store Review Guideline 4.8 forces Sign in with Apple only for store-distributed apps, and this is a PWA, so Apple is offered rather than mandatory.
 - **Appwrite chunked upload resume** — does it resume after a dropped connection or restart from zero? Gym wifi makes this matter.
 
 ### Design workflow

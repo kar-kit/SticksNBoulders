@@ -23,7 +23,7 @@ vi.mock("@/lib/auth/session-context", () => ({
 }));
 
 const GOOGLE_ONLY = enabledProviders();
-const BOTH = enabledProviders({ appleEnabled: true });
+const BOTH = enabledProviders({ appleSignIn: "on" });
 
 function setup(providers = GOOGLE_ONLY) {
   return render(<SignInForm providers={providers} destination="/" />);
@@ -37,6 +37,7 @@ async function submitCredentials(email = "joey@example.com", password = "hunter2
 
 beforeEach(() => {
   vi.clearAllMocks();
+  window.history.replaceState(null, "", "/sign-in");
   context.state = { status: "signed-out" };
   context.refresh.mockResolvedValue(undefined);
   session.fetchMethodHint.mockResolvedValue(null);
@@ -255,5 +256,59 @@ describe("an account with no password and no nameable provider", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("That account doesn't use a password.");
     expect(within(alert).queryByRole("link", { name: /Forgot your password/ })).not.toBeInTheDocument();
+  });
+});
+
+describe("coming back from Google or Apple without a session", () => {
+  function arriveWith(search: string, providers = GOOGLE_ONLY) {
+    window.history.replaceState(null, "", `/sign-in${search}`);
+    return setup(providers);
+  }
+
+  it("says so instead of silently staying put", async () => {
+    arriveWith("?error=no-session&provider=google");
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Google said yes, but this browser didn't keep the session/);
+  });
+
+  it("reads Appwrite's own failure redirect", async () => {
+    const error = encodeURIComponent(
+      JSON.stringify({ message: "The Google OAuth2 provider returned an error: access_denied", type: "user_oauth2_provider_error", code: 400 }),
+    );
+    arriveWith(`?error=${error}&provider=google`);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Google was cancelled/);
+  });
+
+  it("shows something for the bare placeholder too", async () => {
+    arriveWith("?error=oauth");
+    expect(await screen.findByRole("alert")).toHaveTextContent(/didn't work/);
+  });
+
+  it("clears the message and the query once they use the email form instead", async () => {
+    session.signInWithPassword.mockResolvedValue({ ok: false, failure: { kind: "invalid-credentials" } });
+    arriveWith("?error=expired&provider=google");
+    expect(await screen.findByRole("alert")).toHaveTextContent(/took too long/);
+    await submitCredentials();
+    expect(window.location.search).toBe("");
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("That email and password don't match."));
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+  });
+
+  it("does not mark the email fields as wrong, because they were not used", async () => {
+    arriveWith("?error=failed&provider=google");
+    await screen.findByRole("alert");
+    expect(screen.getByLabelText("Email")).not.toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("clears the query when they try again", async () => {
+    arriveWith("?error=cancelled&provider=google");
+    await screen.findByRole("alert");
+    await userEvent.click(screen.getByRole("button", { name: /Continue with Google/ }));
+    expect(window.location.search).toBe("");
+    expect(session.startOAuth).toHaveBeenCalledWith("google", expect.any(String));
+  });
+
+  it("shows nothing on a plain visit", () => {
+    setup();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });

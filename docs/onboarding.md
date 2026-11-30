@@ -64,7 +64,9 @@ asked. An offline account with no answer goes to Today: the form needs the
 server, and Today works without it.
 
 Every sign-in route goes through the root. Google and Apple used to return to
-`/today`, which skipped this decision; they now return to `/`.
+`/today`, which skipped this decision. They now return to `/sign-in/callback`,
+which swaps Appwrite's OAuth token for a session and then goes to `/` (see
+`lib/auth/oauth.ts` for why it is a token and not a cookie).
 
 ## Last-used wins
 

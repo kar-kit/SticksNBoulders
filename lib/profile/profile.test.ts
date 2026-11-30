@@ -120,6 +120,14 @@ describe("fallbackName", () => {
     expect(fallbackName("", "")).toBe("Athlete");
   });
 
+  it("never uses the random local part of an Apple Hide My Email address", () => {
+    // Apple sends a name only on the very first authorisation, so a relay
+    // address with no name is a normal Sign in with Apple account.
+    expect(fallbackName("", "dpdcnf87nu@privaterelay.appleid.com")).toBe("Athlete");
+    expect(fallbackName("", "X7K2@PrivateRelay.AppleID.com")).toBe("Athlete");
+    expect(fallbackName("Joey Pang", "dpdcnf87nu@privaterelay.appleid.com")).toBe("Joey Pang");
+  });
+
   it("never exceeds the column", () => {
     expect(fallbackName("x".repeat(200), "").length).toBe(MAX_NAME_LENGTH);
     expect(fallbackName("", `${"y".repeat(200)}@example.com`).length).toBe(MAX_NAME_LENGTH);
