@@ -236,7 +236,7 @@ try {
   await typeCell("Reps, line 2", "6");
   await typeCell("Load, line 2", "@8");
   await day.getByLabel("Day 1 note").fill("Keep the top set honest.");
-  await day.getByLabel("Day 1 note").press("Enter");
+  await day.getByLabel("Day 1 note").press("Control+Enter");
   await coachPage.waitForTimeout(1500);
   await coachPage.screenshot({ path: ".shots/program-editor-1440.png", fullPage: true });
 
