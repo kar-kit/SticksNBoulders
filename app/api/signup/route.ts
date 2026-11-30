@@ -16,6 +16,7 @@ import { accessCodeGateOn } from "@/lib/access/flag";
 import { createRateLimiter } from "@/lib/auth/rate-limit";
 import { looksLikeEmail, normaliseEmail } from "@/lib/auth/method-hint";
 import { MINIMUM_PASSWORD_LENGTH } from "@/lib/auth/errors";
+import { callerKey } from "./caller-key";
 import { performSignup, type SignupDeps } from "./signup";
 
 /**
@@ -24,7 +25,7 @@ import { performSignup, type SignupDeps } from "./signup";
  *   POST { code, email, password, name }
  *     -> 200 { status: "created", linked }
  *      | 200 { status: "invalid-code" | "email-taken" | "weak-password" }
- *      | 400 { error }            the body is not usable
+ *      | 400 { error }            the body is not usable (an unusable email or name included)
  *      | 429 { error }            too many attempts
  *      | 500 { error: "failed" }
  *
@@ -49,8 +50,13 @@ import { performSignup, type SignupDeps } from "./signup";
  * malformed, expired, revoked and already claimed are indistinguishable from
  * outside.
  *
- * 404 while NEXT_PUBLIC_ACCESS_CODE_GATE is off, so with the flag unset this
- * path answers exactly as it did before it existed (lib/access/flag.ts).
+ * The gate is on by default (lib/access/flag.ts). This path answers 404 only
+ * while the emergency kill switch, NEXT_PUBLIC_ACCESS_CODE_GATE=off, is set, so
+ * with it set the path answers exactly as it did before it existed.
+ *
+ * The sign-up popup (POST /api/signup/check) is UX only. This route is the
+ * enforcement: a client that never opened the popup still has to hold a code the
+ * claim accepts.
  */
 
 export const runtime = "nodejs";
@@ -63,11 +69,6 @@ const NO_STORE = { "Cache-Control": "no-store" };
 /** Appwrite's own ceilings, so an oversize value is a 400 here and not an SDK error. */
 const MAX_PASSWORD_LENGTH = 256;
 const MAX_NAME_LENGTH = 128;
-
-function callerKey(request: Request): string {
-  const forwarded = request.headers.get("x-forwarded-for");
-  return forwarded?.split(",")[0]?.trim() || request.headers.get("x-real-ip") || "unknown";
-}
 
 /**
  * Every other method answers 404, flag on or off, so the path looks absent.
@@ -91,7 +92,14 @@ export async function POST(request: Request) {
   if (typeof body.code !== "string" || typeof body.email !== "string" || typeof body.password !== "string") {
     return bad("bad request");
   }
-  if (body.name !== undefined && typeof body.name !== "string") return bad("bad request");
+  if (typeof body.name !== "string") return bad("invalid-name");
+
+  // A real name, not the part of the address before the @. Appwrite's own
+  // fallback for a nameless account is that local part, and the name is shown
+  // to the coach and on the dashboard, so an address must never end up there.
+  // Refused before anything is counted or looked up, like every shape check.
+  const name = body.name.trim();
+  if (name === "" || name.includes("@")) return bad("invalid-name");
 
   const email = normaliseEmail(body.email);
   if (!looksLikeEmail(email)) return bad("invalid-email");
@@ -125,8 +133,6 @@ export async function POST(request: Request) {
     return NextResponse.json({ status: "weak-password" }, { headers: NO_STORE });
   }
 
-  const name = (body.name ?? "").trim().slice(0, MAX_NAME_LENGTH) || email.split("@")[0];
-
   try {
     const config = serverAppwriteConfig();
     const admin = createServerClient(config);
@@ -144,7 +150,7 @@ export async function POST(request: Request) {
       log: (message, error) => (error === undefined ? console.error(message) : console.error(message, error)),
     };
 
-    const result = await performSignup(deps, { code, email, password: body.password, name });
+    const result = await performSignup(deps, { code, email, password: body.password, name: name.slice(0, MAX_NAME_LENGTH) });
     return NextResponse.json(result, { headers: NO_STORE });
   } catch (error) {
     // Logged, never the body: it holds a password.

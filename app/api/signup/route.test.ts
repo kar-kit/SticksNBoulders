@@ -76,7 +76,8 @@ const post = (body: unknown, ip?: string) => POST(routeRequest("/api/signup", { 
 let errors: ReturnType<typeof vi.spyOn>;
 
 beforeEach(() => {
-  process.env.NEXT_PUBLIC_ACCESS_CODE_GATE = "on";
+  // Unset on purpose: the gate is on by default (lib/access/flag.ts).
+  delete process.env.NEXT_PUBLIC_ACCESS_CODE_GATE;
   state.codes = new Map([[CODE, { uses: 0, coachId: null, claimedBy: null }]]);
   state.created = [];
   state.links = [];
@@ -90,9 +91,9 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("with the flag off", () => {
+describe("with the kill switch set (NEXT_PUBLIC_ACCESS_CODE_GATE=off)", () => {
   it("answers 404 with no body, as it did before it existed, and touches nothing", async () => {
-    delete process.env.NEXT_PUBLIC_ACCESS_CODE_GATE;
+    process.env.NEXT_PUBLIC_ACCESS_CODE_GATE = "off";
     const response = await post({ ...BODY, email: freshEmail() });
     expect(response.status).toBe(404);
     expect(await response.text()).toBe("");
@@ -101,19 +102,25 @@ describe("with the flag off", () => {
   });
 
   it("answers 404 for a malformed body too: the flag is checked before anything is read", async () => {
-    delete process.env.NEXT_PUBLIC_ACCESS_CODE_GATE;
+    process.env.NEXT_PUBLIC_ACCESS_CODE_GATE = "off";
     expect((await post("not json")).status).toBe(404);
   });
+});
 
-  it.each(["off", "", "true"])("treats %j as off", async (value) => {
+describe("with the gate on, which is the default", () => {
+  it("is open with nothing set", async () => {
+    expect((await post({ ...BODY, email: freshEmail() })).status).toBe(200);
+  });
+
+  it.each(["", "on", "OFF", "false", "0", " off"])("stays open for %j: only the exact string off is the kill switch", async (value) => {
     process.env.NEXT_PUBLIC_ACCESS_CODE_GATE = value;
-    expect((await post({ ...BODY, email: freshEmail() })).status).toBe(404);
+    expect((await post({ ...BODY, email: freshEmail() })).status).toBe(200);
   });
 });
 
 describe("every other method answers 404, flag on or off", () => {
   it.each(["GET", "PUT", "PATCH", "DELETE", "OPTIONS"] as const)("%s", async (method) => {
-    for (const flag of ["on", undefined]) {
+    for (const flag of ["off", undefined]) {
       if (flag) process.env.NEXT_PUBLIC_ACCESS_CODE_GATE = flag;
       else delete process.env.NEXT_PUBLIC_ACCESS_CODE_GATE;
       const response = route[method]();
@@ -133,6 +140,10 @@ describe("a body it cannot use", () => {
     ["no password", { code: CODE, email: "a@example.com" }],
     ["a code that is not a string", { ...BODY, code: 7 }],
     ["a name that is not a string", { ...BODY, name: ["x"] }],
+    ["no name", { code: CODE, email: "a@example.com", password: "hunter2222" }],
+    ["a blank name", { ...BODY, name: "   " }],
+    ["a name that is an address", { ...BODY, name: "joey@example.com" }],
+    ["a name with an @ in it", { ...BODY, name: "Joey @ home" }],
     ["a password over Appwrite's limit", { ...BODY, password: "x".repeat(257) }],
   ])("400 for %s, spending no code", async (_label, body) => {
     const response = await post(body);
@@ -177,9 +188,20 @@ describe("creating an account", () => {
     expect(state.claimCalls).toEqual([CODE]);
   });
 
-  it("falls back to the part of the address before the @ when no name is given", async () => {
-    await post({ code: CODE, email: "sam.tierney@example.com", password: "hunter2222" });
-    expect(state.created[0].name).toBe("sam.tierney");
+  it("answers invalid-name for a missing, blank or address-shaped name, and never makes the local-part fallback", async () => {
+    for (const name of [undefined, "", "   ", "sam.tierney@example.com", "@sam"]) {
+      const response = await post({ code: CODE, email: "sam.tierney@example.com", password: "hunter2222", name });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: "invalid-name" });
+    }
+    expect(state.created).toEqual([]);
+    expect(state.claimCalls).toEqual([]);
+    expect(state.codes.get(CODE)?.uses).toBe(0);
+  });
+
+  it("trims the name it creates the account with", async () => {
+    await post({ ...BODY, email: freshEmail(), name: "  Joey Pang \n" });
+    expect(state.created[0].name).toBe("Joey Pang");
   });
 
   it("caps an oversize name rather than letting the SDK refuse it", async () => {
@@ -292,6 +314,7 @@ describe("rate limits", () => {
 
   it("does not spend budget on a body it refuses outright", async () => {
     for (let n = 0; n < 30; n++) await post({ ...BODY, email: "not-an-address" }, "203.0.113.77");
+    for (let n = 0; n < 30; n++) await post({ ...BODY, name: "a@b.co" }, "203.0.113.77");
     expect((await post({ ...BODY, email: freshEmail() }, "203.0.113.77")).status).toBe(200);
   });
 });

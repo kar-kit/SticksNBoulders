@@ -3,6 +3,7 @@ import { Client } from "node-appwrite";
 import {
   AccessCodeInputError,
   adminAccessTables,
+  checkAccessCode,
   claimAccessCode,
   deriveAccessStatus,
   deriveRole,
@@ -372,6 +373,89 @@ describe("a label", () => {
   it("refuses more than 64 characters and accepts exactly 64", () => {
     expect(normaliseLabel("x".repeat(64))).toHaveLength(64);
     expect(() => normaliseLabel("x".repeat(65))).toThrow(/at most 64/);
+  });
+});
+
+/* -------------------------------------------------------------------------
+ * Checking (the sign-up popup)
+ * ---------------------------------------------------------------------- */
+
+describe("checking a code", () => {
+  it("is true for an active code, and changes nothing", async () => {
+    const h = withCode();
+    const before = JSON.stringify(h.store.access_codes);
+    expect(await checkAccessCode(h.tables, DB, CODE, () => NOW)).toBe(true);
+    expect(JSON.stringify(h.store.access_codes)).toBe(before);
+    expect(h.writes).toEqual([]);
+    expect(h.calls.filter((c) => !c.startsWith("getRow"))).toEqual([]);
+  });
+
+  it("is a single point read: no list, no coach lookup, no increment, no write", async () => {
+    const h = withCode();
+    await checkAccessCode(h.tables, DB, CODE, () => NOW);
+    expect(h.calls).toEqual([`getRow access_codes/${CODE}`]);
+    expect(h.reads).toEqual([]);
+  });
+
+  it("can be asked twice, and never spends the code", async () => {
+    const h = withCode();
+    await checkAccessCode(h.tables, DB, CODE, () => NOW);
+    await checkAccessCode(h.tables, DB, CODE, () => NOW);
+    expect(h.find(CODE)!.uses).toBe(0);
+    expect(await claimAccessCode(h.tables, DB, CODE, () => NOW)).toMatchObject({ status: "claimed" });
+  });
+
+  it("reads the code as it was typed, like the claim does", async () => {
+    for (const typed of ["ea 4f7k2x9m", "EA-4F7K2X9M", "4f7k2x9m", "  ea4f7k2x9m "]) {
+      expect(await checkAccessCode(withCode().tables, DB, typed, () => NOW), typed).toBe(true);
+    }
+  });
+
+  describe("every refusal is the same false", () => {
+    const refused: Array<[string, () => ReturnType<typeof harness>, string]> = [
+      ["an unknown code", () => withCode(), OTHER_CODE],
+      ["a malformed code", () => withCode(), "nonsense"],
+      ["an empty code", () => withCode(), ""],
+      ["a revoked code", () => withCode({ status: "revoked" }), CODE],
+      ["an expired code", () => withCode({ expires_at: at(-1) }), CODE],
+      ["a code expiring this instant", () => withCode({ expires_at: at(0) }), CODE],
+      ["a claimed code", () => withCode({ uses: 1, claimed_by: JOEY }), CODE],
+      ["a code with an unreadable expiry", () => withCode({ expires_at: "soon" }), CODE],
+    ];
+
+    it.each(refused)("%s is false, with no write", async (_name, build, typed) => {
+      const h = build();
+      expect(await checkAccessCode(h.tables, DB, typed, () => NOW)).toBe(false);
+      expect(h.writes).toEqual([]);
+      expect(h.calls.filter((c) => c.startsWith("increment") || c.startsWith("decrement"))).toEqual([]);
+    });
+
+    it("does not read the table for something that cannot be a code", async () => {
+      const h = withCode();
+      await checkAccessCode(h.tables, DB, "not a code!!", () => NOW);
+      expect(h.calls).toEqual([]);
+    });
+  });
+
+  it("agrees with the claim for every state, because both use deriveAccessStatus", async () => {
+    const states: Array<Record<string, unknown>> = [
+      {},
+      { status: "revoked" },
+      { uses: 1, claimed_by: JOEY },
+      { expires_at: at(-1) },
+      { expires_at: at(1) },
+    ];
+    for (const extra of states) {
+      const checked = await checkAccessCode(withCode(extra).tables, DB, CODE, () => NOW);
+      const claimed = (await claimAccessCode(withCode(extra).tables, DB, CODE, () => NOW)).status === "claimed";
+      expect(checked, JSON.stringify(extra)).toBe(claimed);
+    }
+  });
+
+  it("throws when the database is down, rather than calling a real code wrong", async () => {
+    const h = withCode();
+    h.fail.get = refusal(503, "down");
+    await expect(checkAccessCode(h.tables, DB, CODE, () => NOW)).rejects.toMatchObject({ code: 503 });
   });
 });
 

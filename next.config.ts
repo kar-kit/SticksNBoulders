@@ -57,9 +57,11 @@ const nextConfig: NextConfig = {
     // not substitute it, the consent screens' lazy imports would be followed,
     // and a flag-off build would carry their chunks (lib/legal/flag.ts).
     NEXT_PUBLIC_CONSENT_FLOW: process.env.NEXT_PUBLIC_CONSENT_FLOW ?? "",
-    // Same treatment for the early-access gate (lib/access/flag.ts): defined as
-    // "" when unset so the bundler folds the gated branch of the sign-up form
-    // away and a flag-off build ships the form it always did.
+    // Same treatment for the early-access gate (lib/access/flag.ts), which is ON
+    // by default: defined as "" when unset so the bundler folds
+    // `"" !== "off"` to true and the sign-up form's ungated branch is dead code.
+    // Only the exact string "off" (the emergency kill switch) builds the old
+    // form back in.
     NEXT_PUBLIC_ACCESS_CODE_GATE: process.env.NEXT_PUBLIC_ACCESS_CODE_GATE ?? "",
   },
   // The public site's home page. With NEXT_PUBLIC_PUBLIC_SITE unset (production

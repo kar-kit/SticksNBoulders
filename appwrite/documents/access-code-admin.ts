@@ -20,7 +20,8 @@ import {
  * helper is the only thing allowed to stamp permissions, and a caller that
  * reached for TablesDB itself would be a write path outside the helper. Two
  * callers share this file and nothing else: POST /api/signup (claim, release,
- * record) and the tailnet dashboard in admin/ (issue, revoke, list).
+ * record, plus the read-only check behind the sign-up popup) and the tailnet
+ * dashboard in admin/ (issue, revoke, list).
  *
  * Deliberately NOT re-exported from ./index. It constructs node-appwrite, and
  * the barrel is imported by client code, so re-exporting this pulls the server
@@ -368,6 +369,42 @@ export async function revokeAccessCode(
 
   const after = await readCode(tables, databaseId, id);
   return after !== null && isSpent(after) ? "already-claimed" : "revoked";
+}
+
+/* -------------------------------------------------------------------------
+ * Checking (the sign-up popup)
+ * ---------------------------------------------------------------------- */
+
+/**
+ * Whether a typed code could be claimed right now. Read-only, and not a claim.
+ *
+ * It backs POST /api/signup/check, which the sign-up popup calls so a person
+ * learns a code is wrong before filling in a form. It is UX and nothing else:
+ * a `true` reserves nothing and promises nothing, because the code can be
+ * claimed by somebody else a moment later, and the only thing that lets an
+ * account be made is the atomic claim in `claimAccessCode`.
+ *
+ * One point read, then `deriveAccessStatus`, the function the dashboard and the
+ * claim both use, so "valid" here means exactly "the claim would get past its
+ * filter". Unknown, malformed, expired, revoked and already-claimed all come
+ * back `false`: the same uniform refusal as the claim, so the popup is no
+ * oracle for which codes exist or why one stopped working.
+ *
+ * Writes nothing and resolves no coach. An error that is not an answer about
+ * the code (a 5xx, a dropped connection, a bad API key) is thrown, not turned
+ * into `false`, so an outage is not shown as a wrong code.
+ */
+export async function checkAccessCode(
+  tables: AccessCodeTables,
+  databaseId: string,
+  typed: string,
+  now?: Clock,
+): Promise<boolean> {
+  const code = normaliseAccessCode(typed);
+  if (code === null) return false;
+  const row = await readCode(tables, databaseId, code);
+  if (row === null) return false;
+  return deriveAccessStatus(row, clock(now)) === "active";
 }
 
 /* -------------------------------------------------------------------------

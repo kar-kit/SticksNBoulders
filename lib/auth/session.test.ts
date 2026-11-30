@@ -1,4 +1,4 @@
-import { completeOAuth, signOut, signUpWithAccessCode, startOAuth } from "./session";
+import { completeOAuth, signOut, signUpWithAccessCode, startOAuth, verifyAccessCode } from "./session";
 
 const deleteSession = vi.hoisted(() => vi.fn());
 const createOAuth2Token = vi.hoisted(() => vi.fn());
@@ -122,6 +122,11 @@ describe("signing up with an early-access code", () => {
     await expect(signUp()).resolves.toEqual({ ok: false, failure: { kind: "rate-limited" } });
   });
 
+  it("maps the server's invalid-name 400", async () => {
+    fetchMock.mockResolvedValue(reply(400, { error: "invalid-name" }));
+    await expect(signUp()).resolves.toEqual({ ok: false, failure: { kind: "invalid-name" } });
+  });
+
   it("maps the server's invalid-email 400", async () => {
     fetchMock.mockResolvedValue(reply(400, { error: "invalid-email" }));
     await expect(signUp()).resolves.toEqual({ ok: false, failure: { kind: "invalid-email" } });
@@ -152,5 +157,63 @@ describe("signing up with an early-access code", () => {
     fetchMock.mockResolvedValue(reply(200, { status: "created", linked: false }));
     createEmailPasswordSession.mockRejectedValue(new TypeError("Failed to fetch"));
     await expect(signUp()).resolves.toEqual({ ok: false, failure: { kind: "account-created" } });
+  });
+});
+
+describe("checking an early-access code", () => {
+  const reply = (status: number, body: unknown) =>
+    new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  const fetchMock = vi.fn();
+
+  beforeEach(() => {
+    fetchMock.mockReset();
+    createEmailPasswordSession.mockReset();
+    accountCreate.mockReset();
+    vi.stubGlobal("fetch", fetchMock);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("posts only the normalised code to the check endpoint, and starts no session and no account", async () => {
+    fetchMock.mockResolvedValue(reply(200, { valid: true }));
+    await expect(verifyAccessCode("ea 4f7k2x9m")).resolves.toEqual({ ok: true, value: true });
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("/api/signup/check");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body as string)).toEqual({ code: "EA-4F7K2X9M" });
+    expect(createEmailPasswordSession).not.toHaveBeenCalled();
+    expect(accountCreate).not.toHaveBeenCalled();
+  });
+
+  it("reports an invalid code as false", async () => {
+    fetchMock.mockResolvedValue(reply(200, { valid: false }));
+    await expect(verifyAccessCode("EA-4F7K2X9M")).resolves.toEqual({ ok: true, value: false });
+  });
+
+  it.each(["", "nope", "EA-4F7K2X9", "EA-4F7K2X9MM"])("says false for %j without asking the server", async (typed) => {
+    await expect(verifyAccessCode(typed)).resolves.toEqual({ ok: true, value: false });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("maps 429 to rate-limited, which is not a wrong code", async () => {
+    fetchMock.mockResolvedValue(reply(429, { error: "too many attempts" }));
+    await expect(verifyAccessCode("EA-4F7K2X9M")).resolves.toEqual({ ok: false, failure: { kind: "rate-limited" } });
+  });
+
+  it.each([[500, { error: "failed" }], [404, null], [400, { error: "bad request" }]])(
+    "reports a %s as something unexpected, never as an invalid code",
+    async (status, body) => {
+      fetchMock.mockResolvedValue(reply(status, body));
+      await expect(verifyAccessCode("EA-4F7K2X9M")).resolves.toMatchObject({ ok: false, failure: { kind: "unknown" } });
+    },
+  );
+
+  it("treats an answer without a boolean as unexpected rather than as valid", async () => {
+    fetchMock.mockResolvedValue(reply(200, { valid: "yes" }));
+    await expect(verifyAccessCode("EA-4F7K2X9M")).resolves.toMatchObject({ ok: false, failure: { kind: "unknown" } });
+  });
+
+  it("says offline when the request never leaves the phone", async () => {
+    fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
+    await expect(verifyAccessCode("EA-4F7K2X9M")).resolves.toEqual({ ok: false, failure: { kind: "offline" } });
   });
 });

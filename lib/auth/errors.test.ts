@@ -30,8 +30,8 @@ describe("toAuthFailure", () => {
     });
   });
 
-  it("maps the user cap, which is what the early-access gate is built on, when the gate is on", () => {
-    vi.stubEnv("NEXT_PUBLIC_ACCESS_CODE_GATE", "on");
+  it("maps the user cap, which is what the early-access gate is built on, with nothing set: the gate is on by default", () => {
+    vi.stubEnv("NEXT_PUBLIC_ACCESS_CODE_GATE", undefined);
     try {
       expect(toAuthFailure(appwrite("user_count_exceeded", 501))).toEqual({ kind: "access-code-required" });
     } finally {
@@ -39,8 +39,8 @@ describe("toAuthFailure", () => {
     }
   });
 
-  it("leaves the user cap as an unknown failure while the gate is off", () => {
-    vi.stubEnv("NEXT_PUBLIC_ACCESS_CODE_GATE", "");
+  it("leaves the user cap as an unknown failure only while the kill switch is set", () => {
+    vi.stubEnv("NEXT_PUBLIC_ACCESS_CODE_GATE", "off");
     try {
       expect(toAuthFailure(appwrite("user_count_exceeded", 501)).kind).toBe("unknown");
     } finally {
@@ -144,8 +144,8 @@ describe("the early-access gate's messages", () => {
     // The server answers one way for unknown, expired, revoked and used codes;
     // the message must not reintroduce the distinction.
     const message = failureMessage({ kind: "invalid-code" });
-    expect(message.toLowerCase()).not.toMatch(/expired|revoked|already used|claimed|doesn't exist/);
-    expect(message).toMatch(/ask for a new one/);
+    expect(message).toBe("That code isn't valid or has expired. Ask your coach for a new one.");
+    expect(message.toLowerCase()).not.toMatch(/revoked|already used|claimed|doesn't exist|no such/);
   });
 
   it("offers no reset and no provider beside either", () => {
@@ -157,6 +157,13 @@ describe("the early-access gate's messages", () => {
 
   it("points someone whose account exists but whose session did not start at Sign in", () => {
     expect(failureMessage({ kind: "account-created" })).toMatch(/Sign in/);
+  });
+
+  it("asks for a name that is not an address, without saying more than that", () => {
+    const message = failureMessage({ kind: "invalid-name" });
+    expect(message).toMatch(/your name/);
+    expect(offersPasswordReset({ kind: "invalid-name" })).toBe(false);
+    expect(offersProvider({ kind: "invalid-name" })).toBeNull();
   });
 
   it("says what is wrong with an address that is not one", () => {

@@ -32,6 +32,12 @@ export type AuthFailure =
    */
   | { kind: "invalid-code" }
   /**
+   * Sign-up with the gate on needs a real name: not empty, and not an address.
+   * The name is shown to the coach, and Appwrite's fallback for a nameless
+   * account is the email's local part.
+   */
+  | { kind: "invalid-name" }
+  /**
    * Appwrite's `user_count_exceeded`: the project's "Limit users" cap, which
    * is what the gate is built on, refused a public sign-up. Reaches the
    * client from `account.create`, or from an OAuth return for an account that
@@ -96,9 +102,10 @@ export function toAuthFailure(error: unknown): AuthFailure {
     case "general_rate_limit_exceeded":
       return { kind: "rate-limited" };
     case "user_count_exceeded":
-      // Only the gate gives this a meaning the person can act on. With the flag
-      // off there is no code field to point at, so it stays whatever it was
-      // before the gate existed (the generic message below).
+      // Only the gate gives this a meaning the person can act on. The gate is
+      // on unless the kill switch is set (NEXT_PUBLIC_ACCESS_CODE_GATE=off);
+      // with it off there is no code popup to point at, so the error stays
+      // whatever it was before the gate existed (the generic message below).
       if (accessCodeGateOn()) return { kind: "access-code-required" };
       break;
     default:
@@ -132,7 +139,12 @@ export function failureMessage(failure: AuthFailure): string {
     case "weak-password":
       return `Passwords need at least ${failure.minimumLength} characters.`;
     case "invalid-code":
-      return "That early-access code isn't valid. Check it and try again, or ask for a new one.";
+      // One sentence for every reason a code can be refused. "Isn't valid or
+      // has expired" is how a code that was used or revoked reads too, so it
+      // does not say which of them it was.
+      return "That code isn't valid or has expired. Ask your coach for a new one.";
+    case "invalid-name":
+      return "Enter your name, so your coach knows who you are. It can't be an email address.";
     case "access-code-required":
       return "Creating an account needs an early-access code. Choose Create account and enter yours, or ask for one.";
     case "invalid-email":

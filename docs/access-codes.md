@@ -9,10 +9,15 @@ the same result as redeeming that coach's `SNB-` invite code
 (`docs/invite-codes.md`). Joey never creates accounts from the dashboard; people
 create their own.
 
-The gate ships behind `NEXT_PUBLIC_ACCESS_CODE_GATE`, like the consent flow.
-Unset, which is how production runs, nothing changes: the sign-up form calls
-`account.create` from the browser exactly as before, and `POST /api/signup`
-answers 404.
+**The gate is on by default.** Every new account needs a code. Choosing "Create
+account" (or arriving on `/sign-in?mode=create`) opens a popup that asks for the
+code before any create-account field can be used; see "The popup" below.
+`NEXT_PUBLIC_ACCESS_CODE_GATE` is only an emergency kill switch: set it to
+exactly `off` and the sign-up form is the old one (Google and Apple in create
+mode, `account.create` from the browser), and `POST /api/signup` and
+`POST /api/signup/check` answer 404. Unset, `on`, `OFF`, `false` or anything else
+leaves the gate on, so a typo can never be what opens sign-up. It is build-time,
+so flipping it is an env change plus a redeploy.
 
 ## Design
 
@@ -21,9 +26,10 @@ Appwrite 1.9.6 source, `account.php` and `users.php`] The cap refuses every
 public way of making a user (browser `account.create`, OAuth first sign-in) and
 does not apply to the admin `Users.create`. So the project cap is set to 1,
 which closes public sign-up for good, and our server route is the one door
-through it: it creates users with the API key. The flag moves the form and the
-route together but enforces nothing. Flag on with the cap unset leaves the old
-door open; cap set with the flag off means nobody can sign up.
+through it: it creates users with the API key. Neither the flag nor the popup
+enforces anything. Gate on with the cap unset leaves the old door open (a
+hand-made `account.create` call still works); cap set with the kill switch on
+means nobody can sign up.
 
 **The code is the row id.** Table `access_codes` (schema v29), server-only like
 `invite_codes` but stricter: `permissions: []` and no row grants a read, not
@@ -42,11 +48,71 @@ no I, L, O, U, 0, 1): 30^8, about 6.6 * 10^11. Typed input is normalised, so
 
 **Code layout.** `lib/access/` holds the pure code format and the flag.
 `appwrite/documents/access-code-admin.ts` is the only reader and writer
-(server-only, deliberately not re-exported from the barrel). The write-helper
+(server-only, deliberately not re-exported from the barrel); its
+`checkAccessCode` is the read-only half the popup uses. The write-helper
 guard test and the ESLint rule still hold: every mutation goes through
 `write.ts`, and the atomic counter lives on a separate `CounterWriter`
 interface so almost nothing can reach it. `app/api/signup/` is the route.
-`admin/` is the dashboard, a separate process.
+`app/api/signup/check/` is the popup's read-only check. `admin/` is the
+dashboard, a separate process.
+
+## The popup
+
+The popup is UX. It is never the gate: the claim inside `POST /api/signup` is,
+so a client that skips the popup still cannot make an account.
+
+When someone chooses "Create account", or arrives on `/sign-in?mode=create`, a
+modal dialog (the repo's `components/ui/dialog.tsx`, a native `<dialog>` opened
+with `showModal()`) asks for the early-access code. It says in one sentence that
+Sticks N Boulders is early access and the coach gave them a code, with a
+Continue button and "I already have an account". Until a code has been accepted,
+name, email, password and the submit button are disabled, and the page behind
+the dialog is inert.
+
+- **Continue** calls `POST /api/signup/check`. Valid closes the popup and the
+  form shows the code locked in, with a small "Change code" link, and the
+  fields enabled. Not valid shows "That code isn't valid or has expired. Ask
+  your coach for a new one." and stays in the popup. A check that could not be
+  made (offline, rate limited, server error) says so instead; it is never shown
+  as a wrong code.
+- **Escape, a click on the backdrop, and "I already have an account"** go back
+  to sign-in mode. Closing it never opens the form.
+- If the code stops being good between the popup and the submit (someone else
+  claimed it), the server's `invalid-code` reopens the popup with the same
+  message, and what was typed in the other fields stays.
+- The code field has `autocomplete="off"`, `inputmode="text"`, shows capitals,
+  and is normalised on blur and on paste (`normaliseAccessCode`), so
+  `ea 4f7k2x9m` becomes `EA-4F7K2X9M`.
+- On a phone the popup sits near the top so its buttons are above the keyboard,
+  and on the way out it blurs the field and puts the page back where it was, so
+  the F24 keyboard gap does not come back. Motion is the Dialog's and respects
+  `prefers-reduced-motion`.
+- Google and Apple are hidden in create mode (email and password only). In
+  sign-in mode they stay, for existing accounts.
+- A real name is required: trimmed, not empty, no `@`. The form says so inline
+  and the server answers 400 `invalid-name`, so Appwrite's fallback name (the
+  email's local part) can never be created through this route. The dashboard
+  shows names, so an address must not get there.
+
+### POST /api/signup/check
+
+`POST { code }` answers `200 { valid: boolean }`. Unknown, malformed, expired,
+revoked and already-claimed codes are all `{ valid: false }`: the same uniform
+refusal as the claim. It does one point read through `checkAccessCode` and
+`deriveAccessStatus`, the function the claim and the dashboard use, so valid
+means "the claim would get past its filter". It never claims, releases, records
+or writes, and a `true` reserves nothing.
+
+- 400 for a body that is not JSON, not an object, or has no string `code` (or one
+  over 64 characters). Spends no rate-limit budget.
+- Something that cannot be a code (wrong length, characters outside the
+  alphabet) is `{ valid: false }` with no database read and no budget spent.
+- 429 with `Retry-After` after 20 lookups from one caller address in 10
+  minutes, with its own in-memory limiter (`lib/auth/rate-limit.ts`), so per
+  instance. Together with the signup route's 20 that is at most 40 guesses per
+  address per window per instance, against 6.6 * 10^11 codes. [Inference]
+- 500 `{ error: "failed" }` when the database is down, never `valid: false`.
+- 404 for every other method, and for POST while the kill switch is set.
 
 ## Claim flow
 
@@ -54,8 +120,8 @@ interface so almost nothing can reach it. `app/api/signup/` is the route.
 browser                POST /api/signup                         Appwrite
   |  { code, email,           |                                    |
   |    password, name } ----->|                                    |
-  |                           | flag off?            -> 404        |
-  |                           | shape checks         -> 400        |
+  |                           | kill switch set?     -> 404        |
+  |                           | shape checks (incl. name) -> 400   |
   |                           | rate limit (IP, email) -> 429      |
   |                           | normalise code; bad -> invalid-code|
   |                           | password < 8        -> weak-password
@@ -111,13 +177,20 @@ e2e:access-code` are written to prove it live and have not been run.]
   (`lib/auth/rate-limit.ts`), so on a multi-instance deploy each instance counts
   alone. [Inference] Even diluted a hundredfold that is nowhere near a search of
   6.6 * 10^11 codes with a handful live.
-- **Flag off:** the route answers 404 to every method; the form, the error
-  mapping (`user_count_exceeded` stays a generic failure) and the bundle's
-  behaviour are as before. The flag-off bundle still contains the gated branch as
-  dead code; behaviour, not bytes, is what is unchanged.
-- **New accounts are email and password only** while the gate is on. Google and
-  Apple stay for existing accounts (sign-in mode). A brand-new OAuth user is
-  refused by the cap, and the form says an early-access code is needed.
+- **Kill switch set (`NEXT_PUBLIC_ACCESS_CODE_GATE=off`):** both routes answer
+  404 to every method; the form (no popup, providers in create mode, browser
+  `account.create`, the email's local part as a stand-in name), the error mapping
+  (`user_count_exceeded` stays a generic failure) and the behaviour are as they
+  were before the gate. The kill-switch bundle contains the gated branch as dead
+  code and the default bundle contains the ungated one; behaviour, not bytes, is
+  what is unchanged.
+- **New accounts are email and password only** while the gate is on, which is
+  the default. Google and Apple stay for existing accounts (sign-in mode). A
+  brand-new OAuth user is refused by the cap, and the form says an early-access
+  code is needed.
+- **Schema v29 not applied** and the gate on: the route cannot read
+  `access_codes`, so sign-up fails closed with a 500 and nobody can create an
+  account. That is safe, and it is why the schema goes first (below).
 
 ## What the dashboard may show
 
@@ -147,26 +220,37 @@ names (`docs/dsar-runbook.md` has the table row).
 
 Nothing below has been done as of this commit. Each step is Joey's to run.
 
-1. **Merge and deploy with the flag unset.** Nothing changes for users.
-2. **Apply schema v29 to the live project, before any deploy with the flag on.**
-   `appwrite:setup` creates the `access_codes` table and indexes. Dry run first;
-   it should list only `access_codes`, because `consents` v28 is already live
-   [Fact: dry run on 2026-11-30 planned only `access_codes`].
-3. **Console: Auth > Settings > Limit users.** As of 2026-11-30 the console
-   shows 10 with 4 live users. Lower it to 4 now: it closes public sign-up, and
-   the gate is not open yet. Before enabling the gate, set it to **1**. Never 0,
-   which means unlimited. 4 is only a holding value: while the cap equals the
-   user count, deleting one account (a DSAR erasure) opens a public slot. 1 has
-   no such gap.
-4. **Start the dashboard** (systemd unit and `tailscale serve` are written in
+Because the gate is **on by default**, a deploy turns it on with no further
+switch. Deploying before schema v29 is applied makes sign-up fail closed (nobody
+can create an account) rather than insecurely, but it still breaks sign-up for
+everyone, so apply the schema first.
+
+1. **Apply schema v29 to the live project first.** `appwrite:setup` creates the
+   `access_codes` table and indexes. Dry run first; it should list only
+   `access_codes`, because `consents` v28 is already live [Fact: dry run on
+   2026-11-30 planned only `access_codes`].
+2. **Start the dashboard** (systemd unit and `tailscale serve` are written in
    `docs/access-code-dashboard.md`, not installed). Issue a test code.
-5. **Run `npm run e2e:access-code` and `npm run appwrite:probe` once** against a
-   build with the flag on. They write to the live project, so by hand only.
-   They are the proof that the `max: 1` claim is atomic.
-6. **Set `NEXT_PUBLIC_ACCESS_CODE_GATE=on` in Vercel and redeploy.** It is
-   build-time. With the cap at 1, sign-up now works only through `/api/signup`.
+3. **Run `npm run e2e:access-code` and `npm run appwrite:probe` once** against a
+   default build (kill switch unset). They write to the live project, so by hand
+   only. They are the proof that the `max: 1` claim is atomic.
+4. **Console: Auth > Settings > Limit users.** As of 2026-11-30 the console
+   shows 10 with 4 live users. Set it to **1**, never 0, which means unlimited.
+   This is what makes the gate real: with the cap above the user count, a
+   hand-made `account.create` still works. (While the cap equals the user count,
+   deleting one account, a DSAR erasure for one, opens a public slot, which is
+   why 1 and not the count.) Until the new build is live, a cap of 1 means
+   nobody can sign up, which is the fail-closed direction.
+5. **Merge and deploy**, with `NEXT_PUBLIC_ACCESS_CODE_GATE` unset in Vercel.
+   The popup is live; sign-up works only through `/api/signup`.
+
+Steps 4 and 5 can go either way round. Cap first leaves a short window where
+nobody can sign up; deploy first leaves a short window where the popup is
+UX-only and a hand-made `account.create` still works. Cap first is the
+stricter choice.
 
 Rollback, in this order: console cap back to its previous value (10 on
-2026-11-30; 0 is unlimited), then unset the flag and redeploy. Cap first, then
-flag: the other order leaves the form on the browser route while the cap still
-refuses it. Accounts made through the gate are ordinary accounts and stay.
+2026-11-30; 0 is unlimited), then set `NEXT_PUBLIC_ACCESS_CODE_GATE=off` in
+Vercel and redeploy. Cap first, then the kill switch: the other order leaves the
+form on the browser route while the cap still refuses it. Accounts made through
+the gate are ordinary accounts and stay.

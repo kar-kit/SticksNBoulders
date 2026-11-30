@@ -10,6 +10,7 @@ import { detachQueue } from "@/lib/offline/client";
 import { forgetPushDevice } from "@/lib/push/push-store";
 import { MINIMUM_PASSWORD_LENGTH, toAuthFailure, type AuthFailure, type OAuthProviderName } from "./errors";
 import { normaliseEmail } from "./method-hint";
+import { normaliseAccessCode } from "@/lib/access/access-code";
 import { exchangeErrorKind, oauthReturnUrls, type OAuthErrorKind } from "./oauth";
 
 /**
@@ -76,6 +77,7 @@ export async function signUpWithAccessCode(code: string, email: string, password
     if (response.status === 400) {
       const body = (await response.json().catch(() => ({}))) as { error?: string };
       if (body.error === "invalid-email") return { kind: "invalid-email" };
+      if (body.error === "invalid-name") return { kind: "invalid-name" };
     }
     if (!response.ok) return { kind: "unknown", message: "Something went wrong. Try again." };
 
@@ -101,6 +103,39 @@ export async function signUpWithAccessCode(code: string, email: string, password
   // happened, so the honest message is the one about signing in.
   if (!session.ok) return { ok: false, failure: { kind: "account-created" } } satisfies AuthResult<never>;
   return session;
+}
+
+/**
+ * Asks the server whether an early-access code looks usable, for the sign-up
+ * popup (POST /api/signup/check).
+ *
+ * `value: true` is a courtesy and nothing more. It reserves nothing, and the
+ * code is only spent by POST /api/signup; a client that skips this call, or
+ * lies about its answer, still cannot make an account.
+ *
+ * Something that cannot be a code is `false` here without a request, so a
+ * typo costs the person nothing and the server's rate limit nothing. Every
+ * reason a code can be refused (unknown, expired, revoked, used) is the same
+ * `false`. A failure to find out (offline, rate limited, a server error) is
+ * `ok: false`, never `value: false`: telling someone their real code is wrong
+ * because the network dropped would send them to their coach for nothing.
+ */
+export async function verifyAccessCode(code: string): Promise<AuthResult<boolean>> {
+  const normalised = normaliseAccessCode(code);
+  if (normalised === null) return { ok: true, value: false };
+
+  return attempt<boolean>(async () => {
+    const response = await fetch("/api/signup/check", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: normalised }),
+    });
+    if (response.status === 429) throw Object.assign(new Error("too many attempts"), { code: 429 });
+    if (!response.ok) throw Object.assign(new Error("Something went wrong. Try again."), { code: response.status });
+    const body = (await response.json()) as { valid?: unknown };
+    if (typeof body.valid !== "boolean") throw new Error("Something went wrong. Try again.");
+    return body.valid;
+  });
 }
 
 export async function currentUser() {

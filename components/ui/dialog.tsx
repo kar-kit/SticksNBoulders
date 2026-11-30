@@ -53,6 +53,14 @@ export interface DialogProps {
    * `ease-in` over `base`: something leaving gets out of the way.
    */
   feel?: "coach" | "athlete";
+  /**
+   * Where it sits. `center` is the browser's own centring. `top-on-phone`
+   * sits near the top edge below the `sm` breakpoint and centres above it: a
+   * dialog with a text field that is centred on a phone has its buttons
+   * under the on-screen keyboard, because iOS shrinks the visual viewport and
+   * not the layout one the dialog is centred in.
+   */
+  placement?: "center" | "top-on-phone";
   /** Closed and fading out; see `usePresence`. Omitted, it is open while mounted. */
   leaving?: boolean;
   /** The fade-out has played and it can be unmounted. */
@@ -73,7 +81,7 @@ const WIDTH = {
   lg: "w-[min(880px,calc(100vw-4rem))]",
 } as const;
 
-export function Dialog({ labelledBy, onClose, children, size = "lg", feel = "coach", leaving = false, onExited }: DialogProps) {
+export function Dialog({ labelledBy, onClose, children, size = "lg", feel = "coach", placement = "center", leaving = false, onExited }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const requested = useRef(false);
   const onCloseRef = useRef(onClose);
@@ -154,7 +162,8 @@ export function Dialog({ labelledBy, onClose, children, size = "lg", feel = "coa
       }}
       className={cn(
         // Preflight zeroes the margin the browser centres a modal with.
-        "m-auto max-h-[calc(100dvh-4rem)] overflow-hidden rounded-card border border-border bg-background p-0 text-foreground",
+        placement === "top-on-phone" ? "mx-auto mt-[max(1rem,env(safe-area-inset-top))] mb-auto sm:my-auto" : "m-auto",
+        "max-h-[calc(100dvh-4rem)] overflow-hidden rounded-card border border-border bg-background p-0 text-foreground",
         "backdrop:bg-black/70",
         // Rest (closed) state, open state, and where opening starts from.
         // Scale and lift only when motion is welcome; the fade always, and

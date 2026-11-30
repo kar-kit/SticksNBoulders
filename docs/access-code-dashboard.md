@@ -4,7 +4,9 @@ The tailnet-only page where Joey issues early-access codes, sees who claimed
 them, and revokes the ones that should not be used. It is the admin half of the
 gate; the design, the claim flow, failure modes, DSAR behaviour and the full
 rollout order are in [docs/access-codes.md](access-codes.md). The public half is
-`POST /api/signup` and the sign-up form.
+the sign-up popup, `POST /api/signup/check` (read-only, so the popup can say a
+code is wrong before the form is filled in) and `POST /api/signup`. The gate is
+on by default; `NEXT_PUBLIC_ACCESS_CODE_GATE=off` is the emergency kill switch.
 
 It creates, edits and deletes **no accounts**. Issue a code, copy it, send it by
 hand; the person creates their own account with it.
@@ -78,15 +80,16 @@ OAuth sign-up once reached; admin `Users.create` ignores it.
 > **Limit users** = **1**.
 
 Use 1, never 0: in Appwrite 0 means unlimited, which would leave sign-up wide
-open. As of 2026-11-30 the console shows 10 with 4 live users. Lower it to 4
-now, and to 1 before the gate is enabled (4 is a holding value: while the cap
-equals the user count, one account erasure opens a public slot).
+open. As of 2026-11-30 the console shows 10 with 4 live users. Set it to 1
+(4 would only hold while the cap equals the user count; one account erasure
+would then open a public slot).
 
 Consequences to know before flipping it:
 
-- With the cap at 1 and `NEXT_PUBLIC_ACCESS_CODE_GATE` **unset**, nobody can
-  sign up at all (the browser `account.create` is refused). The flag and the cap
-  go together.
+- With the cap at 1 and the kill switch **set** (`NEXT_PUBLIC_ACCESS_CODE_GATE=off`),
+  nobody can sign up at all (the browser `account.create` is refused). The kill
+  switch and the cap do not go together; use the kill switch only after
+  restoring the cap.
 - Existing accounts are unaffected, including Google and Apple sign-in for them.
   A brand-new Google or Apple user is refused by the cap, which is the intended
   email-and-password-only rule for new accounts.
@@ -94,10 +97,10 @@ Consequences to know before flipping it:
 ### Order of switching on
 
 The authoritative list is "Rollout order" in `docs/access-codes.md`. In short:
-deploy with the flag unset, apply schema v29 live (before any deploy with the
-flag on), lower Limit users to 4 now and to 1 before enabling, start this
-dashboard and issue a test code, run the e2e once, then set
-`NEXT_PUBLIC_ACCESS_CODE_GATE=on` in Vercel and redeploy.
+the gate is on by default, so a deploy turns it on. Apply schema v29 live
+**first** (deploying before it makes sign-up fail closed: nobody can create an
+account), start this dashboard and issue a test code, run the e2e once, set
+Limit users to 1, then deploy with `NEXT_PUBLIC_ACCESS_CODE_GATE` unset.
 
 ## Run it by hand
 
@@ -214,12 +217,13 @@ sudo rm /etc/systemd/system/snb-admin.service && sudo systemctl daemon-reload
 Issued codes stay in `access_codes` and expire on their own; nothing needs
 cleaning up. Revoke any you do not want live before stopping the service.
 
-To switch the gate off as a whole, in this order:
+To switch the gate off as a whole (the emergency kill switch), in this order:
 
 1. Console: Auth > Settings > **Limit users** back to what it was (10 on
    2026-11-30). 0 means unlimited.
-2. Vercel: unset `NEXT_PUBLIC_ACCESS_CODE_GATE` and redeploy.
+2. Vercel: set `NEXT_PUBLIC_ACCESS_CODE_GATE=off` (exactly that string; any
+   other value leaves the gate on) and redeploy.
 
-Cap first, then flag. The other order leaves the old direct sign-up route
-refused by the cap while the form has already switched back to using it.
+Cap first, then the kill switch. The other order leaves the old direct sign-up
+route refused by the cap while the form has already switched back to using it.
 Accounts created through the gate are ordinary accounts and stay.

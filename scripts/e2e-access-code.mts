@@ -1,13 +1,14 @@
 /**
  * Drives the early-access code gate against the live instance.
  *
- *   NEXT_PUBLIC_ACCESS_CODE_GATE=on npm run build && npx next start -p 3120
+ *   npm run build && npx next start -p 3120
  *   E2E_BASE_URL=http://localhost:3120 npm run e2e:access-code
  *
- * The server must have been BUILT with the flag on: it is a NEXT_PUBLIC_
- * variable, so the sign-up form reads it at build time, and POST /api/signup
- * answers 404 without it. The script checks for that first and stops with a
- * message rather than reporting forty confusing failures.
+ * The gate is on by default, so build with NEXT_PUBLIC_ACCESS_CODE_GATE unset.
+ * A build with it set to "off" (the emergency kill switch) has no popup, and
+ * POST /api/signup and POST /api/signup/check answer 404. The script checks for
+ * that first and stops with a message rather than reporting forty confusing
+ * failures.
  *
  * It does not need the project's "Limit users" cap set. That cap is what
  * makes the gate real in production (it refuses the browser's account.create
@@ -134,12 +135,32 @@ try {
   const page = await ctx.newPage();
   await page.goto(`${BASE}/sign-in`);
   await page.getByRole("button", { name: "Create account" }).click();
-  check("create mode asks for the early-access code", await page.getByLabel("Early access code").isVisible());
-  check("and offers no Google button", (await page.getByRole("button", { name: /Continue with Google/ }).count()) === 0);
+  const popup = page.getByRole("dialog", { name: "Enter your early-access code" });
+  check("choosing Create account opens the early-access code popup", await popup.isVisible());
+  check("the create fields are blocked behind it", await page.getByLabel("Email").isDisabled());
+  check("and there is no Google button", (await page.getByRole("button", { name: /Continue with Google/ }).count()) === 0);
+
+  // Escape does not get past it: it goes back to sign-in.
+  await page.keyboard.press("Escape");
+  check(
+    "Escape returns to sign-in rather than opening the form",
+    (await popup.count()) === 0 && (await page.getByLabel("Name").count()) === 0,
+  );
+  await page.getByRole("button", { name: "Create account" }).click();
+
+  // A wrong code stays in the popup and spends nothing.
+  await popup.getByLabel("Early access code").fill("EA-ZZZZZZZZ");
+  await popup.getByRole("button", { name: "Continue" }).click();
+  await popup.getByRole("alert").waitFor({ timeout: 10000 });
+  check("a wrong code is refused in the popup", await popup.isVisible());
 
   // Typed the way somebody reads it out: lower case, a space, no hyphen.
   const typed = forCoach.replace("EA-", "ea ").toLowerCase();
-  await page.getByLabel("Early access code").fill(typed);
+  await popup.getByLabel("Early access code").fill(typed);
+  await popup.getByRole("button", { name: "Continue" }).click();
+  await popup.waitFor({ state: "detached", timeout: 10000 });
+  check("the right code closes it and opens the fields", await page.getByLabel("Email").isEnabled());
+  check("and the check alone did not spend the code", (await codeRow(forCoach))?.uses === 0);
   await page.getByLabel("Name").fill("E2E Athlete");
   await page.getByLabel("Email").fill(email("ok"));
   await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
@@ -169,6 +190,23 @@ try {
   check("is refused as an invalid code", reused.status === 200 && reused.body?.status === "invalid-code");
   check("and creates nobody", !(await userByEmail(email("reuse"))));
 
+  // --- the check endpoint -----------------------------------------------
+  console.log("\nThe code check behind the popup");
+  const checkApi = async (code: string) => {
+    const response = await fetch(`${BASE}/api/signup/check`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code }),
+    });
+    return { status: response.status, body: (await response.json().catch(() => null)) as Record<string, unknown> | null };
+  };
+  const live = await mint();
+  const liveAnswer = await checkApi(live);
+  check("a live code is valid", liveAnswer.status === 200 && liveAnswer.body?.valid === true);
+  check("and asking twice does not spend it", (await checkApi(live)).body?.valid === true && (await codeRow(live))?.uses === 0);
+  const deadAnswer = await checkApi("EA-ZZZZZZZZ");
+  check("an unknown code is not valid", deadAnswer.status === 200 && deadAnswer.body?.valid === false);
+
   // --- uniform refusals -------------------------------------------------
   console.log("\nExpired, revoked and unknown");
   const expired = await mint();
@@ -190,6 +228,13 @@ try {
   check("an expired code is refused", answers.expired.body?.status === "invalid-code");
   check("a revoked code is refused", answers.revoked.body?.status === "invalid-code");
   check("an unknown code is refused", answers.unknown.body?.status === "invalid-code");
+  const checks = [await checkApi(expired), await checkApi(revoked), await checkApi(forCoach)];
+  check(
+    "the check answers expired, revoked and used codes exactly as it answers an unknown one",
+    checks.every((c) => c.status === 200 && JSON.stringify(c.body) === JSON.stringify(deadAnswer.body)),
+  );
+  const nameless = await signup({ code: await mint(), email: email("nameless"), name: "" });
+  check("a sign-up with no name is refused, and makes nobody", nameless.status === 400 && !(await userByEmail(email("nameless"))));
   check(
     "the four refusals are byte for byte the same answer, so none reveals why",
     new Set(Object.values(answers).map((a) => `${a.status} ${JSON.stringify(a.body)}`)).size === 1,
