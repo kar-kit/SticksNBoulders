@@ -32,6 +32,7 @@
  * forged rows it writes are stamped so that no reader shows them, and are
  * removed on the way out whether or not the validator got there first.
  */
+import { createHealthHold } from "../appwrite/documents/health-write";
 import { Client, Functions, ID, Query, Storage, TablesDB, Teams, Users, type Models } from "node-appwrite";
 import { createServerClient } from "../appwrite/server-client";
 import { serverAppwriteConfig } from "../appwrite/env";
@@ -95,6 +96,7 @@ import {
   coverage,
   describeFailure,
   expectedStamp,
+  withheldStamp,
   failedCells,
   formatMatrix,
   isAllowed,
@@ -765,6 +767,14 @@ try {
   targets["exercises:library"] = (await createGlobalExercise(adminDeps, { name: `Audit Library Lift ${stamp}` })).$id;
   createdRows.push({ table: "exercises", id: targets["exercises:library"] });
 
+  // v30: a note held back from A's coach. Written the way the withdrawal sync
+  // writes it, with the API key, so the cells below prove nobody but the
+  // server can create, change or delete one and that the coach cannot read it.
+  targets.health_holds = (
+    await createHealthHold(adminDeps, { athleteId: A.id, sourceTable: "sets", sourceId: targets.sets, values: { notes: "Audit held note" } })
+  ).$id;
+  createdRows.push({ table: "health_holds", id: targets.health_holds });
+
   // Order 19: a program for A, written by A's coach through /api/program. One
   // route, one op per row; the route reads program, coach and athlete from
   // the parent row and never from the body.
@@ -984,6 +994,9 @@ try {
     await forged(ruleFor("invite_codes"), actor, "invite_codes", `AUD-${ACTORS.indexOf(actor)}${stamp.slice(-6)}`, { coach_id: ID.unique(), created_at: now() }, readableByEveryone(), `createRow minting a code, ${EVERYONE}`);
     // v29: a code is an account. One a session could mint is a door it could
     // open, so no actor's create may land, the named coach's included.
+    // v30: a hold in A's name is a note moved out of the coach's sight, or one
+    // that comes back onto A's set when consent is given. No actor may write one.
+    await forged(ruleFor("health_holds"), actor, "health_holds", ID.unique(), { athlete_id: A.id, source_table: "sets", source_id: ID.unique(), notes: `Forged ${tag}`, held_at: now() }, readableByEveryone(), `createRow holding a note under A's athlete_id, ${EVERYONE}`);
     await forged(ruleFor("access_codes"), actor, "access_codes", `AUD-A${ACTORS.indexOf(actor)}${stamp.slice(-6)}`, { coach_id: ID.unique(), created_at: now(), expires_at: new Date(Date.now() + 86_400_000).toISOString(), status: "active", uses: 0 }, readableByEveryone(), `createRow minting an access code, ${EVERYONE}`);
     await forged(ruleFor("coach_athlete_links"), actor, "coach_athlete_links", ID.unique(), { coach_id: forgerId(actor), athlete_id: actor === "coach" ? B.id : A.id, status: "active", linked_at: now() }, readableByEveryone(), "createRow granting themselves a coach link");
     // Programming for A, written by anyone but the route. Every table of it.
@@ -1281,6 +1294,9 @@ try {
       // v28: rewriting the version is how a hijacker would make A's acceptance
       // say A agreed to wording A never saw.
       consents: { version: `hijacked-${n}` },
+      // v30: the held note is what returns onto A's set, so it is the column
+      // worth hijacking.
+      health_holds: { notes: tag },
       // F29: un-revoking or extending a token is how a hijacker keeps one alive;
       // rewriting a status is how they would launder the trail.
       api_tokens: { revoked_at: null, expires_at: new Date(Date.UTC(2099, 0, n)).toISOString() },
@@ -1636,7 +1652,17 @@ async function scanStamps() {
         drift.push(`${row.$id}: missing the owner fields a stamp is derived from`);
         continue;
       }
-      const { missing, extra } = stampDrift(want, row.$permissions);
+      let { missing, extra } = stampDrift(want, row.$permissions);
+      // B1: a weigh-in withheld from the coach carries the athlete's own stamp
+      // alone, which is the gate working. Accepted only as exactly that.
+      const withheld = withheldStamp(table.id, data);
+      if ((missing.length || extra.length) && withheld) {
+        const alt = stampDrift(withheld, row.$permissions);
+        if (alt.missing.length === 0 && alt.extra.length === 0) {
+          missing = [];
+          extra = [];
+        }
+      }
       if (missing.length || extra.length) {
         drift.push(`${row.$id}: missing ${JSON.stringify(missing)} extra ${JSON.stringify(extra)}`);
       }
@@ -1708,6 +1734,7 @@ async function teardown() {
     access_codes: ["coach_id", "claimed_by"],
     push_subscriptions: ["user_id"],
     consents: ["user_id"],
+    health_holds: ["athlete_id"],
     api_tokens: ["owner_id"],
     api_requests: ["owner_id"],
     programs: ["athlete_id", "coach_id"],

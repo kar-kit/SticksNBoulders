@@ -4,6 +4,7 @@ import { serverAppwriteConfig } from "@/appwrite/env";
 import { createServerClient } from "@/appwrite/server-client";
 // By path, not through the barrel: this module constructs the server SDK.
 import { adminConsentTables, saveConsents } from "@/appwrite/documents/consent-admin";
+import { adminHealthSyncStore } from "@/appwrite/documents/health-sync-admin";
 import { createRateLimiter } from "@/lib/auth/rate-limit";
 import { consentFlowOn } from "@/lib/legal/flag";
 import { callerFrom } from "../push/caller";
@@ -23,6 +24,12 @@ import { callerFrom } from "../push/caller";
  *
  * 404 while NEXT_PUBLIC_CONSENT_FLOW is off, so with the flag unset this path
  * answers exactly as it did before it existed.
+ *
+ * A change to the `health` consent also runs the health sync before
+ * answering: withdrawing hides the athlete's stored bodyweight, notes and
+ * video from their coach, granting brings them back, and the answer carries
+ * `sync: { direction, complete }`. When `complete` is false the browser calls
+ * POST /api/consent/sync until it is true. Deletes nothing.
  *
  * Rate limited per user and per address. Nothing here is guessable, but every
  * accepted request is a row kept for years, and an unbounded loop of
@@ -79,13 +86,17 @@ export async function POST(request: Request) {
 
   const config = serverAppwriteConfig();
   try {
+    const client = createServerClient(config);
     const result = await saveConsents(
       {
-        tables: adminConsentTables(createServerClient(config)),
+        tables: adminConsentTables(client),
         databaseId: config.databaseId,
         callerId,
         now: () => new Date(),
         newId: () => ID.unique(),
+        // B1: a change to the health consent also moves the athlete's stored
+        // health data in or out of the coach's view (docs/health-consent-gate.md).
+        health: adminHealthSyncStore(client, config, { newId: () => ID.unique(), now: () => new Date() }),
       },
       body,
     );

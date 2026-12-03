@@ -23,7 +23,7 @@ Behind `NEXT_PUBLIC_CONSENT_FLOW`. With it unset, which is how production runs, 
 
 ## The table: `consents` (schema v28)
 
-Server-only and **append-only**: `user_id`, `kind` (enum), `version`, `granted` (false = withdrawal), `source` (`welcome` | `reconsent` | `settings`), `accepted_at` (the server's clock). Index on `user_id`. Each row is stamped `read("user:<user_id>")` and nothing else (`consentPermissions` in `appwrite/documents/policy.ts`): the owner reads their own history straight from Appwrite; no coach ever reads it; no session creates, updates or deletes, the owner included. Nothing updates or deletes a row at all, so the table is the history.
+Server-only and **append-only** (`consents`; the health gate adds `health_holds`, see `docs/health-consent-gate.md`): `user_id`, `kind` (enum), `version`, `granted` (false = withdrawal), `source` (`welcome` | `reconsent` | `settings`), `accepted_at` (the server's clock). Index on `user_id`. Each row is stamped `read("user:<user_id>")` and nothing else (`consentPermissions` in `appwrite/documents/policy.ts`): the owner reads their own history straight from Appwrite; no coach ever reads it; no session creates, updates or deletes, the owner included. Nothing updates or deletes a row at all, so the table is the history.
 
 **Current state is the latest row per kind** (`lib/legal/consent.ts`). The route stamps each row at least a millisecond after the user's previous one, so two rows of one kind can never tie on `accepted_at`.
 
@@ -68,9 +68,11 @@ A reload halfway reads what is recorded and does not ask for it again.
 
 **Me, Privacy** (`components/consent/privacy-settings.tsx`): when the Terms and Privacy Policy were accepted, whether 18+ is confirmed, and a switch for health. Withdrawing is one tap with no confirm (Art. 7(3): as easy as giving it), written as a new row with `source: settings`. A grant to older wording shows the switch off with a line saying so.
 
-**In this version the health switch changes what is recorded and nothing else.** Bodyweight, notes and video are not gated on it. The options are in the PR body.
+**The health switch gates bodyweight, notes and video (B1).** Off, they cannot be added and the coach cannot see any already stored; nothing is deleted. The design, what is and is not gated, and the runbook are in `docs/health-consent-gate.md`. It needs schema v30 and `HEALTH_CONSENT_GATE=on` on the Functions as well as this flag; without them the switch records evidence and does nothing else, as it did before.
 
 ## Turning it on (runbook)
+
+With the health gate (B1) the order in `docs/health-consent-gate.md` applies instead; the steps below turn on the consent screens alone.
 
 1. `npm run appwrite:setup -- --dry-run`, then `npm run appwrite:setup` (adds v28; additive, rewrites nothing).
 2. `npm run appwrite:audit` and `npm run appwrite:probe`. Both now cover `consents`.
@@ -100,4 +102,7 @@ Every existing account sees the re-consent screen once, on its next online open.
 | `appwrite/documents/write.ts` | `recordConsent`, the one function that writes the table |
 | `app/api/consent/route.ts` | The route |
 | `components/consent/` | The three welcome steps, the gate, Me's row, the copy |
+| `lib/legal/health-gate.ts`, `health-gate-client.ts`, `health-gate-copy.ts` | B1: what is gated, the browser's check and hook, the words |
+| `appwrite/documents/health-sync.ts`, `health-verdict.ts`, `health-gate-fn.ts` | B1: the withdrawal sync, the Function's verdicts |
+| `app/api/consent/sync/route.ts` | B1: finish or re-check the sync |
 | `scripts/e2e-consent.mts` | The browser round trip (`npm run e2e:consent`) |

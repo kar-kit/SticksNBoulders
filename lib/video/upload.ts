@@ -12,6 +12,7 @@ import {
 import { uploadResumable } from "./resumable-upload";
 import { startPoster } from "./poster-upload";
 import { checkClip, type ClipRejection } from "./clip";
+import { discardClipFile, healthHeldFor, watchHealthClosed } from "@/lib/legal/health-gate-client";
 
 /**
  * Getting a clip off a phone and onto a set.
@@ -53,9 +54,32 @@ export type UploadResult =
    * on the next app start or the next sign-in. Never deleted for this.
    */
   | { ok: false; reason: "pending"; message: string }
+  /**
+   * B1: the athlete does not hold the health consent, so the clip is not
+   * uploaded (or, if it was mid-flight, is stopped and removed from the
+   * server). It stays on the phone and goes by itself if consent is given
+   * again.
+   */
+  | { ok: false; reason: "consent"; message: string }
   | { ok: false; reason: "failed"; message: string };
 
 const KEPT_MESSAGE = "That clip didn't finish uploading. Your set is saved — it will carry on by itself.";
+export const CONSENT_HELD_MESSAGE =
+  "Video is off because health information is off. The clip is kept on this phone. Turn health information back on in Me to upload it.";
+
+/**
+ * Whether health consent lets a clip go up. True with the flag off. A consent
+ * that cannot be read (offline) does not stop an upload that is about to need
+ * the network anyway: the server enforces either way.
+ */
+async function consentAllows(athleteId: string): Promise<boolean> {
+  try {
+    return await healthHeldFor(athleteId);
+  } catch {
+    return true;
+  }
+}
+
 const SIGNED_OUT_MESSAGE =
   "Your set is saved and the clip is kept on this phone. It will upload once you sign in again.";
 
@@ -78,6 +102,8 @@ export async function attachClipToSet(
 ): Promise<UploadResult> {
   const check = checkClip(file);
   if (!check.ok) return check;
+  // B1: nothing is remembered or sent while the consent is not held.
+  if (!(await consentAllows(athleteId))) return { ok: false, reason: "consent", message: CONSENT_HELD_MESSAGE };
 
   // We choose the id rather than letting Appwrite mint one. It is what makes
   // an interrupted upload findable later, because Appwrite uses the file id as
@@ -105,11 +131,22 @@ export async function attachClipToSet(
   // throws; null when there is no poster (lib/video/poster-upload.ts).
   const poster = startPoster(file, fileId, athleteId);
 
+  // B1: turning health information off on Me stops a clip mid-flight.
+  // Only with the flag on, so with it off the call is the one it always was.
+  const stopper = process.env.NEXT_PUBLIC_CONSENT_FLOW === "on" ? new AbortController() : null;
+  const unwatch = stopper ? watchHealthClosed(athleteId, () => stopper.abort()) : () => {};
   const result = await uploadResumable(
     file,
     { fileId, athleteId, name: file.name },
-    { onProgress },
-  );
+    { onProgress, ...(stopper && { signal: stopper.signal }) },
+  ).finally(unwatch);
+
+  if (stopper?.signal.aborted) {
+    // The blob stays in the pending store; the partial file does not stay on
+    // the server. Re-granting resumes it from the start.
+    await discardClipFile(fileId);
+    return { ok: false, reason: "consent", message: CONSENT_HELD_MESSAGE };
+  }
 
   if (!result.ok) {
     // Kept on a retryable failure so the next app start picks it up; dropped
@@ -131,6 +168,12 @@ export async function attachClipToSet(
   // Null when the frame grab or its upload failed; the clip attaches either
   // way, and the set row shows the placeholder.
   const videoPosterId = await poster;
+  // B1: consent withdrawn while the last chunks landed. Not attached, and not
+  // left on the server; the blob is still in the pending store.
+  if (!(await consentAllows(athleteId))) {
+    await discardClipFile(fileId);
+    return { ok: false, reason: "consent", message: CONSENT_HELD_MESSAGE };
+  }
   // Through the queue, like every other row write: the upload is done and must
   // not be repeated just because this one small write did not land. Forgotten
   // only once the attach is queued, so a phone locked while the poster
@@ -154,6 +197,8 @@ export async function attachClipToSet(
 export async function resumeInterruptedUploads(athleteId: string): Promise<{ resumed: number; failed: number }> {
   // Only this athlete's. On a shared phone the last athlete's clip would
   // otherwise upload under the next one's session; it waits for its owner.
+  // B1: held clips wait on the phone, untouched and not counted as attempts.
+  if (!(await consentAllows(athleteId))) return { resumed: 0, failed: 0 };
   const pending = (await pendingUploads()).filter((entry) => entry.athleteId === athleteId);
   let resumed = 0;
   let failed = 0;

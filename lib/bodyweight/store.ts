@@ -4,6 +4,7 @@ import { Query } from "appwrite";
 import { browserAppwrite } from "@/appwrite/browser-client";
 import { browserWriteDeps } from "@/appwrite/documents/browser-writer";
 import { authenticRows, recordBodyweight, reviseBodyweight, type Actor } from "@/appwrite/documents";
+import { isHealthConsentRequired } from "@/lib/legal/health-gate-error";
 import type { UnitPreference } from "@/lib/units";
 import { checkWeight, type BodyweightEntry, type WeightRejection } from "./bodyweight";
 
@@ -82,7 +83,9 @@ export async function fetchBodyweight(athleteId: string): Promise<BodyweightEntr
 export type LogOutcome =
   | { ok: true; entry: BodyweightEntry }
   | WeightRejection
-  | { ok: false; reason: "failed" };
+  | { ok: false; reason: "failed" }
+  /** B1: the athlete does not hold the health consent. Nothing was written. */
+  | { ok: false; reason: "consent" };
 
 /**
  * Logs a weight for a day, replacing that day's if there is one.
@@ -104,16 +107,19 @@ export async function logBodyweight(
 
   const actor: Actor = { userId: athleteId };
   const recordedAt = new Date();
-  const deps = browserWriteDeps(() => "", () => recordedAt);
+  const deps = browserWriteDeps(() => "", () => recordedAt, athleteId);
   const input = { weightKg: checked.weightKg, measuredOn };
 
   try {
     await recordBodyweight(deps, actor, input);
-  } catch {
+  } catch (error) {
+    // B1: refused by the consent gate, not by a collision. Revising would be
+    // refused the same way, so say so instead of "failed".
+    if (isHealthConsentRequired(error)) return { ok: false, reason: "consent" };
     try {
       await reviseBodyweight(deps, actor, input);
-    } catch {
-      return { ok: false, reason: "failed" };
+    } catch (second) {
+      return { ok: false, reason: isHealthConsentRequired(second) ? "consent" : "failed" };
     }
   }
 

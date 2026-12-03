@@ -203,6 +203,7 @@ named equals the user being erased.
 | `coach_athlete_links` | either side | delete. Normally links are revoked, never deleted (docs/coach-links.md); for erasure the row itself names the person |
 | `push_subscriptions`, `api_tokens`, `api_requests` | `user_id` / `owner_id` | delete |
 | `consents` | `user_id` | **kept as evidence, minimised** [SME to confirm]: `user_id` becomes `h` plus the first 35 hex characters of the operator log's subject hash (the 36 characters the column holds; matches the log line by prefix), permissions emptied so only the API key reads it. The other columns are already the minimum: kind, version, granted, `accepted_at`, and `source`, a required enum naming the screen that asked, which the schema will not let us null. One switch flips this to delete-all: `CONSENTS_ON_ERASURE` in `scripts/dsar/scope.ts` |
+| `health_holds` | `athlete_id` | **delete** (schema v30). The athlete's own notes and clip pointers, moved out of a set or session while they do not hold the health consent (`docs/health-consent-gate.md`). Their data, readable by them alone, so an access request includes it (the export shows which set or session each came from) and an erasure removes it. The clip files a hold points at are found by their own stamp, which names the athlete alone, so `dsar:export` and `dsar:delete` reach them as before. Nothing else names the athlete in this table |
 
 No placeholder is used on comments, reactions, reviews or read marks, so those
 delete instead. Their author column is what `appwrite/documents/provenance.ts`

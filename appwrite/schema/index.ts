@@ -29,7 +29,7 @@ export const DATABASE_ID = "sticksnboulders";
 export const schema: DatabaseSpec = {
   id: DATABASE_ID,
   name: "SticksNBoulders",
-  version: 29,
+  version: 30,
   tables: [
     {
       id: "profiles",
@@ -977,6 +977,45 @@ export const schema: DatabaseSpec = {
         // the dashboard asks "which code did these people claim?".
         { key: "idx_claimed_by", type: "key", columns: ["claimed_by"] },
         { key: "idx_coach", type: "key", columns: ["coach_id"] },
+      ],
+    },
+
+    // v30 (health-consent gate, B1). One table, appended last and
+    // self-contained like v25 to v29: nothing above changed for it, so applying
+    // it rewrites no existing row, and with the consent flow off nothing ever
+    // writes to it. docs/health-consent-gate.md.
+    {
+      id: "health_holds",
+      name: "Health holds",
+      purpose:
+        "Health data held back from the coach: a set's or a session's note and clip pointers, moved here from the shared row while the athlete does not hold the health consent, and moved back when they do. One row per source row, the row id being the source row's id. Nothing is deleted by a withdrawal; this is where it waits. Written only server side with the API key (the withdrawal sync behind POST /api/consent); read by its athlete alone, never by a coach, so the athlete can still export it.",
+      rowSecurity: true,
+      // Server-only, like consents and for the same reason: a session that
+      // could create or edit a row here could move somebody else's note, or
+      // change what comes back onto a set when consent is given again.
+      permissions: [],
+      columns: [
+        { key: "athlete_id", type: "string", size: 36, required: true },
+        // Which table the value came from. The row id is the source row's id,
+        // so (source_table, source_id) is unique.
+        { key: "source_table", type: "enum", elements: ["sets", "sessions"], required: true },
+        { key: "source_id", type: "string", size: 36, required: true },
+        // The values held. Each is null when the source row had none, and the
+        // sizes match the columns they came from (sessions.notes is the
+        // longest note, 1000). A hold with all four null is never written.
+        { key: "notes", type: "string", size: 1000, required: false },
+        { key: "video_file_id", type: "string", size: 64, required: false },
+        { key: "video_poster_id", type: "string", size: 36, required: false },
+        { key: "video_proxy_id", type: "string", size: 36, required: false },
+        { key: "held_at", type: "datetime", required: true },
+      ],
+      indexes: [
+        // The sync lists one athlete's holds to restore them, and DSAR finds
+        // a person's rows by it (scripts/dsar/collect.ts).
+        { key: "idx_athlete", type: "key", columns: ["athlete_id"] },
+        // Belt and braces beside the row id: holding the same row twice is
+        // one row, and says so in the schema where the next person looks.
+        { key: "idx_source", type: "unique", columns: ["source_table", "source_id"] },
       ],
     },
   ],

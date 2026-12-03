@@ -1,0 +1,182 @@
+import { stateFromRows } from "@/lib/legal/consent";
+import { CURRENT_VERSIONS } from "@/lib/legal/versions";
+import { circleTeamId } from "./circle";
+import type { HealthFnPort } from "./health-gate-fn";
+import type { HealthSyncStore } from "./health-sync";
+import {
+  bodyweightPermissions,
+  consentPermissions,
+  sessionPermissions,
+  setPermissions,
+  videoPermissions,
+} from "./policy";
+import type { Row } from "./provenance";
+import type { RowWriter } from "./row-writer";
+
+/**
+ * An in-memory Appwrite for the health-gate tests: rows with stamped
+ * permissions, files with stamped permissions, consent rows, and the one
+ * question the gate exists to answer, "what can this coach read?". Not a test
+ * file, so vitest never runs it on its own.
+ *
+ * `canRead` is Appwrite's rule for a session, the same one
+ * app/api/route-test-kit.ts applies: the user's own role, `users`, `any`, or
+ * a team they belong to. A test that asks `coachSees` is asking what a coach
+ * gets by going straight to Appwrite, UI or no UI.
+ */
+
+export type Perms = string[];
+const perms = (row: Row): Perms => (Array.isArray(row.$permissions) ? (row.$permissions as Perms) : []);
+
+export class HealthWorld {
+  tables: Record<string, Row[]> = {};
+  files = new Map<string, { bucketId: string; $id: string; $permissions: Perms }>();
+  /** Team id -> member user ids. The circle is how a coach reads an athlete's rows. */
+  teams: Record<string, string[]> = {};
+  log: string[] = [];
+  /** Make the next call to any of these methods throw once. */
+  failNext = new Set<string>();
+  private tick = 0;
+
+  constructor(public athleteId = "athlete_a", public coachId = "coach_c") {
+    this.teams[circleTeamId(athleteId)] = [athleteId, coachId];
+  }
+
+  private rowsOf = (t: string) => (this.tables[t] ??= []);
+  private maybeFail(what: string) {
+    if (this.failNext.delete(what)) throw Object.assign(new Error(`${what} failed`), { code: 500 });
+  }
+
+  /* ---- reading as a user, the way Appwrite decides it ---- */
+  canRead(stamp: Perms, userId: string): boolean {
+    return stamp.some((p) => {
+      const m = /^read\("(.*)"\)$/.exec(p);
+      if (!m) return false;
+      const role = m[1];
+      if (role === "any" || role === "users" || role === `user:${userId}`) return true;
+      const team = /^team:(.+)$/.exec(role);
+      return Boolean(team && (this.teams[team[1]] ?? []).includes(userId));
+    });
+  }
+  /** Rows of `table` this user can list, straight from Appwrite. */
+  seenBy(userId: string, table: string): Row[] {
+    return this.rowsOf(table).filter((r) => this.canRead(perms(r), userId)).map((r) => ({ ...r }));
+  }
+  coachSees = (table: string) => this.seenBy(this.coachId, table);
+  fileReadableBy(bucketId: string, id: string, userId: string): boolean {
+    const f = this.files.get(`${bucketId}/${id}`);
+    return Boolean(f && this.canRead(f.$permissions, userId));
+  }
+
+  /* ---- seeding ---- */
+  addSet(id: string, extra: Row = {}): Row {
+    const row: Row = {
+      $id: id, athlete_id: this.athleteId, session_id: "ses1", exercise_id: "squat", set_index: 0,
+      load_kg: 100, reps: 5, notes: null, video_file_id: null, video_poster_id: null, video_proxy_id: null,
+      $permissions: setPermissions({ athleteId: this.athleteId }), ...extra,
+    };
+    this.rowsOf("sets").push(row);
+    return row;
+  }
+  addSession(id: string, extra: Row = {}): Row {
+    const row: Row = { $id: id, athlete_id: this.athleteId, started_at: "2026-12-01T10:00:00.000Z", notes: null, $permissions: sessionPermissions({ athleteId: this.athleteId }), ...extra };
+    this.rowsOf("sessions").push(row);
+    return row;
+  }
+  addWeighIn(day: string, kg = 90): Row {
+    const row: Row = { $id: `${this.athleteId}_${day}`, athlete_id: this.athleteId, weight_kg: kg, measured_on: day, $permissions: bodyweightPermissions({ athleteId: this.athleteId }) };
+    this.rowsOf("bodyweight_entries").push(row);
+    return row;
+  }
+  addClip(id: string, withPosterAndProxy = true) {
+    const stamp = videoPermissions({ athleteId: this.athleteId });
+    this.files.set(`set_videos/${id}`, { bucketId: "set_videos", $id: id, $permissions: stamp });
+    if (withPosterAndProxy) {
+      this.files.set(`set_video_posters/${id}_poster`, { bucketId: "set_video_posters", $id: `${id}_poster`, $permissions: stamp });
+      this.files.set(`set_video_proxies/${id}_proxy`, { bucketId: "set_video_proxies", $id: `${id}_proxy`, $permissions: stamp });
+    }
+  }
+  /** Writes a consent row `ms` after the last one, as the route does. */
+  consent(kind: "terms" | "privacy" | "age18" | "health", granted: boolean, version?: string): void {
+    this.tick += 1000;
+    this.rowsOf("consents").push({
+      $id: `con${this.tick}`, user_id: this.athleteId, kind, version: version ?? CURRENT_VERSIONS[kind], granted, source: "settings",
+      accepted_at: new Date(Date.UTC(2026, 11, 1, 0, 0, 0) + this.tick).toISOString(),
+      $permissions: consentPermissions({ userId: this.athleteId }),
+    });
+  }
+  get(table: string, id: string): Row | undefined {
+    return this.rowsOf(table).find((r) => r.$id === id);
+  }
+
+  /* ---- the write path the gate uses ---- */
+  writer: RowWriter = {
+    createRow: async ({ tableId, rowId, data, permissions }) => {
+      this.maybeFail("createRow");
+      if (this.get(tableId, rowId)) throw Object.assign(new Error("exists"), { code: 409 });
+      const row: Row = { ...data, $id: rowId, $permissions: permissions ?? [] };
+      this.rowsOf(tableId).push(row);
+      this.log.push(`create ${tableId}/${rowId}`);
+      return { ...row, $id: rowId };
+    },
+    updateRow: async ({ tableId, rowId, data, permissions }) => {
+      this.maybeFail("updateRow");
+      const row = this.get(tableId, rowId);
+      if (!row) throw Object.assign(new Error("not found"), { code: 404 });
+      for (const [k, v] of Object.entries(data ?? {})) if (v !== undefined) row[k] = v;
+      if (permissions) row.$permissions = permissions;
+      this.log.push(`update ${tableId}/${rowId}`);
+      return { ...row, $id: rowId };
+    },
+    deleteRow: async ({ tableId, rowId }) => {
+      this.maybeFail("deleteRow");
+      this.tables[tableId] = this.rowsOf(tableId).filter((r) => r.$id !== rowId);
+      this.log.push(`delete ${tableId}/${rowId}`);
+      return {};
+    },
+  };
+  deps = { writer: this.writer, databaseId: "sticksnboulders", newId: () => "id", now: () => new Date("2026-12-02T00:00:00.000Z") };
+
+  private page(table: string, athleteId: string, after: string | null, limit: number, keep: (r: Row) => boolean): Row[] {
+    let rows = this.rowsOf(table).filter((r) => r.athlete_id === athleteId && keep(r)).sort((a, b) => String(a.$id).localeCompare(String(b.$id)));
+    if (after) rows = rows.slice(rows.findIndex((r) => r.$id === after) + 1);
+    return rows.slice(0, limit).map((r) => ({ ...r }));
+  }
+  private has = (r: Row, cols: string[]) => cols.some((c) => typeof r[c] === "string" && (r[c] as string).trim() !== "");
+
+  /** The sync's store. */
+  store: HealthSyncStore = {
+    deps: this.deps,
+    consentState: async (athleteId) => stateFromRows(this.rowsOf("consents").filter((r) => r.user_id === athleteId)),
+    bodyweightPage: async (a, after, n) => this.page("bodyweight_entries", a, after, n, () => true),
+    setsPage: async (a, after, n) => this.page("sets", a, after, n, (r) => this.has(r, ["notes", "video_file_id"])),
+    sessionsPage: async (a, after, n) => this.page("sessions", a, after, n, (r) => this.has(r, ["notes"])),
+    holdsPage: async (a, after, n) => this.page("health_holds", a, after, n, () => true),
+    getRow: async (t, id) => {
+      const row = this.get(t, id);
+      return row ? { ...row } : null;
+    },
+    setFilePermissions: async (bucketId, fileId, permissions) => {
+      this.maybeFail("setFilePermissions");
+      const f = this.files.get(`${bucketId}/${fileId}`);
+      if (!f) return "missing";
+      f.$permissions = permissions;
+      return "ok";
+    },
+  };
+
+  /** The validate-row Function's port. */
+  port: HealthFnPort = {
+    deps: this.deps,
+    getRow: this.store.getRow,
+    setFilePermissions: this.store.setFilePermissions,
+    listConsents: async (athleteId) => {
+      this.maybeFail("listConsents");
+      return this.rowsOf("consents").filter((r) => r.user_id === athleteId).map((r) => ({ ...r }));
+    },
+    deleteFile: async (bucketId, fileId) => {
+      this.files.delete(`${bucketId}/${fileId}`);
+      this.log.push(`delete file ${bucketId}/${fileId}`);
+    },
+  };
+}

@@ -54,6 +54,17 @@ const rowEvents = (op: "create" | "update") => [
  * database would run an execution per removed set, review and weigh-in to do
  * nothing. Both spellings, for the reason `rowEvents` carries both.
  */
+/**
+ * B1 (docs/health-consent-gate.md): a clip or a poster uploaded. The Function
+ * removes one whose athlete does not hold the health consent, but only while
+ * HEALTH_CONSENT_GATE is "on"; off, which is how it is deployed, it answers
+ * "skip" and does nothing. Creates only, in the two buckets an athlete writes
+ * to: the proxy bucket is the worker's, and an update or delete is not news.
+ */
+const healthUploadEvents = ["set_videos", "set_video_posters"].map(
+  (bucket) => `buckets.${bucket}.files.*.create`,
+);
+
 const commentDeleteEvents = [
   `databases.${DATABASE_ID}.collections.set_comments.documents.*.delete`,
   `databases.${DATABASE_ID}.tables.set_comments.rows.*.delete`,
@@ -93,15 +104,18 @@ export const FUNCTIONS: readonly FunctionSpec[] = [
       "deleted comment's reactions, which its author has no right to delete themselves.",
     runtime: "node-22",
     dir: "validate-row",
-    events: [...rowEvents("create"), ...rowEvents("update"), ...commentDeleteEvents],
-    // Rows only. It must be able to delete a row and nothing else -- not read a
-    // user, not touch a team, not write a table.
-    scopes: ["rows.read", "rows.write", "documents.read", "documents.write"],
+    events: [...rowEvents("create"), ...rowEvents("update"), ...commentDeleteEvents, ...healthUploadEvents],
+    // Rows, plus (B1) files: it re-stamps a clip that a held row points at and
+    // removes one uploaded without consent. Not a user, not a team.
+    scopes: ["rows.read", "rows.write", "documents.read", "documents.write", "files.read", "files.write"],
     timeoutSeconds: 15,
     variables: {
       // "true" logs the verdict and deletes nothing. The kill switch for a bad
       // policy change: flip it in the console or re-run appwrite:functions.
       VALIDATOR_DRY_RUN: "false",
+      // B1. "off" deploys the Function exactly as it was; "on" adds the health
+      // consent check. Flip it together with NEXT_PUBLIC_CONSENT_FLOW.
+      HEALTH_CONSENT_GATE: "off",
     },
   },
   // Created after validate-row and must stay after it: the worker runs the
@@ -129,6 +143,9 @@ export const FUNCTIONS: readonly FunctionSpec[] = [
     variables: {
       // "true" classifies and logs, sends and writes nothing.
       NOTIFY_DRY_RUN: "false",
+      // B1. "on" stops a clip notification for an athlete without the health
+      // consent. Off, notify is what it was.
+      HEALTH_CONSENT_GATE: "off",
     },
     secrets: ["NEXT_PUBLIC_VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT"],
   },

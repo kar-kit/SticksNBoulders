@@ -2,7 +2,7 @@ import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { resetConsentStore } from "@/lib/legal/consent-store";
-import { PRIVACY_VERSION, TERMS_VERSION } from "@/lib/legal/versions";
+import { HEALTH_CONSENT_VERSION, PRIVACY_VERSION, TERMS_VERSION } from "@/lib/legal/versions";
 import ConsentGate from "./consent-gate";
 import { TERMS_COPY } from "./copy";
 import { consentServer, fakeFetch, resetConsentServer, seedConsent } from "./test-kit";
@@ -178,5 +178,40 @@ describe("the re-consent gate", () => {
     expect(screen.getByRole("link", { name: "Terms" })).toHaveAttribute("href", "/terms");
     expect(screen.getByRole("link", { name: "Privacy Policy" })).toHaveAttribute("href", "/privacy");
     expect(screen.getByRole("link", { name: "Terms" })).toHaveAttribute("target", "_blank");
+  });
+});
+
+
+describe("the gate and health data stored before the consent existed (B1)", () => {
+  it("asks the server once to take it out of the coach's view when the account does not hold the health consent", async () => {
+    accepted();
+    consentServer.syncScript = [{ direction: "withhold", complete: true }];
+    const { rerender } = renderGate();
+    await waitFor(() => expect(consentServer.syncCalls).toBe(1));
+    rerender(
+      <>
+        <DeepLinkedPage />
+        <ConsentGate userId="u1" />
+      </>,
+    );
+    await new Promise((r) => setTimeout(r, 20));
+    expect(consentServer.syncCalls).toBe(1);
+  });
+
+  it("does not ask for an account that holds it", async () => {
+    accepted();
+    seedConsent({ user_id: "u1", kind: "health", version: HEALTH_CONSENT_VERSION });
+    renderGate();
+    await waitFor(() => expect(consentServer.reads).toBe(1));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(consentServer.syncCalls).toBe(0);
+  });
+
+  it("does not ask while offline", async () => {
+    accepted();
+    online = false;
+    renderGate();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(consentServer.syncCalls).toBe(0);
   });
 });

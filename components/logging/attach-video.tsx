@@ -6,6 +6,8 @@ import { Dialog } from "@/components/ui/dialog";
 import { usePresence } from "@/components/ui/motion";
 import { attachClipToSet, type UploadResult } from "@/lib/video/upload";
 import type { VideoAsk } from "@/lib/logging/video-prompt";
+import { isClosed, useHealthConsent } from "@/lib/legal/health-gate-client";
+import { HEALTH_GATE_COPY } from "@/lib/legal/health-gate-copy";
 
 /**
  * The camera, one per exercise.
@@ -25,6 +27,13 @@ import type { VideoAsk } from "@/lib/logging/video-prompt";
  * "Attach now" is the same pick, the same upload and the same poster grab as
  * the button.
  */
+
+/**
+ * The consent flow's flag, written out so the bundler folds it at build time
+ * (docs/consent.md): with it unset, every branch below that needs it is gone
+ * from the build, and the copy it would show goes with it.
+ */
+const GATE_ON = process.env.NEXT_PUBLIC_CONSENT_FLOW === "on";
 
 type State =
   | { status: "idle" }
@@ -81,7 +90,11 @@ export function AttachVideo({
   const root = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<State>({ status: "idle" });
   const heading = useId();
-  const popup = usePresence(nudge && state.status !== "uploading");
+  // B1: with health information off there is no video to add, and the coach's
+  // ask cannot be answered. Constantly open while the consent flow is off.
+  const health = useHealthConsent();
+  const closed = GATE_ON && isClosed(health);
+  const popup = usePresence(nudge && state.status !== "uploading" && !closed);
   /** How the last popup was answered: Later hands the focus to the camera. */
   const answered = useRef<"attach" | "later">("later");
 
@@ -117,8 +130,9 @@ export function AttachVideo({
     if (input.current) input.current.value = "";
   };
 
-  const label =
-    state.status === "pending"
+  const label = GATE_ON && isClosed(health)
+    ? HEALTH_GATE_COPY.videoOff
+    : state.status === "pending"
       ? "Video pending"
       : state.status === "done" || hasVideo
         ? "Replace video"
@@ -181,7 +195,7 @@ export function AttachVideo({
         className={asking ? "border-accent-line text-foreground" : undefined}
         data-camera=""
         data-video-ask={asking ? ask : undefined}
-        disabled={state.status === "uploading"}
+        disabled={state.status === "uploading" || closed}
         onClick={() => input.current?.click()}
       >
         {state.status === "uploading" ? `Uploading ${state.percent}%` : label}
@@ -201,6 +215,12 @@ export function AttachVideo({
             style={{ width: `${state.percent}%` }}
           />
         </div>
+      ) : null}
+
+      {GATE_ON && isClosed(health) ? (
+        <p role="status" data-health-gate="video" className="m-0 max-w-[220px] text-right text-caption text-muted">
+          {HEALTH_GATE_COPY.video[health.reason]}
+        </p>
       ) : null}
 
       {state.status === "failed" || state.status === "pending" ? (

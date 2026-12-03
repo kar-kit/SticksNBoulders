@@ -1,0 +1,79 @@
+import { ID } from "node-appwrite";
+import { NextResponse } from "next/server";
+import { serverAppwriteConfig } from "@/appwrite/env";
+import { createServerClient } from "@/appwrite/server-client";
+// By path, not through the barrel: these modules construct the server SDK.
+import { SYNC_BUDGET, summaryOf } from "@/appwrite/documents/consent-admin";
+import { adminHealthSyncStore } from "@/appwrite/documents/health-sync-admin";
+import { syncHealthVisibility } from "@/appwrite/documents/health-sync";
+import { createRateLimiter } from "@/lib/auth/rate-limit";
+import { consentFlowOn } from "@/lib/legal/flag";
+import { callerFrom } from "../../push/caller";
+
+/**
+ * Finishes (or re-checks) the health sync for the signed-in user
+ * (docs/health-consent-gate.md).
+ *
+ *   POST  (no body)  ->  { status: "ok", sync: { direction, complete } }
+ *
+ * Why it exists. Changing the health consent through POST /api/consent syncs
+ * as far as one request's budget allows. A large account, or a step that
+ * failed, answers `complete: false`, and the browser calls this until it is
+ * true. It is also what the app calls once per load for a user who does not
+ * hold the consent: accounts that predate the gate have bodyweight, notes and
+ * video stored with no consent record, and this is what takes them out of the
+ * coach's view the first time they open the app with the flag on (the
+ * operator script `npm run health:sync` does the same for everyone at once).
+ *
+ * The user is whoever the JWT says. Nothing in a body is read. The direction
+ * is decided by the consent table, never by the caller, so calling this
+ * cannot make anything visible that the latest consent row does not allow.
+ *
+ * 404 while NEXT_PUBLIC_CONSENT_FLOW is off, every method, so with the flag
+ * unset this path answers as it did before it existed.
+ */
+
+export const runtime = "nodejs";
+
+const byUser = createRateLimiter({ limit: 30, windowMs: 10 * 60_000 });
+const byIp = createRateLimiter({ limit: 120, windowMs: 60_000 });
+
+const NO_STORE = { "Cache-Control": "no-store" };
+
+const absent = () => new NextResponse(null, { status: 404 });
+export { absent as GET, absent as PUT, absent as PATCH, absent as DELETE, absent as OPTIONS };
+
+function callerKey(request: Request): string {
+  const forwarded = request.headers.get("x-forwarded-for");
+  return forwarded?.split(",")[0]?.trim() || request.headers.get("x-real-ip") || "unknown";
+}
+
+export async function POST(request: Request) {
+  if (!consentFlowOn()) return absent();
+
+  const callerId = await callerFrom(request);
+  if (!callerId) return NextResponse.json({ error: "unauthenticated" }, { status: 401 });
+
+  for (const [limiter, key] of [
+    [byUser, callerId],
+    [byIp, callerKey(request)],
+  ] as const) {
+    const verdict = limiter.check(key);
+    if (!verdict.allowed) {
+      return NextResponse.json(
+        { error: "too-many-requests" },
+        { status: 429, headers: { "Retry-After": String(verdict.retryAfterSeconds) } },
+      );
+    }
+  }
+
+  const config = serverAppwriteConfig();
+  try {
+    const store = adminHealthSyncStore(createServerClient(config), config, { newId: () => ID.unique(), now: () => new Date() });
+    const result = await syncHealthVisibility(store, callerId, { budget: SYNC_BUDGET });
+    return NextResponse.json({ status: "ok", sync: summaryOf(result) }, { headers: NO_STORE });
+  } catch (error) {
+    console.error("[consent] health sync failed", error);
+    return NextResponse.json({ error: "failed" }, { status: 500 });
+  }
+}

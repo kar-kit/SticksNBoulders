@@ -1,6 +1,6 @@
 import { Client, Query, TablesDB } from "node-appwrite";
 import { z } from "zod";
-import { changesState, stateFromRows, type ConsentChange, type ConsentState } from "@/lib/legal/consent";
+import { changesState, holds, stateFromRows, type ConsentChange, type ConsentState } from "@/lib/legal/consent";
 import {
   CONSENT_KINDS,
   CONSENT_SOURCES,
@@ -10,6 +10,7 @@ import {
   type ConsentSource,
 } from "@/lib/legal/versions";
 import { CONSENT_PAGE, CONSENT_TABLE } from "./consent";
+import { syncHealthVisibility, type HealthSyncResult, type HealthSyncStore } from "./health-sync";
 import type { RowWriter } from "./row-writer";
 import { recordConsent, type WriteDeps } from "./write";
 
@@ -53,6 +54,8 @@ export async function consentStateFor(tables: ConsentTables, databaseId: string,
   return stateFromRows(page.rows.filter((row) => row.user_id === userId).reverse());
 }
 
+const healthHeld = (state: ConsentState): boolean => holds(state, "health");
+
 const Body = z.object({
   source: z.enum(CONSENT_SOURCES),
   consents: z
@@ -68,9 +71,27 @@ export type ConsentReason =
   | "not-withdrawable"
   | "age-required";
 
+/**
+ * What the health sync reports to the browser: whether it finished and which
+ * way it went. Counts and ids stay on the server.
+ */
+export interface HealthSyncSummary {
+  direction: HealthSyncResult["direction"];
+  /** False when more is left to do (a big account, or a step that failed): call /api/consent/sync again. */
+  complete: boolean;
+}
+
+export const summaryOf = (result: HealthSyncResult): HealthSyncSummary => ({
+  direction: result.direction,
+  complete: result.complete,
+});
+
+/** Rows one request may move. A route has a time limit; the browser asks again while `complete` is false. */
+export const SYNC_BUDGET = 60;
+
 export type SaveConsentResult =
   | { status: "invalid"; reason: ConsentReason }
-  | { status: "saved"; written: number; state: ConsentState };
+  | { status: "saved"; written: number; state: ConsentState; sync?: HealthSyncSummary };
 
 /**
  * Validates a submission against lib/legal/versions.ts. Pure, so every rule
@@ -107,7 +128,20 @@ export function readSubmission(
 /** Age first, so a request that dies halfway never leaves terms without 18+. */
 const WRITE_ORDER: readonly ConsentKind[] = ["age18", "terms", "privacy", "health"];
 
-type Ctx = { tables: ConsentTables; databaseId: string; callerId: string; now: () => Date; newId: () => string };
+type Ctx = {
+  tables: ConsentTables;
+  databaseId: string;
+  callerId: string;
+  now: () => Date;
+  newId: () => string;
+  /**
+   * The health-consent sync's store (docs/health-consent-gate.md). Given by
+   * the route, which only exists while NEXT_PUBLIC_CONSENT_FLOW is on. Absent
+   * in every caller that predates B1, and then a health change records
+   * evidence and does nothing else, exactly as it did.
+   */
+  health?: HealthSyncStore;
+};
 
 export async function saveConsents(ctx: Ctx, body: unknown): Promise<SaveConsentResult> {
   const submission = readSubmission(body);
@@ -127,13 +161,26 @@ export async function saveConsents(ctx: Ctx, body: unknown): Promise<SaveConsent
     return new Date(last);
   };
   let written = 0;
+  let healthChanged = false;
   for (const change of ordered) {
     // A repeated identical grant is a no-op: a double tap or a retry must not
     // pad the evidence with rows that say nothing new.
     if (!changesState(state, change)) continue;
     await recordConsent({ ...deps, now: stamp }, { userId: ctx.callerId }, { ...change, source: submission.source });
     written += 1;
+    if (change.kind === "health") healthChanged = true;
   }
   if (written > 0) state = await consentStateFor(ctx.tables, ctx.databaseId, ctx.callerId);
-  return { status: "saved", written, state };
+  if (!(healthChanged && ctx.health)) return { status: "saved", written, state };
+
+  // The evidence is written; now make the product agree with it. A failure
+  // here never undoes the consent row (that is the athlete's word, and the
+  // evidence of it): it answers "not complete" and the browser asks again.
+  try {
+    const result = await syncHealthVisibility(ctx.health, ctx.callerId, { budget: SYNC_BUDGET });
+    return { status: "saved", written, state, sync: summaryOf(result) };
+  } catch (error) {
+    console.error("[consent] health sync failed", error);
+    return { status: "saved", written, state, sync: { direction: healthHeld(state) ? "restore" : "withhold", complete: false } };
+  }
 }
