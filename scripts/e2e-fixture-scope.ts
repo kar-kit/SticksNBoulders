@@ -69,7 +69,18 @@ export function isFixtureUser(user: { email?: unknown; $createdAt?: unknown }, s
  * cannot reach it. scripts/e2e-fixture-scope.test.ts fails if a table is ever
  * added without one, so this list cannot silently fall behind the schema.
  */
-export const PERSON_COLUMNS = ["user_id", "athlete_id", "coach_id", "owner_id", "author_id", "recorded_by"] as const;
+export const PERSON_COLUMNS = [
+  "user_id",
+  "athlete_id",
+  "coach_id",
+  "owner_id",
+  "author_id",
+  "recorded_by",
+  // v29: who spent an early-access code (access_codes). Added so a DSAR finds
+  // the claimant's row and an e2e prune can attribute a claimed code to a
+  // fixture account.
+  "claimed_by",
+] as const;
 
 /** Columns of `table` that name a person. */
 export function personColumnsOf(table: { columns: readonly { key: string }[] }): string[] {

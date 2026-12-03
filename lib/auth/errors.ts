@@ -9,6 +9,7 @@
  * code.
  */
 
+import { accessCodeGateOn } from "@/lib/access/flag";
 import { oauthErrorMessage, type OAuthErrorKind } from "./oauth";
 
 export type AuthFailure =
@@ -24,6 +25,33 @@ export type AuthFailure =
   | { kind: "other-method-unknown" }
   | { kind: "email-taken" }
   | { kind: "weak-password"; minimumLength: number }
+  /**
+   * The early-access gate (lib/access/flag.ts). Uniform on purpose: the server
+   * answers the same for a code that never existed, one that expired, one that
+   * was revoked and one somebody already used, so this cannot say which.
+   */
+  | { kind: "invalid-code" }
+  /**
+   * Sign-up with the gate on needs a real name: not empty, and not an address.
+   * The name is shown to the coach, and Appwrite's fallback for a nameless
+   * account is the email's local part.
+   */
+  | { kind: "invalid-name" }
+  /**
+   * Appwrite's `user_count_exceeded`: the project's "Limit users" cap, which
+   * is what the gate is built on, refused a public sign-up. Reaches the
+   * client from `account.create`, or from an OAuth return for an account that
+   * does not exist yet.
+   */
+  | { kind: "access-code-required" }
+  /** The address does not look like one; refused by the server before any code is spent. */
+  | { kind: "invalid-email" }
+  /**
+   * The account exists but the session after it could not be made (a dropped
+   * connection between the two calls). The code is spent, so retrying the form
+   * would say "invalid code"; the person has to sign in instead.
+   */
+  | { kind: "account-created" }
   | { kind: "rate-limited" }
   /** Authentication is the one thing that genuinely cannot work offline. */
   | { kind: "offline" }
@@ -73,6 +101,13 @@ export function toAuthFailure(error: unknown): AuthFailure {
       return { kind: "weak-password", minimumLength: MINIMUM_PASSWORD_LENGTH };
     case "general_rate_limit_exceeded":
       return { kind: "rate-limited" };
+    case "user_count_exceeded":
+      // Only the gate gives this a meaning the person can act on. The gate is
+      // on unless the kill switch is set (NEXT_PUBLIC_ACCESS_CODE_GATE=off);
+      // with it off there is no code popup to point at, so the error stays
+      // whatever it was before the gate existed (the generic message below).
+      if (accessCodeGateOn()) return { kind: "access-code-required" };
+      break;
     default:
       break;
   }
@@ -103,6 +138,19 @@ export function failureMessage(failure: AuthFailure): string {
       return "There's already an account with that email.";
     case "weak-password":
       return `Passwords need at least ${failure.minimumLength} characters.`;
+    case "invalid-code":
+      // One sentence for every reason a code can be refused. "Isn't valid or
+      // has expired" is how a code that was used or revoked reads too, so it
+      // does not say which of them it was.
+      return "That code isn't valid or has expired. Ask your coach for a new one.";
+    case "invalid-name":
+      return "Enter your name, so your coach knows who you are. It can't be an email address.";
+    case "access-code-required":
+      return "Creating an account needs an early-access code. Choose Create account and enter yours, or ask for one.";
+    case "invalid-email":
+      return "That doesn't look like an email address.";
+    case "account-created":
+      return "Your account was created, but signing in didn't finish. Sign in with your email and password.";
     case "rate-limited":
       return "Too many attempts. Wait a minute and try again.";
     case "offline":
@@ -124,4 +172,24 @@ export function offersPasswordReset(failure: AuthFailure): boolean {
 /** Whether to surface the provider button beside the message. */
 export function offersProvider(failure: AuthFailure): OAuthProviderName | null {
   return failure.kind === "other-method" ? failure.provider : null;
+}
+
+/**
+ * Whether an OAuth failure redirect is the user cap saying no.
+ *
+ * Appwrite's failure redirect carries `error={"message","type","code"}`, and
+ * lib/auth/oauth.ts folds every type it does not know into a generic "didn't
+ * work". With the early-access gate on, someone who taps Continue with Google
+ * for an account that does not exist yet lands here, and "didn't work" sends
+ * them round the same loop again. This reads the raw `error` parameter so the
+ * form can say what is actually needed instead.
+ */
+export function isUserCapRefusal(rawError: string | null): boolean {
+  if (!rawError) return false;
+  try {
+    const body = JSON.parse(rawError) as { type?: unknown } | null;
+    return typeof body === "object" && body !== null && body.type === "user_count_exceeded";
+  } catch {
+    return false;
+  }
 }

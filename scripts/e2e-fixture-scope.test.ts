@@ -57,8 +57,16 @@ describe("person columns", () => {
   it("covers every table in the schema, so prune can reach all of them", () => {
     const uncovered = schema.tables.filter((t) => personColumnsOf(t).length === 0).map((t) => t.id);
     expect(uncovered).toEqual([]);
-    expect(schema.tables.length).toBe(23);
+    expect(schema.tables.length).toBe(24);
     expect(schema.buckets.map((b) => b.id).sort()).toEqual(["avatars", "set_video_posters", "set_video_proxies", "set_videos"]);
+  });
+
+  it("names both people an access code can involve, so a claimed e2e code is attributable (v29)", () => {
+    const table = schema.tables.find((t) => t.id === "access_codes")!;
+    expect(personColumnsOf(table).sort()).toEqual(["claimed_by", "coach_id"]);
+    // A code naming a fixture coach and a real claimant is left alone.
+    expect(rowOwnedByFixtures({ coach_id: "fixC", claimed_by: "joey" }, ["coach_id", "claimed_by"], new Set(["fixC"])).ok).toBe(false);
+    expect(rowOwnedByFixtures({ coach_id: "fixC", claimed_by: "fixA" }, ["coach_id", "claimed_by"], new Set(["fixC", "fixA"])).ok).toBe(true);
   });
 });
 

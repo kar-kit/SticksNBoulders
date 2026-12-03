@@ -104,6 +104,27 @@ describe("the audit's rules", () => {
     expect(rule.invariant!({ kind: "terms", source: "welcome", granted: "yes" })).toMatch(/granted/);
   });
 
+  it("expects nobody, the coach it names included, to read or write an access code (v29)", () => {
+    const rule = RULES.find((r) => r.key === "access_codes")!;
+    for (const op of OPS) expect(rule.allow[op], op).toEqual([]);
+    expect(rule.ownerColumn).toBe("coach_id");
+    // Stricter than invite_codes, where the coach reads their own row.
+    expect(RULES.find((r) => r.key === "invite_codes")!.allow.read).toEqual(["coach"]);
+  });
+
+  it("holds an access code to its invariants on every row of the stamp scan", () => {
+    const rule = RULES.find((r) => r.key === "access_codes")!;
+    expect(rule.invariant!({ status: "active", uses: 0 })).toBeNull();
+    expect(rule.invariant!({ status: "revoked", uses: 0 })).toBeNull();
+    expect(rule.invariant!({ status: "active", uses: 1, claimed_by: "user1" })).toBeNull();
+    expect(rule.invariant!({ status: "active", uses: 1 })).toBeNull();
+    expect(rule.invariant!({ status: "claimed", uses: 0 })).toMatch(/status/);
+    expect(rule.invariant!({ status: "active", uses: 2 })).toMatch(/uses/);
+    expect(rule.invariant!({ status: "active", uses: 0, claimed_by: "user1" })).toMatch(/claimed_by/);
+    // An erased claimant leaves the placeholder, which is still "claimed".
+    expect(rule.invariant!({ status: "active", uses: 1, claimed_by: "_erased_user" })).toBeNull();
+  });
+
   it("checks the one column a coach may change on a link after linking", () => {
     const rule = RULES.find((r) => r.key === "coach_athlete_links")!;
     expect(rule.invariant!({ suggestions_mode: "direct" })).toBeNull();
@@ -261,7 +282,11 @@ describe("stored stamps", () => {
 
   it("knows every table in the schema, so a new one cannot escape the scan", () => {
     for (const table of schema.tables) expect(STAMPED_TABLES, table.id).toContain(table.id);
-    for (const table of STAMPED_TABLES) expect(expectedStamp(table, {})).toBeNull();
+    // Every table whose stamp is derived from an owner column reports a row
+    // missing it. access_codes (v29) has no owner column to derive from: its
+    // stamp is empty for every row, so there is nothing for a row to be missing.
+    for (const table of STAMPED_TABLES.filter((t) => t !== "access_codes")) expect(expectedStamp(table, {})).toBeNull();
+    expect(expectedStamp("access_codes", {})).toEqual([]);
   });
 
   it("reports a row missing its owner rather than guessing", () => {

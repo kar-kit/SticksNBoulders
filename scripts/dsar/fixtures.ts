@@ -6,6 +6,7 @@
  */
 import { circleTeamId } from "../../appwrite/documents/circle";
 import {
+  accessCodePermissions,
   apiRequestPermissions,
   apiTokenPermissions,
   avatarPermissions,
@@ -108,6 +109,15 @@ export function world(): FakeStore {
   program("prgT", null);
 
   s.addRow("invite_codes", { $id: "CODE1234", $permissions: invitePermissions({ coachId: C }), coach_id: C, created_at: "2026-09-25T00:00:00.000Z" });
+  // Early-access codes (v29). Joey's record of who he let in: one claimed by each
+  // athlete under the coach, one live and unclaimed for the coach, and one with
+  // no coach claimed by the athlete nobody coaches. No permissions on any.
+  const accessCode = (id: string, extra: Record<string, unknown>) =>
+    s.addRow("access_codes", { $id: id, $permissions: accessCodePermissions(), created_at: "2026-09-20T00:00:00.000Z", expires_at: "2026-10-04T00:00:00.000Z", status: "active", uses: 0, ...extra });
+  accessCode("EA-4F7K2X9M", { coach_id: C, label: "Alex", uses: 1, claimed_by: A, claimed_at: "2026-09-21T00:00:00.000Z" });
+  accessCode("EA-8HJQ3W2N", { coach_id: C, label: "Bea", uses: 1, claimed_by: B, claimed_at: "2026-09-22T00:00:00.000Z" });
+  accessCode("EA-PQRSTVWX", { coach_id: C, label: "Next friend", expires_at: "2099-01-01T00:00:00.000Z" });
+  accessCode("EA-23456789", { label: "Zed", uses: 1, claimed_by: Z, claimed_at: "2026-09-23T00:00:00.000Z" });
   s.addRow("coach_athlete_links", { $id: "lnkA", $permissions: linkPermissions({ coachId: C, athleteId: A }), coach_id: C, athlete_id: A, status: "active", linked_at: "2026-09-26T00:00:00.000Z", revoked_at: null, suggestions_mode: "direct" });
   s.addRow("coach_athlete_links", { $id: "lnkB", $permissions: linkPermissions({ coachId: C, athleteId: B }), coach_id: C, athlete_id: B, status: "active", linked_at: "2026-09-26T00:00:00.000Z", revoked_at: null, suggestions_mode: "direct" });
   s.addRow("push_subscriptions", { $id: "pushA", $permissions: pushSubscriptionPermissions({ userId: A }), user_id: A, endpoint: "https://fcm.googleapis.com/fcm/send/SECRETENDPOINT", endpoint_hash: "e".repeat(64), p256dh: "P256DHSECRET", auth: "AUTHSECRET", label: "iPhone", notify_clips: true, notify_replies: true, created_at: "2026-10-01T00:00:00.000Z", last_success_at: null });

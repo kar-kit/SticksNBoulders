@@ -1,5 +1,6 @@
 import {
   failureMessage,
+  isUserCapRefusal,
   MINIMUM_PASSWORD_LENGTH,
   offersPasswordReset,
   offersProvider,
@@ -27,6 +28,24 @@ describe("toAuthFailure", () => {
       kind: "weak-password",
       minimumLength: MINIMUM_PASSWORD_LENGTH,
     });
+  });
+
+  it("maps the user cap, which is what the early-access gate is built on, with nothing set: the gate is on by default", () => {
+    vi.stubEnv("NEXT_PUBLIC_ACCESS_CODE_GATE", undefined);
+    try {
+      expect(toAuthFailure(appwrite("user_count_exceeded", 501))).toEqual({ kind: "access-code-required" });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("leaves the user cap as an unknown failure only while the kill switch is set", () => {
+    vi.stubEnv("NEXT_PUBLIC_ACCESS_CODE_GATE", "off");
+    try {
+      expect(toAuthFailure(appwrite("user_count_exceeded", 501)).kind).toBe("unknown");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("treats a failed fetch as offline, not as a bug", () => {
@@ -111,5 +130,67 @@ describe("an account with no password whose provider is unknown", () => {
 
   it("offers no provider button, because none is known", () => {
     expect(offersProvider({ kind: "other-method-unknown" })).toBeNull();
+  });
+});
+
+describe("the early-access gate's messages", () => {
+  it("tells someone refused by the user cap what to do next, not that something broke", () => {
+    const message = failureMessage({ kind: "access-code-required" });
+    expect(message).toMatch(/early-access code/);
+    expect(message).toMatch(/Create account/);
+  });
+
+  it("says the same thing for every reason a code can be refused", () => {
+    // The server answers one way for unknown, expired, revoked and used codes;
+    // the message must not reintroduce the distinction.
+    const message = failureMessage({ kind: "invalid-code" });
+    expect(message).toBe("That code isn't valid or has expired. Ask your coach for a new one.");
+    expect(message.toLowerCase()).not.toMatch(/revoked|already used|claimed|doesn't exist|no such/);
+  });
+
+  it("offers no reset and no provider beside either", () => {
+    for (const failure of [{ kind: "invalid-code" }, { kind: "access-code-required" }, { kind: "account-created" }] as const) {
+      expect(offersPasswordReset(failure)).toBe(false);
+      expect(offersProvider(failure)).toBeNull();
+    }
+  });
+
+  it("points someone whose account exists but whose session did not start at Sign in", () => {
+    expect(failureMessage({ kind: "account-created" })).toMatch(/Sign in/);
+  });
+
+  it("asks for a name that is not an address, without saying more than that", () => {
+    const message = failureMessage({ kind: "invalid-name" });
+    expect(message).toMatch(/your name/);
+    expect(offersPasswordReset({ kind: "invalid-name" })).toBe(false);
+    expect(offersProvider({ kind: "invalid-name" })).toBeNull();
+  });
+
+  it("says what is wrong with an address that is not one", () => {
+    expect(failureMessage({ kind: "invalid-email" })).toMatch(/email address/);
+  });
+});
+
+describe("isUserCapRefusal", () => {
+  const redirect = (type: string) => JSON.stringify({ message: "Maximum number of users reached.", type, code: 501 });
+
+  it("recognises Appwrite's failure redirect for the user cap", () => {
+    expect(isUserCapRefusal(redirect("user_count_exceeded"))).toBe(true);
+  });
+
+  it.each([
+    redirect("user_already_exists"),
+    "oauth",
+    "cancelled",
+    "",
+    "null",
+    "[1]",
+    "{not json",
+  ])("is false for %j", (raw) => {
+    expect(isUserCapRefusal(raw)).toBe(false);
+  });
+
+  it("is false when there is no error parameter", () => {
+    expect(isUserCapRefusal(null)).toBe(false);
   });
 });

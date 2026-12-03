@@ -1,5 +1,6 @@
 import {
   coachPictureFor,
+  linkAthleteToCoach,
   redeemInviteCode,
   resolveInviteCode,
   revokeCoachAccess,
@@ -548,5 +549,97 @@ describe("reading links fresh", () => {
     await redeemInviteCode(tables, DB, ATHLETE, CODE);
     expect(await redeemInviteCode(tables, DB, ATHLETE, "SNB-OTHER")).toMatchObject({ status: "other-coach", coachId: COACH });
     expect(links).toHaveLength(1);
+  });
+});
+
+describe("linking an athlete to a coach already decided on (access codes)", () => {
+  it("does what redeeming that coach's invite code does, to the byte", async () => {
+    // The extraction's contract: the invite path and this one reach the same
+    // writes in the same order and the same membership.
+    const viaInvite = harness();
+    const viaLink = harness();
+    const redeemed = await redeemInviteCode(viaInvite.tables, DB, ATHLETE, CODE);
+    const linked = await linkAthleteToCoach(viaLink.tables, DB, ATHLETE, COACH);
+
+    expect(linked).toEqual(redeemed);
+    expect(viaLink.writes).toEqual(
+      viaInvite.writes.map((w) => ({ ...w, rowId: expect.any(String), data: { ...w.data, linked_at: expect.any(String) } })),
+    );
+    expect(viaLink.members).toEqual(viaInvite.members);
+  });
+
+  it("records the row first and the circle membership second", async () => {
+    const order: string[] = [];
+    const { tables, members } = harness();
+    const realCreate = tables.writer.createRow;
+    tables.writer.createRow = async (p) => {
+      order.push("row");
+      return realCreate(p);
+    };
+    const realMember = tables.teams.createMembership;
+    tables.teams.createMembership = async (p) => {
+      order.push("membership");
+      return realMember(p);
+    };
+
+    expect(await linkAthleteToCoach(tables, DB, ATHLETE, COACH)).toEqual({
+      status: "linked",
+      coachId: COACH,
+      coachName: "Ruairi Deane",
+      reactivated: false,
+    });
+    expect(order[0]).toBe("row");
+    expect(members[circle]).toContain(COACH);
+  });
+
+  it("reports linked-not-visible when the row landed and the access did not", async () => {
+    const { tables, links } = harness({ teamsThrowOnAdd: true });
+    expect(await linkAthleteToCoach(tables, DB, ATHLETE, COACH)).toMatchObject({
+      status: "linked-not-visible",
+      coachId: COACH,
+    });
+    expect(links).toHaveLength(1);
+  });
+
+  it("refuses a coach linking to themselves, and a second coach", async () => {
+    const own = harness();
+    expect(await linkAthleteToCoach(own.tables, DB, COACH, COACH)).toEqual({ status: "self" });
+    expect(own.writes).toEqual([]);
+
+    const taken = harness({ links: [{ $id: "row_1", coach_id: OTHER, athlete_id: ATHLETE, status: "active" }] });
+    expect(await linkAthleteToCoach(taken.tables, DB, ATHLETE, COACH)).toEqual({
+      status: "other-coach",
+      coachId: OTHER,
+      coachName: "Louis Byrne",
+    });
+    expect(taken.writes).toEqual([]);
+  });
+
+  it("is a no-op for the same coach, and reuses a revoked row", async () => {
+    const same = harness({
+      links: [{ $id: "row_1", coach_id: COACH, athlete_id: ATHLETE, status: "active" }],
+      members: { [circle]: [ATHLETE, COACH] },
+    });
+    expect(await linkAthleteToCoach(same.tables, DB, ATHLETE, COACH)).toMatchObject({ status: "already-linked" });
+    expect(same.writes).toEqual([]);
+
+    const revoked = harness({ links: [{ $id: "row_1", coach_id: COACH, athlete_id: ATHLETE, status: "revoked" }] });
+    expect(await linkAthleteToCoach(revoked.tables, DB, ATHLETE, COACH)).toMatchObject({ status: "linked", reactivated: true });
+    expect(revoked.links).toHaveLength(1);
+  });
+
+  it("still links a coach whose name cannot be read, with an empty name", async () => {
+    const { tables } = harness();
+    tables.userName = async () => {
+      throw new Error("users down");
+    };
+    expect(await linkAthleteToCoach(tables, DB, ATHLETE, COACH)).toMatchObject({ status: "linked", coachName: "" });
+  });
+
+  it("refuses to link nobody, or to nobody", async () => {
+    const { tables, writes } = harness();
+    await expect(linkAthleteToCoach(tables, DB, "", COACH)).rejects.toThrow(/athleteId/);
+    await expect(linkAthleteToCoach(tables, DB, ATHLETE, "")).rejects.toThrow(/coachId/);
+    expect(writes).toEqual([]);
   });
 });

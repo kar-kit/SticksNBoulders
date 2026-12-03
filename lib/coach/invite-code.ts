@@ -21,7 +21,14 @@
  *      Order 16 is a single point read instead of a query.
  */
 
-const ALPHABET = "23456789ABCDEFGHJKMNPQRSTVWXYZ";
+/**
+ * Shared with the early-access codes (lib/access/access-code.ts), which are
+ * read aloud and typed back in exactly the same way: one alphabet, one unbiased
+ * byte-to-character rule and one forgiving normaliser, so a fix to any of them
+ * reaches both kinds of code.
+ */
+export const CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTVWXYZ";
+const ALPHABET = CODE_ALPHABET;
 export const INVITE_PREFIX = "SNB-";
 export const INVITE_BODY_LENGTH = 5;
 
@@ -37,7 +44,7 @@ export const INVITE_KEYSPACE = ALPHABET.length ** INVITE_BODY_LENGTH;
 /** Bytes at or above this would bias the low end of the alphabet. Rejected. */
 const UNBIASED_CEILING = Math.floor(256 / ALPHABET.length) * ALPHABET.length;
 
-type RandomBytes = (length: number) => Uint8Array;
+export type RandomBytes = (length: number) => Uint8Array;
 
 const cryptoBytes: RandomBytes = (length) => {
   const bytes = new Uint8Array(length);
@@ -53,17 +60,25 @@ const cryptoBytes: RandomBytes = (length) => {
  * it, and the default is a CSPRNG.
  */
 export function generateInviteCode(random: RandomBytes = cryptoBytes): string {
+  return INVITE_PREFIX + randomCodeBody(INVITE_BODY_LENGTH, random);
+}
+
+/**
+ * `length` characters of the alphabet, drawn without bias. The one place bytes
+ * become code characters.
+ */
+export function randomCodeBody(length: number, random: RandomBytes = cryptoBytes): string {
   let body = "";
-  while (body.length < INVITE_BODY_LENGTH) {
+  while (body.length < length) {
     // Over-asks, because rejected bytes are expected: 16 of every 256 fall
     // above the ceiling.
-    for (const byte of random(INVITE_BODY_LENGTH)) {
+    for (const byte of random(length)) {
       if (byte >= UNBIASED_CEILING) continue;
       body += ALPHABET[byte % ALPHABET.length];
-      if (body.length === INVITE_BODY_LENGTH) break;
+      if (body.length === length) break;
     }
   }
-  return INVITE_PREFIX + body;
+  return body;
 }
 
 /**
@@ -74,22 +89,32 @@ export function generateInviteCode(random: RandomBytes = cryptoBytes): string {
  * error is visible here rather than resolving to somebody else's code.
  */
 export function normaliseInviteCode(typed: string): string | null {
+  const body = normaliseCodeBody(typed, "SNB", INVITE_BODY_LENGTH);
+  return body === null ? null : INVITE_PREFIX + body;
+}
+
+/**
+ * The body of a typed code, or null. `word` is the prefix's letters without
+ * its hyphen ("SNB", "EA").
+ */
+export function normaliseCodeBody(typed: string, word: string, bodyLength: number): string | null {
   const stripped = typed.toUpperCase().replace(/[^A-Z0-9]/g, "");
   // Length first, prefix second. S, N and B are all in the alphabet, so
   // SNB-SNB23 is a code this generator can produce -- and stripping "SNB"
   // unconditionally would turn the bare body somebody typed into "23" and
-  // refuse a perfectly good code.
+  // refuse a perfectly good code. The same holds for any prefix made of
+  // alphabet letters, which every one of ours is.
   const body =
-    stripped.length === INVITE_BODY_LENGTH
+    stripped.length === bodyLength
       ? stripped
-      : stripped.startsWith("SNB")
-        ? stripped.slice(3)
+      : stripped.startsWith(word)
+        ? stripped.slice(word.length)
         : stripped;
-  if (body.length !== INVITE_BODY_LENGTH) return null;
+  if (body.length !== bodyLength) return null;
   for (const character of body) {
     if (!ALPHABET.includes(character)) return null;
   }
-  return INVITE_PREFIX + body;
+  return body;
 }
 
 /** Whether a string is already a well-formed code. */

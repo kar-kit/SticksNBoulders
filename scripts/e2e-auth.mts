@@ -1,8 +1,15 @@
 /**
  * Drives the real sign-in flow in a browser against the live Appwrite.
  *
- *   npm run dev            # in one terminal
- *   npm run e2e:auth       # in another
+ *   NEXT_PUBLIC_ACCESS_CODE_GATE=off npm run dev   # in one terminal
+ *   npm run e2e:auth                               # in another
+ *
+ * It creates its account through the browser's own sign-up form, which is the
+ * form as it was before the early-access gate. The gate is on by default now
+ * and puts a code popup in front of that form, so the dev server must run with
+ * the emergency kill switch (NEXT_PUBLIC_ACCESS_CODE_GATE=off), and the
+ * project's "Limit users" cap must not be lowered to 1. Access-code sign-up is
+ * covered by e2e:access-code.
  *
  * Unit tests prove the form's states with the session module mocked. This
  * proves the session module itself works, which is the half mocking cannot

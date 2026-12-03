@@ -32,6 +32,7 @@ const ANONYMISE_NOTE: Record<string, string> = {
   prescriptions: "template, notes cleared",
   reference_maxes: "another athlete's max; recorder overwritten with the placeholder",
   consents: "kept as evidence, id hashed, permissions emptied",
+  access_codes: "Joey's record of who he let in; the person is replaced with the placeholder, a claimant's label cleared",
 };
 
 const parsed = parseDeleteArgs(process.argv.slice(2));

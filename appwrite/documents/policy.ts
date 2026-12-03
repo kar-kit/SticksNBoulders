@@ -32,6 +32,7 @@ export type ServerTable =
   | "api_tokens"
   | "api_requests"
   | "consents"
+  | "access_codes"
   | ProgramTable;
 
 /** The five tables a program is made of. One policy covers all of them. */
@@ -585,6 +586,29 @@ export function consentPermissions({ userId }: { userId: string }): string[] {
   return [read(user(requireId(userId, "userId")))];
 }
 
+/**
+ * One early-access code (schema v29, docs/access-codes.md).
+ *
+ * Read by NOBODY. Not the coach it names, not the person who claimed it: the
+ * stricter sibling of `invitePermissions`, which lets a coach read their own
+ * code. Here the row is the gate, and a code a session could list is a code it
+ * could spend, so the stamp is empty and the only readers are the signup route
+ * and the tailnet dashboard, both with the API key (which bypasses row
+ * permissions and so needs none stamped).
+ *
+ * Takes no owner on purpose. Every other policy derives its stamp from a
+ * column the row names, which is what makes a stamp checkable against the row
+ * (provenance.ts). An access code's coach_id and claimed_by are data about who
+ * the code is FOR and who SPENT it, not who may read it, and tying a stamp to
+ * either would be the first step towards letting them.
+ *
+ * No update or delete for anyone, for the reason `invite_codes` has none: a row
+ * that decides who may create an account is not something a session edits.
+ */
+export function accessCodePermissions(): string[] {
+  return [];
+}
+
 /** Every policy in one place, so a table can never be added without one. */
 export const POLICIES = {
   profiles: profilePermissions,
@@ -605,6 +629,7 @@ export const POLICIES = {
   api_tokens: apiTokenPermissions,
   api_requests: apiRequestPermissions,
   consents: consentPermissions,
+  access_codes: accessCodePermissions,
   programs: programPermissions,
   program_blocks: programPermissions,
   program_weeks: programPermissions,
@@ -643,5 +668,6 @@ export const SERVER_ONLY_TABLES: readonly ServerTable[] = [
   "api_tokens",
   "api_requests",
   "consents",
+  "access_codes",
   ...PROGRAM_TABLES,
 ];
