@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useSyncExternalStore } from "react";
-import { needsRequired } from "@/lib/legal/consent";
-import { knownConsents, readMyConsents, subscribeConsents } from "@/lib/legal/consent-store";
+import { holds, needsRequired } from "@/lib/legal/consent";
+import { finishHealthSync, knownConsents, readMyConsents, subscribeConsents } from "@/lib/legal/consent-store";
 import { TermsStep } from "./terms-step";
 
 /**
@@ -53,6 +53,19 @@ export default function ConsentGate({ userId }: { userId: string }) {
     // this) or the next app open asks again.
     void readMyConsents(userId).catch(() => {});
   }, [online, state, userId]);
+
+  // B1 (docs/health-consent-gate.md): an account that does not hold the health
+  // consent may still have bodyweight, notes or video stored from before the
+  // gate. The first time it is opened online with the flag on, ask the server
+  // to take them out of the coach's view. Once per page load, and silent: the
+  // server decides from the consent table, so this can only ever hide.
+  const reconciled = useRef(false);
+  const heldNow = state ? holds(state, "health") : null;
+  useEffect(() => {
+    if (!online || heldNow !== false || reconciled.current) return;
+    reconciled.current = true;
+    void finishHealthSync().catch(() => {});
+  }, [online, heldNow]);
 
   const blocking = online && state !== null && needsRequired(state);
   if (!blocking) return null;

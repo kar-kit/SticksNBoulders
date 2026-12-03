@@ -62,6 +62,19 @@ export const CLIP_REFERENCES: readonly ClipReferenceSpec[] = [
     fileIdOf: (data) => proxyIdFor(data.video_file_id),
     optional: true,
   },
+  // Schema v30 (B1). A clip held back from the coach is moved off its set into
+  // `health_holds`, so the set no longer names it. It is still the athlete's
+  // clip, kept on purpose until consent is given again, and the sweep must
+  // count the hold as a reference or it would delete every held clip.
+  { tableId: "health_holds", column: "video_file_id", bucketId: "set_videos" },
+  { tableId: "health_holds", column: "video_poster_id", bucketId: "set_video_posters" },
+  {
+    tableId: "health_holds",
+    column: "video_proxy_id",
+    bucketId: "set_video_proxies",
+    fileIdOf: (data) => proxyIdFor(data.video_file_id),
+    optional: true,
+  },
 ];
 
 /**

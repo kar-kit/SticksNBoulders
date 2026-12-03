@@ -31,6 +31,7 @@ describe("schema shape", () => {
       "comment_reactions",
       "consents",
       "exercises",
+      "health_holds",
       "invite_codes",
       "prescriptions",
       "profiles",
@@ -195,9 +196,9 @@ describe("invite codes", () => {
 describe("access codes (v29)", () => {
   const column = (key: string) => table("access_codes").columns.find((c) => c.key === key);
 
-  it("is schema version 29 and the last table appended, so applying it rewrites no existing row", () => {
-    expect(schema.version).toBe(29);
-    expect(schema.tables.at(-1)?.id).toBe("access_codes");
+  it("is schema version 29 and the table before v30's, so applying it rewrites no existing row", () => {
+    expect(schema.version).toBeGreaterThanOrEqual(29);
+    expect(schema.tables.at(-2)?.id).toBe("access_codes");
   });
 
   it("holds exactly the columns the claim and the dashboard read, and none for the code", () => {
@@ -786,7 +787,7 @@ describe("push subscriptions (v25, F27)", () => {
     expect(schema.version).toBeGreaterThanOrEqual(25);
     const ids = schema.tables.map((t) => t.id);
     // Everything before it predates v25; only later versions come after.
-    expect(ids.slice(ids.indexOf("push_subscriptions") + 1)).toEqual(["api_tokens", "api_requests", "sick_days", "consents", "access_codes"]);
+    expect(ids.slice(ids.indexOf("push_subscriptions") + 1)).toEqual(["api_tokens", "api_requests", "sick_days", "consents", "access_codes", "health_holds"]);
   });
 
   it("carries the owner, the endpoint and its hash, both keys, a label, the two switches and two times", () => {
@@ -878,7 +879,7 @@ describe("sick days (v27, F31)", () => {
     expect(schema.version).toBeGreaterThanOrEqual(27);
     const ids = schema.tables.map((t) => t.id);
     // Only later versions come after it.
-    expect(ids.slice(ids.indexOf("sick_days") + 1)).toEqual(["consents", "access_codes"]);
+    expect(ids.slice(ids.indexOf("sick_days") + 1)).toEqual(["consents", "access_codes", "health_holds"]);
   });
 
   it("carries the athlete, a run of days, an optional note, a time and an idempotency key", () => {
@@ -922,8 +923,8 @@ describe("consents (v28, GDPR)", () => {
   it("is v28, one new table appended after v27's, so applying it rewrites no existing row", () => {
     expect(schema.version).toBeGreaterThanOrEqual(28);
     const ids = schema.tables.map((t) => t.id);
-    // Only v29 (access_codes) comes after it.
-    expect(ids.slice(ids.indexOf("consents") + 1)).toEqual(["access_codes"]);
+    // Only v29 (access_codes) and v30 (health_holds) come after it.
+    expect(ids.slice(ids.indexOf("consents") + 1)).toEqual(["access_codes", "health_holds"]);
   });
 
   it("carries who, what, which wording, yes or no, which screen, and the server's time", () => {

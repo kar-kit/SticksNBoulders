@@ -96,6 +96,9 @@ export function erasureRules(consents: ConsentErasure): Readonly<Record<string, 
     api_requests: { owner_id: "delete" },
     sick_days: { athlete_id: "delete" },
     consents: { user_id: consents === "minimise" ? "anonymise" : "delete" },
+    // v30: the athlete's own held notes and clip pointers. Their data, so it
+    // goes with them; nobody else's row names them.
+    health_holds: { athlete_id: "delete" },
   };
 }
 
@@ -121,6 +124,9 @@ export function consentSubjectId(userId: string): string {
  * athletes stay listed for the operator until the very end.
  */
 export const ERASE_ORDER: readonly string[] = [
+  // Before the sets and sessions whose values it holds, so a stopped run never
+  // leaves a hold pointing at nothing the operator can still see.
+  "health_holds",
   "comment_reactions",
   "set_comments",
   "thread_reads",

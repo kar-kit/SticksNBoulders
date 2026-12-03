@@ -397,6 +397,7 @@ describe("policy hygiene", () => {
       "comment_reactions",
       "consents",
       "exercises",
+      "health_holds",
       "invite_codes",
       "prescriptions",
       "profiles",

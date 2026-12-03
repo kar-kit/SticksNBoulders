@@ -66,23 +66,65 @@ export class ConsentSaveError extends Error {
   }
 }
 
-/**
- * Records `changes` and returns the state the server now holds. Throws
- * ConsentSaveError on a refusal and whatever fetch throws when offline: the
- * screens show both as "couldn't save" and keep the person where they are.
- */
-export async function saveConsents(userId: string, source: ConsentSource, changes: ConsentChange[]): Promise<ConsentState> {
+/** What the server did about health data on a consent change (docs/health-consent-gate.md). */
+export interface HealthSyncSummary {
+  direction: "withhold" | "restore";
+  /** False when more is left to do; call `finishHealthSync`. */
+  complete: boolean;
+}
+
+async function post(path: string, body?: unknown): Promise<{ response: Response; json: Record<string, unknown> }> {
   const { account } = browserAppwrite();
   const { jwt } = await account.createJWT();
-  const response = await fetch("/api/consent", {
+  const response = await fetch(path, {
     method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${jwt}` },
-    body: JSON.stringify({ source, consents: changes }),
+    headers: { ...(body === undefined ? {} : { "content-type": "application/json" }), authorization: `Bearer ${jwt}` },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
-  const body = (await response.json().catch(() => ({}))) as { state?: ConsentState; reason?: string };
+  return { response, json: (await response.json().catch(() => ({}))) as Record<string, unknown> };
+}
+
+/**
+ * Records `changes` and returns the state the server now holds, with what the
+ * server did about health data when the change was to the health consent.
+ * Throws ConsentSaveError on a refusal and whatever fetch throws when offline:
+ * the screens show both as "couldn't save" and keep the person where they are.
+ */
+export async function saveConsentsWithSync(
+  userId: string,
+  source: ConsentSource,
+  changes: ConsentChange[],
+): Promise<{ state: ConsentState; sync: HealthSyncSummary | null }> {
+  const { response, json } = await post("/api/consent", { source, consents: changes });
+  const body = json as { state?: ConsentState; reason?: string; sync?: HealthSyncSummary };
   if (!response.ok || !body.state) throw new ConsentSaveError(response.status, body.reason ?? null);
   remember(userId, body.state);
-  return body.state;
+  return { state: body.state, sync: body.sync ?? null };
+}
+
+export async function saveConsents(userId: string, source: ConsentSource, changes: ConsentChange[]): Promise<ConsentState> {
+  return (await saveConsentsWithSync(userId, source, changes)).state;
+}
+
+/** One pass of POST /api/consent/sync. Null when it could not be reached or the server refused. */
+export async function syncHealthOnce(): Promise<HealthSyncSummary | null> {
+  try {
+    const { response, json } = await post("/api/consent/sync");
+    const sync = (json as { sync?: HealthSyncSummary }).sync;
+    return response.ok && sync ? sync : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Calls the sync until it says it is complete, up to `passes` times. True when it finished. */
+export async function finishHealthSync(passes = 10): Promise<boolean> {
+  for (let i = 0; i < passes; i += 1) {
+    const sync = await syncHealthOnce();
+    if (!sync) return false;
+    if (sync.complete) return true;
+  }
+  return false;
 }
 
 /** For tests: forget everything this page load has learned. */

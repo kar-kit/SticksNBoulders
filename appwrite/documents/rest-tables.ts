@@ -57,10 +57,22 @@ export function restTables(config: RestConfig) {
     new Error(`${what}: ${response.status} ${(await response.text()).slice(0, 200)}`);
 
   const writer: RowWriter = {
-    async createRow() {
-      // Nothing a Function does with this creates a row. Refusing beats a
-      // half-tested path that does.
-      throw new Error("rest-tables: createRow is not supported");
+    // B1 (docs/health-consent-gate.md): validate-row holds a row's health
+    // values in `health_holds`, which only the server may create. Every other
+    // Function still never creates a row, and the table below is the one it is
+    // used for.
+    async createRow({ tableId, rowId, data, permissions }) {
+      const response = await f(rows(tableId), {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ rowId, data, ...(permissions ? { permissions } : {}) }),
+      });
+      if (!response.ok) {
+        // A row that is already there: the caller reads it as the conflict it is.
+        const failure = await fail(`create ${tableId}/${rowId}`, response);
+        throw Object.assign(failure, { code: response.status });
+      }
+      return (await response.json()) as { $id: string } & Record<string, unknown>;
     },
     async updateRow({ tableId, rowId, data, permissions }) {
       const response = await f(`${rows(tableId)}/${enc(rowId)}`, {
@@ -92,6 +104,26 @@ export function restTables(config: RestConfig) {
       if (response.ok) return (await response.json()) as Row;
       if (await isNotFound(response)) return null;
       throw await fail(`get ${tableId}/${rowId}`, response);
+    },
+    /** Re-stamps a file's permissions. "missing" is a file that is not there. */
+    async setFilePermissions(bucketId: string, fileId: string, permissions: string[]): Promise<"ok" | "missing"> {
+      const response = await f(`${config.endpoint}/storage/buckets/${enc(bucketId)}/files/${enc(fileId)}`, {
+        method: "PUT",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ permissions }),
+      });
+      if (response.ok) return "ok";
+      if (await isNotFound(response)) return "missing";
+      throw await fail(`stamp ${bucketId}/${fileId}`, response);
+    },
+    /** Deletes a file. Gone already is gone: two executions for one event both try. */
+    async deleteFile(bucketId: string, fileId: string): Promise<void> {
+      const response = await f(`${config.endpoint}/storage/buckets/${enc(bucketId)}/files/${enc(fileId)}`, {
+        method: "DELETE",
+        headers,
+      });
+      if (response.ok || (await isNotFound(response))) return;
+      throw await fail(`delete ${bucketId}/${fileId}`, response);
     },
     async fileCreatedAt(bucketId: string, fileId: string): Promise<string | null> {
       const response = await f(`${config.endpoint}/storage/buckets/${enc(bucketId)}/files/${enc(fileId)}`, {

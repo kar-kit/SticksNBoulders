@@ -32,6 +32,17 @@ interface ConsentServer {
   reads: number;
   posts: Array<{ source: string; consents: ConsentChange[] }>;
   clock: number;
+  /**
+   * B1: what the server's health sync answers. Null (the default) means the
+   * route answers as it did before B1, with no `sync` in the body. Each entry
+   * is used once, in order, by POST /api/consent (when health changes) and
+   * POST /api/consent/sync; the last repeats.
+   */
+  syncScript: Array<{ direction: "withhold" | "restore"; complete: boolean } | "fail"> | null;
+  /** Calls to POST /api/consent/sync. */
+  syncCalls: number;
+  /** Rows the athlete's browser wrote (B1's gate wraps these). */
+  rowWrites: Array<{ op: "create" | "update" | "delete"; tableId: string; data?: Record<string, unknown> }>;
 }
 
 /**
@@ -51,6 +62,9 @@ export const consentServer: ConsentServer = (holder.__snbConsentServer ??= {
   reads: 0,
   posts: [] as Array<{ source: string; consents: ConsentChange[] }>,
   clock: Date.parse("2026-11-28T09:00:00.000Z"),
+  syncScript: null as ConsentServer["syncScript"],
+  syncCalls: 0,
+  rowWrites: [] as ConsentServer["rowWrites"],
 });
 
 export function resetConsentServer(): void {
@@ -61,7 +75,18 @@ export function resetConsentServer(): void {
   consentServer.reads = 0;
   consentServer.posts = [];
   consentServer.clock = Date.parse("2026-11-28T09:00:00.000Z");
+  consentServer.syncScript = null;
+  consentServer.syncCalls = 0;
+  consentServer.rowWrites = [];
+  syncStep = 0;
 }
+
+let syncStep = 0;
+const nextSync = () => {
+  const script = consentServer.syncScript;
+  if (!script || script.length === 0) return null;
+  return script[Math.min(syncStep++, script.length - 1)];
+};
 
 /** Seeds a row as if it had been written earlier. */
 export function seedConsent(row: Partial<FakeRow> & Pick<FakeRow, "user_id" | "kind" | "version">): void {
@@ -98,6 +123,18 @@ export const fakeBrowserClient = {
       },
     },
     tables: {
+      createRow: async ({ tableId, rowId, data }: { tableId: string; rowId: string; data: Record<string, unknown> }) => {
+        consentServer.rowWrites.push({ op: "create", tableId, data });
+        return { $id: rowId };
+      },
+      updateRow: async ({ tableId, rowId, data }: { tableId: string; rowId: string; data?: Record<string, unknown> }) => {
+        consentServer.rowWrites.push({ op: "update", tableId, data });
+        return { $id: rowId };
+      },
+      deleteRow: async ({ tableId }: { tableId: string }) => {
+        consentServer.rowWrites.push({ op: "delete", tableId });
+        return {};
+      },
       listRows: async ({ tableId, queries = [] }: { tableId: string; queries?: string[] }) => {
         if (!consentServer.reachable) unreachable();
         if (tableId !== "consents") return { total: 0, rows: [] };
@@ -114,6 +151,12 @@ export const fakeBrowserClient = {
 /** Install as `globalThis.fetch`. Answers POST /api/consent for user "u1" only. */
 export const fakeFetch = async (url: string, init?: RequestInit): Promise<Response> => {
   if (!consentServer.reachable) unreachable();
+  if (url === "/api/consent/sync" && init?.method === "POST") {
+    consentServer.syncCalls += 1;
+    const step = nextSync();
+    if (step === "fail" || step === null) return new Response(JSON.stringify({ error: "failed" }), { status: 500 });
+    return new Response(JSON.stringify({ status: "ok", sync: step }), { status: 200 });
+  }
   if (url !== "/api/consent" || init?.method !== "POST") return new Response("{}", { status: 404 });
   if (consentServer.refuse) {
     return new Response(JSON.stringify({ error: "invalid", reason: consentServer.refuse.reason }), { status: consentServer.refuse.status });
@@ -136,5 +179,8 @@ export const fakeFetch = async (url: string, init?: RequestInit): Promise<Respon
     written += 1;
   }
   const state = stateFromRows(consentServer.rows.filter((r) => r.user_id === user));
-  return new Response(JSON.stringify({ status: "saved", written, state }), { status: 200 });
+  const healthChanged = written > 0 && body.consents.some((c) => c.kind === "health");
+  const step = healthChanged ? nextSync() : null;
+  const sync = step === null ? undefined : step === "fail" ? { direction: "withhold", complete: false } : step;
+  return new Response(JSON.stringify({ status: "saved", written, state, ...(sync && { sync }) }), { status: 200 });
 };

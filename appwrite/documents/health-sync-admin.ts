@@ -1,0 +1,101 @@
+import { Client, Query, Storage, TablesDB } from "node-appwrite";
+import { consentStateFor, adminConsentTables } from "./consent-admin";
+import type { HealthSyncStore } from "./health-sync";
+import type { Row } from "./provenance";
+
+/**
+ * The withdrawal sync's store, over the admin SDK (docs/health-consent-gate.md).
+ *
+ * Server only: it carries the API key, so it is built by the route handlers
+ * behind POST /api/consent and by the operator script, never by a session.
+ *
+ * Why the set and session pages filter in memory. Appwrite refuses or slows a
+ * filter on a column nothing indexes, and a note is a 500 to 1000 character
+ * string that no index should hold. The athlete id is indexed on both tables
+ * (`idx_athlete_logged`, `idx_athlete_started`), so each page asks for the
+ * athlete's rows in order, after a cursor, and keeps the ones that carry a
+ * value. A cleared row simply stops matching on the next read.
+ */
+
+/** Appwrite's own ceiling on one page of a list. */
+const FETCH = 100;
+/** Pages read to find `limit` matching rows. 400 pages is 40,000 rows, far past one athlete's. */
+const MAX_PAGES = 400;
+
+const rowsOf = (page: unknown): Row[] =>
+  (Array.isArray((page as { rows?: unknown }).rows) ? (page as { rows: Row[] }).rows : []) as Row[];
+
+const isMissing = (error: unknown) => (error as { code?: unknown } | null)?.code === 404;
+
+export function adminHealthSyncStore(
+  client: Client,
+  config: { databaseId: string },
+  clock: { newId: () => string; now: () => Date } = { newId: () => "", now: () => new Date() },
+): HealthSyncStore {
+  const db = new TablesDB(client);
+  const storage = new Storage(client);
+  const consentTables = adminConsentTables(client);
+  const { databaseId } = config;
+
+  /** The athlete's rows in `tableId`, after `after`, keeping those `keep` accepts, up to `limit`. */
+  async function scan(
+    tableId: string,
+    athleteId: string,
+    after: string | null,
+    limit: number,
+    keep: (row: Row) => boolean,
+    order: "asc" | "desc" = "asc",
+  ): Promise<Row[]> {
+    const out: Row[] = [];
+    let cursor = after;
+    for (let pages = 0; pages < MAX_PAGES && out.length < limit; pages += 1) {
+      const queries = [
+        Query.equal("athlete_id", athleteId),
+        order === "asc" ? Query.orderAsc("$id") : Query.orderDesc("$id"),
+        Query.limit(FETCH),
+        ...(cursor ? [Query.cursorAfter(cursor)] : []),
+      ];
+      const page = rowsOf(await db.listRows({ databaseId, tableId, queries }));
+      for (const row of page) {
+        // Belt and braces over the query: only this athlete's rows.
+        if (row.athlete_id === athleteId && keep(row)) out.push(row);
+        if (out.length >= limit) break;
+      }
+      if (page.length < FETCH) break;
+      cursor = String(page[page.length - 1].$id);
+    }
+    return out;
+  }
+
+  const hasValue = (row: Row, columns: readonly string[]) =>
+    columns.some((column) => typeof row[column] === "string" && (row[column] as string).trim() !== "");
+
+  return {
+    consentState: (athleteId) => consentStateFor(consentTables, databaseId, athleteId),
+    bodyweightPage: (athleteId, after, limit) => scan("bodyweight_entries", athleteId, after, limit, () => true),
+    setsPage: (athleteId, after, limit) =>
+      scan("sets", athleteId, after, limit, (row) => hasValue(row, ["notes", "video_file_id"])),
+    sessionsPage: (athleteId, after, limit) =>
+      scan("sessions", athleteId, after, limit, (row) => hasValue(row, ["notes"])),
+    holdsPage: (athleteId, after, limit) => scan("health_holds", athleteId, after, limit, () => true),
+    async getRow(tableId, rowId) {
+      try {
+        return (await db.getRow({ databaseId, tableId, rowId })) as unknown as Row;
+      } catch (error) {
+        if (isMissing(error)) return null;
+        throw error;
+      }
+    },
+    async setFilePermissions(bucketId, fileId, permissions) {
+      try {
+        await storage.updateFile({ bucketId, fileId, permissions });
+        return "ok";
+      } catch (error) {
+        // A poster or proxy that was never made, or a clip already removed.
+        if (isMissing(error)) return "missing";
+        throw error;
+      }
+    },
+    deps: { writer: consentTables.writer, databaseId, newId: clock.newId, now: clock.now },
+  };
+}

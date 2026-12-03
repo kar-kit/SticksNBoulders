@@ -21,6 +21,7 @@
     "backup:prune-offsite": "tsx scripts/prune-offsite.mts",
     "dsar:export": "tsx --env-file-if-exists=.env.local --env-file-if-exists=.local.env scripts/dsar-export.mts",
     "dsar:delete": "tsx --env-file-if-exists=.env.local --env-file-if-exists=.local.env scripts/delete-account.mts",
+    "health:sync": "tsx --env-file-if-exists=.env.local --env-file-if-exists=.local.env scripts/health-sync.mts",
     "clips:sweep": "tsx --env-file-if-exists=.env.local --env-file-if-exists=.local.env scripts/sweep-orphan-clips.mts",
     "clips:posters": "tsx --env-file-if-exists=.env.local --env-file-if-exists=.local.env scripts/backfill-clip-posters.mts",
     "clips:proxies": "tsx --env-file-if-exists=.env.local --env-file-if-exists=.local.env scripts/make-clip-proxies.mts",
@@ -75,6 +76,7 @@
     "e2e:sick": "tsx --env-file-if-exists=.env.local --env-file-if-exists=.local.env scripts/e2e-run.mts scripts/e2e-sick.mts",
     "e2e:api": "tsx --env-file-if-exists=.env.local --env-file-if-exists=.local.env scripts/e2e-run.mts scripts/e2e-api.mts",
     "e2e:consent": "tsx --env-file-if-exists=.env.local --env-file-if-exists=.local.env scripts/e2e-run.mts scripts/e2e-consent.mts",
+    "e2e:health-gate": "tsx --env-file-if-exists=.env.local --env-file-if-exists=.local.env scripts/e2e-run.mts scripts/e2e-health-gate.mts",
     "e2e:access-code": "tsx --env-file-if-exists=.env.local --env-file-if-exists=.local.env scripts/e2e-run.mts scripts/e2e-access-code.mts",
     "perf:coach-editor": "tsx --env-file-if-exists=.env.local --env-file-if-exists=.local.env scripts/e2e-run.mts scripts/perf-coach-editor.mts"
   },

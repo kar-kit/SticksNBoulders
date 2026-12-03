@@ -1,4 +1,6 @@
 import { cascadeFor, verdictFor, type Cascade, type Row } from "../../../appwrite/documents/provenance";
+import { enforceFile, enforceRow, gateOn, restPort } from "../../../appwrite/documents/health-gate-fn";
+import { restTables } from "../../../appwrite/documents/rest-tables";
 
 /**
  * validate-row: the server half of the 27 Sep 2026 forgery fix.
@@ -75,6 +77,21 @@ export default async function main({ req, res, log, error }: Context) {
   const rowId = str(row.$id);
   const event = req.headers["x-appwrite-event"] ?? "";
 
+  // B1 (docs/health-consent-gate.md): a clip or poster uploaded. Only with
+  // HEALTH_CONSENT_GATE=on; off, which is the deployed default, a file event
+  // is skipped exactly as it was before the Function subscribed to them.
+  const fileBucket = /^buckets\.([^.]+)\.files\./.exec(event)?.[1];
+  if (fileBucket) {
+    if (!gateOn(process.env) || !event.endsWith(".create")) {
+      return res.json({ action: "skip", reason: "not a row event the validator acts on" });
+    }
+    const health = await healthPort(req, row, log, error);
+    if (!health) return res.json({ action: "skip", reason: "health gate: not configured" });
+    const outcome = await enforceFile(health, fileBucket, row);
+    log(`health gate ${fileBucket}/${rowId}: ${outcome.action} -- ${outcome.reason}`);
+    return res.json({ ...outcome, bucketId: fileBucket, rowId }, outcome.done === false ? 500 : 200);
+  }
+
   if (event.endsWith(".delete")) {
     return cascade({ res, log, error }, tableId, databaseId, rowId, cascadeFor(tableId, row), req.headers["x-appwrite-key"] || "");
   }
@@ -84,6 +101,17 @@ export default async function main({ req, res, log, error }: Context) {
 
   if (verdict.action !== "delete") {
     log(summary);
+    // B1: only a row its owner really wrote reaches the consent check, and
+    // only with HEALTH_CONSENT_GATE=on. Off, this is the answer it always was.
+    if (verdict.action === "keep" && gateOn(process.env)) {
+      const health = await healthPort(req, row, log, error);
+      if (health) {
+        const outcome = await enforceRow(health, tableId, row, event.split(".").pop() ?? "");
+        log(`health gate ${tableId}/${rowId}: ${outcome.action} -- ${outcome.reason}`);
+        if (outcome.done === false) return res.json({ ...verdict, tableId, rowId, health: outcome }, 500);
+        if (outcome.done) return res.json({ ...verdict, tableId, rowId, health: outcome });
+      }
+    }
     return res.json({ ...verdict, tableId, rowId });
   }
 
@@ -120,6 +148,22 @@ export default async function main({ req, res, log, error }: Context) {
   }
   error(`delete failed ${response.status} for ${summary}: ${body.slice(0, 300)}`);
   return res.json({ ...verdict, tableId, rowId, deleted: false }, 500);
+}
+
+function healthPort(req: Context["req"], row: Row, log: Context["log"], error: Context["error"]) {
+  const endpoint = process.env.APPWRITE_ENDPOINT || process.env.APPWRITE_FUNCTION_API_ENDPOINT || "";
+  const project = process.env.APPWRITE_FUNCTION_PROJECT_ID || "";
+  const key = req.headers["x-appwrite-key"] || "";
+  const databaseId = str(row.$databaseId) || process.env.APPWRITE_DATABASE_ID || "sticksnboulders";
+  if (!endpoint || !project || !key) {
+    error("health gate: missing endpoint/project/key; skipping");
+    return null;
+  }
+  if (process.env.VALIDATOR_DRY_RUN === "true") {
+    log("health gate: DRY RUN, nothing will be changed");
+    return null;
+  }
+  return restPort(restTables({ endpoint, project, key, databaseId }), databaseId);
 }
 
 /** Most reactions one comment can carry: one per person in the circle. A page is plenty. */

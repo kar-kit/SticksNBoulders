@@ -20,7 +20,10 @@ import { dedupeSdkWarnings } from "../appwrite/dedupe-sdk-warning";
 import { circleTeamId, CIRCLE_ROLES } from "../appwrite/documents/circle";
 import {
   accessCodePermissions,
+  bodyweightPermissions,
   consentPermissions,
+  healthHoldPermissions,
+  withheldBodyweightPermissions,
   exercisePermissions,
   invitePermissions,
   linkPermissions,
@@ -257,6 +260,42 @@ check(
   (await ruairiDb.listRows({ databaseId: db, tableId: "consents" })).total === 0,
 );
 
+// v30 (B1, docs/health-consent-gate.md): a note held back from the coach, and
+// a weigh-in withheld from the circle. The second is the premise the whole
+// gate rests on: that re-stamping a row takes it out of a coach's reach even
+// when the coach asks Appwrite directly.
+console.log("\nHealth holds and withheld weigh-ins (v30)");
+const joeyHold = await adminDb.createRow<Models.DefaultRow>({
+  databaseId: db, tableId: "health_holds", rowId: `probe${stamp}`.slice(0, 36),
+  data: { athlete_id: joey.$id, source_table: "sets", source_id: `probe${stamp}`.slice(0, 36), notes: "Probe held note", held_at: new Date().toISOString() },
+  permissions: healthHoldPermissions({ athleteId: joey.$id }),
+});
+check("Joey reads his own held note", await canRead(joeyDb, "health_holds", joeyHold.$id));
+check("his coach cannot, though he is linked", !(await canRead(ruairiDb, "health_holds", joeyHold.$id)));
+check("nor can Sam", !(await canRead(samDb, "health_holds", joeyHold.$id)));
+check("and nobody can list the table to find it", (await ruairiDb.listRows({ databaseId: db, tableId: "health_holds" })).total === 0);
+const weighIn = await adminDb.createRow<Models.DefaultRow>({
+  databaseId: db, tableId: "bodyweight_entries", rowId: `${joey.$id}_20990101`.slice(0, 36),
+  data: { athlete_id: joey.$id, weight_kg: 90, measured_on: "2099-01-01", recorded_at: new Date().toISOString() },
+  permissions: bodyweightPermissions({ athleteId: joey.$id }),
+});
+check("before withholding, Ruairi reads Joey's weigh-in through the circle", await canRead(ruairiDb, "bodyweight_entries", weighIn.$id));
+await adminDb.updateRow<Models.DefaultRow>({
+  databaseId: db, tableId: "bodyweight_entries", rowId: weighIn.$id,
+  permissions: withheldBodyweightPermissions({ athleteId: joey.$id }),
+});
+check("after withholding, Ruairi cannot, asking Appwrite directly", !(await canRead(ruairiDb, "bodyweight_entries", weighIn.$id)));
+check("Joey still reads it", await canRead(joeyDb, "bodyweight_entries", weighIn.$id));
+check(
+  "and Ruairi's list of Joey's weigh-ins no longer holds it",
+  (await ruairiDb.listRows({ databaseId: db, tableId: "bodyweight_entries", queries: [Query.equal("athlete_id", joey.$id)] })).rows.every((r) => r.$id !== weighIn.$id),
+);
+await adminDb.updateRow<Models.DefaultRow>({
+  databaseId: db, tableId: "bodyweight_entries", rowId: weighIn.$id,
+  permissions: bodyweightPermissions({ athleteId: joey.$id }),
+});
+check("re-stamped with the full policy, Ruairi reads it again", await canRead(ruairiDb, "bodyweight_entries", weighIn.$id));
+
 console.log("\nSet videos");
 /**
  * Files, not rows. The rest of this probe checks table permissions; a clip is
@@ -413,6 +452,19 @@ await cannot("so Louis cannot plant a withdrawal in Joey's name", () =>
     permissions: exercisePermissions({ athleteId: louis.$id, isGlobal: true }),
   }),
 );
+await cannot("Joey cannot create a hold from the browser, even his own", () =>
+  joeyDb.createRow<Models.DefaultRow>({
+    databaseId: db, tableId: "health_holds", rowId: ID.unique(),
+    data: { athlete_id: joey.$id, source_table: "sets", source_id: ID.unique(), notes: "x", held_at: new Date().toISOString() },
+    permissions: healthHoldPermissions({ athleteId: joey.$id }),
+  }),
+);
+await cannot("nor edit or delete the one that exists", () =>
+  joeyDb.updateRow<Models.DefaultRow>({ databaseId: db, tableId: "health_holds", rowId: joeyHold.$id, data: { notes: "rewritten" } }),
+);
+await cannot("nor can his coach delete Joey's weigh-in, which the circle may read but not write", () =>
+  ruairiDb.deleteRow({ databaseId: db, tableId: "bodyweight_entries", rowId: weighIn.$id }),
+);
 await cannot("nobody can edit a consent in place, Joey included: the table is append-only", () =>
   joeyDb.updateRow<Models.DefaultRow>({
     databaseId: db, tableId: "consents", rowId: joeyConsent.$id, data: { granted: false },
@@ -444,6 +496,8 @@ for (const row of [globalEx, customEx]) {
 }
 await adminDb.deleteRow({ databaseId: db, tableId: "invite_codes", rowId: inviteCode });
 await adminDb.deleteRow({ databaseId: db, tableId: "access_codes", rowId: accessCode });
+await adminDb.deleteRow({ databaseId: db, tableId: "health_holds", rowId: joeyHold.$id });
+await adminDb.deleteRow({ databaseId: db, tableId: "bodyweight_entries", rowId: weighIn.$id });
 for (const row of [coachMax, athleteMax]) {
   await adminDb.deleteRow({ databaseId: db, tableId: "reference_maxes", rowId: row.$id });
 }

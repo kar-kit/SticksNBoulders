@@ -23,6 +23,15 @@ export interface NotifyReader {
 export interface DispatchDeps extends DeliverDeps {
   reader: NotifyReader;
   now: () => Date;
+  /**
+   * B1 (docs/health-consent-gate.md): whether the athlete holds the health
+   * consent. Given only while HEALTH_CONSENT_GATE is on. A clip is health
+   * data, so a clip notification for an athlete without it is not sent: the
+   * coach cannot see the clip, and a lock screen must not say it exists.
+   * Null (could not be read) sends, as before: a missed notification is a
+   * shrug, but this is not the place to decide what a coach may know.
+   */
+  healthConsent?: (athleteId: string) => Promise<boolean | null>;
 }
 
 export type DispatchResult =
@@ -39,6 +48,10 @@ const str = (row: Row | null, key: string): string | null =>
 export async function dispatch(deps: DispatchDeps, event: string, row: Row): Promise<DispatchResult> {
   const classified = classifyEvent(event, row);
   if (classified.kind === "skip") return { action: "skip", reason: classified.reason };
+
+  if (classified.kind === "clip" && deps.healthConsent && (await deps.healthConsent(classified.athleteId)) === false) {
+    return { action: "skip", reason: "athlete does not hold the health consent" };
+  }
 
   if (classified.kind === "clip" && classified.needsFreshFile) {
     const createdAt = await deps.reader.fileCreatedAt("set_videos", classified.videoFileId);

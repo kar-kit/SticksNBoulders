@@ -30,6 +30,7 @@ import {
   sickDayPermissions,
   threadReadPermissions,
   videoPermissions,
+  healthHoldPermissions,
 } from "../../appwrite/documents/policy";
 import { FakeStore } from "./fake-store";
 
@@ -124,6 +125,8 @@ export function world(): FakeStore {
   s.addRow("api_tokens", { $id: "tokA", $permissions: apiTokenPermissions({ ownerId: A }), owner_id: A, token_hash: "f".repeat(64), label: "laptop", scope: "read", created_at: "2026-10-01T00:00:00.000Z", expires_at: "2027-01-01T00:00:00.000Z", last_used_at: null, revoked_at: null });
   s.addRow("api_requests", { $id: "reqA", $permissions: apiRequestPermissions({ ownerId: A }), token_id: "tokA", owner_id: A, method: "GET", path: "/api/v1/me", status: 200, at: "2026-10-02T00:00:00.000Z" });
   s.addRow("sick_days", { $id: "sickA", $permissions: sickDayPermissions({ athleteId: A }), athlete_id: A, starts_on: "2026-10-10", ends_on: "2026-10-12", note: "Flu", created_at: "2026-10-10T00:00:00.000Z", client_sick_id: "sick-1" });
+  // v30: a note held back from the coach while A does not hold the health consent.
+  s.addRow("health_holds", { $id: "setA2", $permissions: healthHoldPermissions({ athleteId: A }), athlete_id: A, source_table: "sets", source_id: "setA2", notes: "Left knee twinged on the third rep", held_at: "2026-11-30T00:00:00.000Z" });
   s.addRow("consents", { $id: "conA", $permissions: consentPermissions({ userId: A }), user_id: A, kind: "terms", version: "2026-11-28", granted: true, source: "welcome", accepted_at: "2026-11-28T00:00:00.000Z" });
 
   s.addFile({ $id: "clipA1", bucketId: "set_videos", $permissions: videoPermissions({ athleteId: A }), name: "squat.mov", mimeType: "video/quicktime" }, bytes("clip A1 bytes"));

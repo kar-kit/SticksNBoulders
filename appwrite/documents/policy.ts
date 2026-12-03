@@ -33,6 +33,7 @@ export type ServerTable =
   | "api_requests"
   | "consents"
   | "access_codes"
+  | "health_holds"
   | ProgramTable;
 
 /** The five tables a program is made of. One policy covers all of them. */
@@ -609,6 +610,61 @@ export function accessCodePermissions(): string[] {
   return [];
 }
 
+/**
+ * A weigh-in while its athlete does not hold the health consent (schema v30,
+ * docs/health-consent-gate.md): the athlete's own stamp with the circle's read
+ * taken off, so a coach, including one who skips the app and asks Appwrite
+ * directly, can no longer read it. Everything else about the row is as
+ * `bodyweightPermissions` has it. `update("user:<athlete_id>")` stays, because
+ * it is the proof of authorship (provenance.ts), and the athlete keeps the
+ * delete.
+ *
+ * Applied by the withdrawal sync and by validate-row; undone by the same sync
+ * when consent is held again. Never stamped at create time by the browser:
+ * the browser stamps the full policy, and the server narrows it.
+ */
+export function withheldBodyweightPermissions({ athleteId }: RowOwner): string[] {
+  const id = requireId(athleteId, "athleteId");
+  return [read(user(id)), update(user(id)), del(user(id))];
+}
+
+/**
+ * A clip, poster or proxy while its athlete does not hold the health
+ * consent: the athlete's read and delete, no circle. Storage checks this
+ * stamp on every read, so the coach's player gets a 404 for the file even
+ * with a playback ticket in hand (app/api/clip/[fileId]/route.ts asks
+ * Appwrite as the coach).
+ */
+export function withheldVideoPermissions({ athleteId }: RowOwner): string[] {
+  const id = requireId(athleteId, "athleteId");
+  return [read(user(id)), del(user(id))];
+}
+
+/** Whether a stamp lets the athlete's circle (their coaches) read the row. */
+export function circleCanRead(athleteId: string, permissions: readonly string[]): boolean {
+  return permissions.includes(read(team(circleTeamId(requireId(athleteId, "athleteId")))));
+}
+
+/**
+ * One row of health data held back from the coach (schema v30,
+ * docs/health-consent-gate.md): a set's or a session's note and clip
+ * pointers, moved out of the shared row while the athlete does not hold the
+ * consent.
+ *
+ * Read by its athlete and nobody else, so the athlete keeps what they wrote
+ * and can export it, and a coach never can. Written by nobody from a session,
+ * the athlete included: a row here says "this was moved", and a session that
+ * could create or edit one could move somebody else's note, or put words in
+ * the athlete's mouth when the row is restored. The withdrawal sync writes it
+ * with the API key, behind POST /api/consent.
+ *
+ * Takes the athlete and no coach, on purpose: the coach is exactly who this
+ * table keeps data from.
+ */
+export function healthHoldPermissions({ athleteId }: RowOwner): string[] {
+  return [read(user(requireId(athleteId, "athleteId")))];
+}
+
 /** Every policy in one place, so a table can never be added without one. */
 export const POLICIES = {
   profiles: profilePermissions,
@@ -630,6 +686,7 @@ export const POLICIES = {
   api_requests: apiRequestPermissions,
   consents: consentPermissions,
   access_codes: accessCodePermissions,
+  health_holds: healthHoldPermissions,
   programs: programPermissions,
   program_blocks: programPermissions,
   program_weeks: programPermissions,
@@ -669,5 +726,6 @@ export const SERVER_ONLY_TABLES: readonly ServerTable[] = [
   "api_requests",
   "consents",
   "access_codes",
+  "health_holds",
   ...PROGRAM_TABLES,
 ];
