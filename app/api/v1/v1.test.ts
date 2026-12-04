@@ -1,6 +1,8 @@
 // @vitest-environment node
 import { circleTeamId } from "@/appwrite/documents/circle";
+import { bodyweightRowId } from "@/appwrite/documents";
 import {
+  bodyweightPermissions,
   exercisePermissions,
   profilePermissions,
   programPermissions,
@@ -32,6 +34,7 @@ const sessionsRoute = await import("./sessions/route");
 const sessionRoute = await import("./sessions/[id]/route");
 const programRoute = await import("./program/current/route");
 const maxesRoute = await import("./maxes/route");
+const bodyweightRoute = await import("./bodyweight/route");
 const { TablesDB } = (await import("node-appwrite")) as unknown as { TablesDB: { prototype: { createRow: (...a: unknown[]) => unknown } } };
 
 const JOEY = "joey";
@@ -217,7 +220,7 @@ describe("auth", () => {
   });
 
   it.each(["POST", "PUT", "PATCH", "DELETE"] as const)("405s %s on every endpoint, token or not", async (method) => {
-    const routes = [meRoute, sessionsRoute, programRoute, maxesRoute, sessionRoute] as unknown as Array<Record<string, Handler>>;
+    const routes = [meRoute, sessionsRoute, programRoute, maxesRoute, bodyweightRoute, sessionRoute] as unknown as Array<Record<string, Handler>>;
     for (const route of routes) {
       const bare = await route[method](routeRequest("/api/v1/me", { method }));
       expect(bare.status).toBe(405);
@@ -229,7 +232,7 @@ describe("auth", () => {
       expect(await withToken.json()).toEqual({ error: "method_not_allowed" });
     }
     // Only the calls made with a real token are in the trail, as 405s. Nothing was read.
-    expect(audit().map((r) => [r.method, r.status])).toEqual(Array(5).fill([method, 405]));
+    expect(audit().map((r) => [r.method, r.status])).toEqual(Array(6).fill([method, 405]));
     expect(appwrite.minted).toEqual([]);
   });
 
@@ -453,5 +456,116 @@ describe("GET /api/v1/maxes", () => {
       },
     ]);
     expect(JSON.stringify(body)).not.toContain("300");
+  });
+});
+
+describe("GET /api/v1/bodyweight", () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const daysAgo = (n: number) => new Date(Date.now() - n * DAY).toISOString().slice(0, 10);
+  const weighIn = (athlete: string, on: string, kg: number, extra: Record<string, unknown> = {}): Row => ({
+    $id: bodyweightRowId(athlete, on),
+    athlete_id: athlete,
+    weight_kg: kg,
+    measured_on: on,
+    recorded_at: `${on}T07:00:00.000Z`,
+    $permissions: bodyweightPermissions({ athleteId: athlete }),
+    ...extra,
+  });
+  // Joey: a week at 97.0 to 98.4, three weigh-ins the week before at 99.2 on average, one six weeks back.
+  const JOEYS: Array<[number, number]> = [[0, 97.0], [1, 97.4], [2, 97.2], [3, 97.6], [4, 98.0], [5, 98.2], [6, 98.4], [7, 99.0], [9, 99.4], [12, 99.2], [40, 101.0]];
+  const bodyweight = (qs = "", token = joey.token) => get(bodyweightRoute, `/api/v1/bodyweight${qs}`, token);
+  type Body = {
+    units: string;
+    latest: { measuredOn: string; weightKg: number } | null;
+    trend: { windowDays: number; averageKg: number; averageCount: number; changeKg: number | null } | null;
+    entries: Array<{ id: string; measuredOn: string; weightKg: number; recordedAt: string }>;
+    nextCursor: string | null;
+  };
+
+  beforeEach(() => {
+    seed("bodyweight_entries", [
+      ...JOEYS.map(([ago, kg]) => weighIn(JOEY, daysAgo(ago), kg)),
+      weighIn(OTHER, daysAgo(0), 80),
+      // Forged into Joey's week by a stranger: readable by everyone, without Joey's own stamp.
+      { ...weighIn(JOEY, daysAgo(2), 60), $id: "forged_bw", $permissions: ['read("users")'] },
+    ]);
+  });
+
+  it("lists the owner's weigh-ins newest first, with the latest and the 7-day trend the screen shows, and nobody else's", async () => {
+    const body = (await (await bodyweight()).json()) as Body;
+    expect(body.units).toBe("kg");
+    expect(body.entries.map((e) => [e.measuredOn, e.weightKg])).toEqual(JOEYS.map(([ago, kg]) => [daysAgo(ago), kg]));
+    expect(body.entries[0]).toEqual({
+      id: bodyweightRowId(JOEY, daysAgo(0)),
+      measuredOn: daysAgo(0),
+      weightKg: 97.0,
+      recordedAt: `${daysAgo(0)}T07:00:00.000Z`,
+    });
+    expect(body.latest).toMatchObject({ measuredOn: daysAgo(0), weightKg: 97.0 });
+    // (97.0 + 97.4 + 97.2 + 97.6 + 98.0 + 98.2 + 98.4) / 7 = 97.7; the week before averages 99.2 (99.0, 99.4, 99.2 on days 7, 9, 12).
+    expect(body.trend).toEqual({ windowDays: 7, averageKg: 97.7, averageCount: 7, changeKg: -1.5 });
+    expect(body.nextCursor).toBeNull();
+    const text = JSON.stringify(body);
+    expect(text).not.toContain("forged_bw");
+    expect(text).not.toContain('"weightKg":80');
+  });
+
+  it("filters by day, both ends included, and leaves latest and trend alone", async () => {
+    const body = (await (await bodyweight(`?from=${daysAgo(5)}&to=${daysAgo(3)}`)).json()) as Body;
+    expect(body.entries.map((e) => e.measuredOn)).toEqual([daysAgo(3), daysAgo(4), daysAgo(5)]);
+    expect(body.latest?.measuredOn).toBe(daysAgo(0));
+    expect(body.trend?.averageKg).toBe(97.7);
+  });
+
+  it("pages on a cursor, past rows it drops, and every weigh-in turns up once", async () => {
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    let pages = 0;
+    do {
+      const body = (await (await bodyweight(`?limit=3${cursor ? `&cursor=${cursor}` : ""}`)).json()) as Body;
+      seen.push(...body.entries.map((e) => e.measuredOn));
+      cursor = body.nextCursor;
+      pages += 1;
+    } while (cursor && pages < 10);
+    expect(seen).toEqual(JOEYS.map(([ago]) => daysAgo(ago)));
+  });
+
+  it("is empty, not an error, with no weigh-ins, and drops trend when the last one is older than the window", async () => {
+    appwrite.tables.bodyweight_entries = appwrite.tables.bodyweight_entries.filter((r) => r.measured_on === daysAgo(40) && r.athlete_id === JOEY);
+    const stale = (await (await bodyweight()).json()) as Body;
+    expect(stale.latest).toMatchObject({ measuredOn: daysAgo(40), weightKg: 101.0 });
+    expect(stale.trend).toBeNull();
+    expect(stale.entries).toHaveLength(1);
+
+    appwrite.tables.bodyweight_entries = [];
+    expect(await (await bodyweight()).json()).toMatchObject({ latest: null, trend: null, entries: [], nextCursor: null });
+  });
+
+  it("400s a day that does not exist, a backwards range, a bad limit and a cursor that is not one of the owner's rows", async () => {
+    const bad = async (qs: string) => {
+      const response = await bodyweight(qs);
+      expect(response.status).toBe(400);
+      return ((await response.json()) as { error: string }).error;
+    };
+    expect(await bad("?from=2026-02-30")).toBe("invalid_from");
+    expect(await bad("?to=yesterday")).toBe("invalid_to");
+    expect(await bad(`?from=${daysAgo(0)}&to=${daysAgo(3)}`)).toBe("invalid_range");
+    expect(await bad("?limit=0")).toBe("invalid_limit");
+    expect(await bad("?limit=101")).toBe("invalid_limit");
+    expect(await bad("?limit=ten")).toBe("invalid_limit");
+    expect(await bad("?cursor=nope")).toBe("invalid_cursor");
+    expect(await bad(`?cursor=${bodyweightRowId(OTHER, daysAgo(0))}`)).toBe("invalid_cursor");
+  });
+
+  it("gives a coach's token the coach's own weigh-ins only, though Appwrite would show the athletes'", async () => {
+    const coach = await tokenFor(COACH);
+    const body = (await (await bodyweight("", coach.token)).json()) as Body;
+    expect(body.entries).toEqual([]);
+    expect(body.latest).toBeNull();
+  });
+
+  it("keeps the audit row to the allowed parameters", async () => {
+    await bodyweight("?from=2026-11-01&limit=5&secret=hunter2");
+    expect(audit()[0]).toMatchObject({ path: "/api/v1/bodyweight?from=2026-11-01&limit=5", status: 200 });
   });
 });

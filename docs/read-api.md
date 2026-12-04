@@ -1,7 +1,7 @@
 # Personal read API (F29, schema v26)
 
 Joey's ask, 10 Nov 2026: let Rubble pull his own sessions, program and maxes
-into a chat (Powerlifting HQ attempt selection, say) without pasting numbers
+(and, from 4 Dec 2026, bodyweight) into a chat (Powerlifting HQ attempt selection, say) without pasting numbers
 in. It is also the official way in. Until now Rubble read live data with the
 Appwrite admin key; after this, personal data goes through a scoped, logged,
 revocable token, and the admin key is for ops only (schema, backups, e2e).
@@ -22,10 +22,24 @@ are `{ "error": "<code>" }`.
 | `GET /api/v1/sessions/:id` | `session`: the above plus `notes` and `sets[]`: `order`, `exercise { id, name }`, `setIndex`, `weightKg`, `reps`, `rpe`, `warmup`, `failed`, `notes`, `durationSeconds`, `level`. |
 | `GET /api/v1/program/current` | `program` (or `null`): blocks, weeks, days, and per exercise its `lines[]`, each with `summary` and the resolved `sets[]` (`loadKg`, `reps`, `rpe`, `display`, `unresolved`, `backoff`). |
 | `GET /api/v1/maxes` | `lifts[]`: `exercise`, `training`, `tested`, `bestE1rm` (each `{ valueKg, asOf }` or null) and `preferred { kind, valueKg }`. |
+| `GET /api/v1/bodyweight?from=&to=&limit=&cursor=` | `entries[]` newest first by day: `id`, `measuredOn` (YYYY-MM-DD), `weightKg`, `recordedAt`; `nextCursor`; and, whatever the filters, `latest` (the newest entry or null) and `trend` (`windowDays` 7, `averageKg`, `averageCount`, `changeKg` on the previous 7 days; null when the last weigh-in is older than the window). |
 
 Nothing else: no clip, poster or proxy ids, no comments or reactions, no
-coach notes beyond what My Program shows, no bodyweight, no rollups, no
-draft weeks.
+coach notes beyond what My Program shows, no rollups, no draft weeks.
+
+### Bodyweight
+Added 4 Dec 2026 (Powerlifting HQ ask): read-only, no schema change, same
+token, rate limit and audit trail as the rest. It reads `bodyweight_entries`
+as the token's owner, and only rows the owner wrote (`authenticRows`), so a
+forged weigh-in moves nothing, as in the app. `from` and `to` are days, both
+included; `limit` defaults to 30, max 100; the cursor is a weigh-in's id and
+must be one of the owner's rows. `trend` is the app's own `trend()`
+(`lib/bodyweight/bodyweight.ts`) over the newest 30 weigh-ins: a mean of
+whatever falls in the seven days ending today, `averageCount` saying how
+many that was. [Inference] "Today" is the UTC day, because the server has
+no phone; a weigh-in dated ahead of it anchors the window instead. Between
+00:00 and 01:00 in British Summer Time that is yesterday's date in London,
+which can only move the window by a day.
 
 ### Same numbers as the app
 
@@ -153,7 +167,9 @@ Opening tokens up to every athlete later is deleting the allowlist check in
   404 on someone else's), `app/api/v1/v1.test.ts` (one 401 for every kind of
   bad token, 405 on every endpoint, 429 at 61, the audit row and a failed
   audit write, JWT-only reads, 404-not-403, coach tokens, paging, the program
-  against the app's own helpers in kg and lb, maxes), the Connections screen.
+  against the app's own helpers in kg and lb, maxes, bodyweight: owner only,
+  forged rows, day filters, paging, the trend, bad parameters, a coach's token),
+  the Connections screen.
 - `npm run e2e:api` (scripts/e2e-api.mts), against a running app. Athlete A
   has the fixed id `e2e-api-athlete-a` (`E2E_API_USER_ID` to change it),
   because the server must have A on its allowlist before the run starts:
@@ -164,7 +180,8 @@ Opening tokens up to every athlete later is deleting the allowlist check in
   ```
 
   A's token reads A's sessions, program (75% of 200 kg is 150 kg, no draft
-  week) and maxes, gets 404 on B's session and 405 on a POST, is refused after
+  week), maxes and weigh-ins (97 and 98 kg make a 97.5 kg average of 2, and B's
+  80 kg is not there), gets 404 on B's session and 405 on a POST, is refused after
   revoke; B gets 403 minting; every call made with the token has its row.
 - `npm run appwrite:audit` covers both tables (nobody reads or writes, A
   included) and mints through the route with A on the allowlist for that run.
@@ -212,5 +229,5 @@ Opening tokens up to every athlete later is deleting the allowlist check in
   [Inference] rare: library lifts and the athlete's own cover almost every
   line.
 - Later, not v1: an MCP wrapper, tokens for other athletes (remove the
-  allowlist, add a permission-audit pass), bodyweight and rollups endpoints,
+  allowlist, add a permission-audit pass), a rollups endpoint,
   OAuth for the claude.ai connector, pruning the trail.
