@@ -17,7 +17,8 @@
  * fixture address; anything else stops the run.
  *
  * Proves: A's token reads A's sessions, program and maxes with the numbers
- * the app would show; gets 404 on B's session; is refused after revocation;
+ * the app would show, and A's weigh-ins with the latest and the 7-day average;
+ * gets 404 on B's session; is refused after revocation;
  * B, not on the allowlist, gets 403 minting; and every call made with the
  * token left a row in api_requests. Removes every user and row it made.
  */
@@ -26,8 +27,9 @@ import { createServerClient } from "../appwrite/server-client";
 import { serverAppwriteConfig } from "../appwrite/env";
 import { dedupeSdkWarnings } from "../appwrite/dedupe-sdk-warning";
 import { circleTeamId } from "../appwrite/documents/circle";
-import { normaliseExerciseName } from "../appwrite/documents";
+import { bodyweightRowId, normaliseExerciseName } from "../appwrite/documents";
 import {
+  bodyweightPermissions,
   exercisePermissions,
   profilePermissions,
   programPermissions,
@@ -99,6 +101,13 @@ try {
     await row("sets", `set-e2eapi-${stamp}-${n}`, { session_id: aSession, athlete_id: A.$id, exercise_id: squat, set_index: n, load_kg: load, reps: 5, rpe: 8, is_warmup: false, logged_at: `2026-11-02T18:1${n}:00.000Z`, client_set_id: `set-e2eapi-${stamp}-${n}`, video_file_id: n === 1 ? `e2eapi-clip-${stamp}` : null }, setPermissions({ athleteId: A.$id }));
   }
   await row("reference_maxes", `max-e2eapi-${stamp}`, { athlete_id: A.$id, exercise_id: squat, kind: "training", value_kg: 200, effective_from: "2026-01-01T00:00:00.000Z", recorded_by: C.$id, created_at: now }, referenceMaxPermissions({ athleteId: A.$id }));
+  const today = new Date().toISOString().slice(0, 10);
+  const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const weighIn = (athlete: string, on: string, kg: number) =>
+    row("bodyweight_entries", bodyweightRowId(athlete, on), { athlete_id: athlete, weight_kg: kg, measured_on: on, recorded_at: now }, bodyweightPermissions({ athleteId: athlete }));
+  await weighIn(A.$id, today, 97);
+  await weighIn(A.$id, yesterday, 98);
+  await weighIn(B.$id, today, 80);
   const owner = { coach_id: C.$id, athlete_id: A.$id };
   const stampP = programPermissions({ coachId: C.$id, athleteId: A.$id });
   const program = await row("programs", `pg-e2eapi-${stamp}`, { ...owner, name: "E2E API Block", status: "published", created_at: now, updated_at: now }, stampP);
@@ -148,6 +157,13 @@ try {
   const maxes = await api("/api/v1/maxes", token);
   const lift = ((maxes.body.lifts ?? []) as Array<{ exercise: { id: string }; training: { valueKg: number } | null }>).find((l) => l.exercise.id === squat);
   check("/maxes has the training max", lift?.training?.valueKg === 200, JSON.stringify(lift));
+  const weights = await api("/api/v1/bodyweight", token);
+  const entries = (weights.body.entries ?? []) as Array<{ measuredOn: string; weightKg: number }>;
+  check("/bodyweight lists A's two weigh-ins newest first", weights.status === 200 && JSON.stringify(entries.map((e) => [e.measuredOn, e.weightKg])) === JSON.stringify([[today, 97], [yesterday, 98]]), `${weights.status} ${JSON.stringify(entries)}`);
+  check("with the latest and the 7-day average", (weights.body.latest as { id?: string; measuredOn?: string; weightKg?: number } | null)?.id === bodyweightRowId(A.$id, today) && (weights.body.latest as { weightKg?: number }).weightKg === 97 && (weights.body.trend as { averageKg?: number; averageCount?: number } | null)?.averageKg === 97.5 && (weights.body.trend as { averageCount?: number }).averageCount === 2, JSON.stringify(weights.body));
+  check("and not B's 80 kg", !JSON.stringify(weights.body).includes('"weightKg":80'));
+  check("/bodyweight filters by day", ((await api(`/api/v1/bodyweight?from=${today}&to=${today}`, token)).body.entries as unknown[] | undefined)?.length === 1);
+  check("and 400s a bad day", (await api("/api/v1/bodyweight?from=nope", token)).status === 400);
   check("POST is 405", (await api("/api/v1/me", token, "POST")).status === 405);
 
   console.log("\nRevoking");
