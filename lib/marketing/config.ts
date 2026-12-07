@@ -71,7 +71,7 @@ export const REQUEST_ACCESS_HREF =
  * stopping an unreviewed contract going out under the product's name.
  */
 export const LEGAL_REVIEWED = false;
-export const LEGAL_UPDATED = "28 November 2026";
+export const LEGAL_UPDATED = "3 December 2026";
 
 export const LEGAL = {
   /**

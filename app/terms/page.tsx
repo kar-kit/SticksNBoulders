@@ -25,7 +25,7 @@ export const viewport = publicViewport;
 /**
  * Drafted against what the product does on 2026-11-27. The beta clause is
  * deliberate: a nightly backup now runs (docs/backups.md: 14 days on the
- * server, 30 days offsite), but it exists to restore the service, not as a
+ * server, 30 days on a second copy), but it exists to restore the service, not as a
  * promise to anyone, and there is no billing. So the terms promise neither a
  * backup nor a service level. Do not tighten "we do not guarantee" into one
  * until Joey decides to offer it.
@@ -192,8 +192,9 @@ const SECTIONS: LegalSection[] = [
       <>
         <P>
           You can stop using the service at any time. To delete your account and data, email {mail} and see the Privacy Policy
-          for how long that takes and what is kept. Nightly backups are kept for 14 days on our server and for 30 days on a
-          second machine in Joey&apos;s home, then deleted, so deleted data leaves our backups within 30 days. We can end the service or your access by giving you{" "}
+          for how long that takes and what is kept. Nightly backups are kept for 14 days on our server, and a second copy, on
+          another virtual disk of the same physical server, is kept for 30 days, then deleted, so deleted data leaves our
+          backups within 30 days. We can end the service or your access by giving you{" "}
           <Gap>notice period, for example 30 days</Gap> notice, or immediately if you seriously break these terms.
         </P>
       </>

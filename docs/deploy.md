@@ -64,4 +64,4 @@ Do not set `SNB_BACKUP_DIR` or `SNB_BACKUP_OFFSITE` on Vercel: they belong to th
 
 - No Vercel project exists yet and no domain is chosen.
 - Appwrite Cloud migration (January 2027): when it happens, change the three `NEXT_PUBLIC_*` values and redeploy.
-- Backups still run from the home machine and are not copied off it (Order 5 follow-up).
+- Backups run nightly on forge and are copied to a second copy on atlas, which is on the same physical server as forge's VM. They are not copied anywhere else (docs/backups.md, section 3).

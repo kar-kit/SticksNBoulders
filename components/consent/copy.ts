@@ -26,7 +26,8 @@ export const HEALTH_COPY = {
   heading: "Health information",
   body: "Bodyweight, training notes, injury or pain you write, and video can reveal health information.",
   agree: "I agree to SNB storing and showing it to my linked coach",
-  optional: "Optional. You can change this any time on Me. If you skip it, bodyweight, notes and video stay off.",
+  optional:
+    "Optional. You can change this any time on Me. If you skip it, bodyweight, notes and video stay off. If you turn it off later, your coach stops seeing them and we hold them for 90 days, then delete them.",
   submit: "Continue",
   skip: "Skip for now",
 } as const;
@@ -42,7 +43,8 @@ export const PRIVACY_COPY = {
   documents: "Terms and Privacy Policy",
   age: "18 or over",
   health: "Health information",
-  healthHint: "Bodyweight, notes, injury or pain, and video. Your coach sees them only while this is on.",
+  healthHint:
+    "Bodyweight, notes on sets and sessions, and video. Your coach sees these only while this is on. Sick-day notes and comments on clips are not part of this switch, and your coach still sees them.",
   outdated: "The wording changed since you agreed. Turn it on again to agree to the new version.",
   unavailable: "Couldn’t load your privacy choices. Check your connection.",
   failed: "Couldn’t save that. Check your connection and try again.",

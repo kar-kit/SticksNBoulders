@@ -68,7 +68,7 @@ A reload halfway reads what is recorded and does not ask for it again.
 
 **Me, Privacy** (`components/consent/privacy-settings.tsx`): when the Terms and Privacy Policy were accepted, whether 18+ is confirmed, and a switch for health. Withdrawing is one tap with no confirm (Art. 7(3): as easy as giving it), written as a new row with `source: settings`. A grant to older wording shows the switch off with a line saying so.
 
-**The health switch gates bodyweight, notes and video (B1).** Off, they cannot be added and the coach cannot see any already stored; nothing is deleted. The design, what is and is not gated, and the runbook are in `docs/health-consent-gate.md`. It needs schema v30 and `HEALTH_CONSENT_GATE=on` on the Functions as well as this flag; without them the switch records evidence and does nothing else, as it did before.
+**The health switch gates bodyweight, notes and video (B1).** Off, they cannot be added and the coach cannot see any already stored; nothing is deleted at that moment, it is held for 90 days and then deleted, or sooner if the athlete chooses "Delete what's held now". Sick-day notes and comments on a clip are not part of the switch. The design, what is and is not gated, and the runbook are in `docs/health-consent-gate.md`. It needs schema v30 and `HEALTH_CONSENT_GATE=on` on the Functions as well as this flag; without them the switch records evidence and does nothing else, as it did before.
 
 ## Turning it on (runbook)
 

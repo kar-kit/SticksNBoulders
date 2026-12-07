@@ -27,8 +27,9 @@ npm run appwrite:backup                 # writes .appwrite-backup/<timestamp>/
 npm run appwrite:backup -- --keep 14    # and prunes to the newest 14
 ```
 
-`SNB_BACKUP_DIR` overrides where it writes. `SNB_BACKUP_OFFSITE` copies it
-off the machine afterwards — step 3.
+`SNB_BACKUP_DIR` overrides where it writes. `SNB_BACKUP_OFFSITE` copies it to a
+second location afterwards (step 3). The name is an identifier from before the
+wording was corrected: that copy is not offsite.
 
 Each dump is a directory, and clips live once in `files/` beside them:
 
@@ -156,12 +157,17 @@ A nightly dump, keeping a fortnight. As the user that owns the checkout:
 ```
 
 The script exits non-zero if the dump is short, a clip is still not whole
-after six attempts, the dump fails its own validation, or the offsite copy fails, so a
+after six attempts, the dump fails its own validation, or the copy to the second location fails, so a
 cron mail or a log check is enough to notice.
+
+[Fact: read-only check of forge, 7 Dec 2026] In production this is not a cron line but a
+systemd timer on forge: `snb-backup.timer` (`OnCalendar=*-*-* 03:15:00`, up to 10 minutes of
+random delay) runs `snb-backup.service`, which runs `appwrite:backup -- --keep 14` with
+`SNB_BACKUP_DIR=/home/websprint-server/snb-backups` and `SNB_BACKUP_OFFSITE=atlas-backup:/`.
 
 ---
 
-## 3. Get it off the machine
+## 3. A second copy
 
 Set `SNB_BACKUP_OFFSITE` and every dump is copied there with `rsync` after it
 is written:
@@ -176,16 +182,28 @@ credential: SSH authenticates with the keys in `~/.ssh`, and the script never
 prints the value.
 
 **It must not be on the TrueNAS pool that holds the clips.** A copy on the same
-pool is not off the machine; it dies with the pool.
+pool dies with the pool.
+
+**What this copy is, and what to call it.** In production the destination is
+`atlas-backup:/` on atlas (`/srv/snb-backups`, a separate logical volume on atlas), and
+atlas is the physical server that also runs forge's VM. So it is "a second copy on
+another virtual disk of the same physical server". It survives the loss of forge's
+VM or its disk. It does not survive the loss of atlas. Never describe it as offsite,
+off the machine or on a second machine, in the privacy policy, the Terms or the Coach
+Agreement. Nothing is encrypted at rest on forge, atlas or the dump directories
+(plain LVM and ext4, dumps are plain JSON and clip copies), and rsync over SSH
+encrypts the transfer only, so also never claim encrypted backups or encryption at
+rest. What is true: self-hosted servers we control, access limited by network and
+account permissions, backups sent over encrypted SSH.
 
 The copy runs in three steps — `files/`, then the dump without its manifest,
 then the manifest — so an interrupted copy leaves a directory the restore
 refuses, never one it trusts. Clips already at the destination are not sent
 again. rsync checks a whole-file checksum on everything it transfers.
 `appwrite:backup` never deletes anything at the destination: its pruning is
-local, so a bad local prune cannot reach the far copy.
+local, so a bad local prune cannot reach the second copy.
 
-**Offsite retention is 30 days** (Joey, 29 Nov 2026). The far copy is pruned
+**Retention of the second copy is 30 days** (Joey, 29 Nov 2026). It is pruned
 by a separate command, run on the box that holds it (or against a mount of
 it), dry run by default:
 
@@ -207,9 +225,15 @@ example:
 45 4 * * *  cd /path/to/SticksNBoulders && /usr/bin/npm run backup:prune-offsite -- /mnt/offsite/snb --yes >> /var/log/snb-offsite-prune.log 2>&1
 ```
 
-So data erased from the instance (docs/dsar-runbook.md) leaves the offsite
-copy within 30 days of the erasure, provided this job runs. [Unverified] that
-it is scheduled: nothing in this repo can check the offsite box's crontab.
+So data erased from the instance (docs/dsar-runbook.md) leaves the second
+copy within 30 days of the erasure, provided this job runs. [Fact: read-only
+check of atlas, 7 Dec 2026] It is scheduled: `/etc/cron.d/snb-offsite-prune` on
+atlas runs `45 4 * * *` as `snbbackup`, calling `/usr/local/sbin/snb-prune-offsite.py
+/srv/snb-backups/dumps --yes` (a Python script on atlas with the same rules as the
+npm command, not the npm command itself) and logging to `/srv/snb-backups/prune.log`.
+Cron uses atlas's clock, Europe/London, which is the same as UTC in winter and an
+hour behind it in summer. Nothing in this repo can check atlas's crontab, so
+re-check it if the schedule is ever in doubt.
 
 Without the variable the dump stays local, and the script says so on every
 run. B2, R2 or Drive are reachable by mounting them (e.g. `rclone mount`) and
@@ -253,8 +277,29 @@ acknowledged. A clip that still fails stops the restore, and a re-run picks it
 up. Keep it sequential while the instance runs with that limit, and run big
 backups and restores off-peak, when nobody is uploading sets.
 
-Restoring from the offsite copy works the same way: pass the dump directory
+Restoring from the second copy works the same way: pass the dump directory
 there, with `files/` beside it.
+
+**After any restore, run `npm run health:sync -- --yes`.** A restore puts back
+rows exactly as the dump held them. If an athlete withdrew their health consent
+after that dump was taken, the restored rows carry their bodyweight, notes and clip
+pointers in the shared tables, readable by their coach, and the consent row in the
+dump may even pre-date the withdrawal. The sync reads the consent table and hides
+again whatever it says must be hidden (hold, re-stamp, clear). Run it before anyone
+is told the restore is done, and run `npm run health:prune` (dry run, then `--yes`)
+beside it so held data past its 90 days goes again, since a restore also brings back
+what the prune or the athlete's "Delete what's held now" had already deleted.
+Both are in docs/health-consent-gate.md.
+
+**What the dump holds of the health gate.** `health_holds` is a table in the schema,
+so `appwrite:backup` enumerates it and dumps its rows with their permissions (an
+athlete-only read), and held clips are ordinary files in `set_videos` and so are
+dumped too. A dump therefore holds held data until the dump itself is pruned (14 days
+on the server, 30 days on the second copy). Before schema v30 is applied the table
+does not exist on the instance: the backup, the DSAR export and erase, the e2e purge
+and the orphan sweep read a missing `health_holds` as no rows and carry on
+(`scripts/optional-tables.ts`, which lists it and nothing else). Remove that entry
+once v30 is live everywhere.
 
 A v1 dump (taken before clips were backed up) still restores, with a warning
 that it holds no clips.
@@ -352,7 +397,7 @@ itself goes through the write helper (`appwrite/documents/clip-admin.ts`),
 which accepts only a file that check has cleared.
 
 A swept clip is recoverable with `appwrite:restore` from the covering dump
-while `--keep` retains it, and from the offsite copy after that.
+while `--keep` retains it, and from the second copy after that.
 
 The residual race: a phone that finishes an upload, then stays offline more
 than 14 days before its queued attach lands, gets a set pointing at a deleted

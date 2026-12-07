@@ -121,9 +121,23 @@ describe("the legal pages", () => {
   it("state the backup windows and what survives erasure", () => {
     const { container } = render(PAGES.privacy());
     const text = (container.textContent ?? "").replace(/\s+/g, " ");
-    expect(text).toMatch(/kept for 14 days on our server and for 30 days on a second machine/);
+    expect(text).toMatch(/kept for 14 days on our server, and a second copy, on another virtual disk of the same physical server, is kept for 30 days/);
+    // 2026-12-03 (Mr. Mackey): never "offsite" or a second machine, and no encryption claim for the backups.
+    expect(text).not.toMatch(/offsite|off-site|second machine|encrypted backups?/i);
+    expect(text).toMatch(/no promise that a backup of your data exists/);
     expect(text).toMatch(/within one month of your request/);
     expect(text).toMatch(/shown to your linked coach/);
+  });
+
+  it("describe the health hold as built: hidden from the coach, held 90 days, in backups and the export, and sick-day notes not covered", () => {
+    const { container } = render(PAGES.privacy());
+    const text = (container.textContent ?? "").replace(/\s+/g, " ");
+    expect(text).not.toMatch(/only records the withdrawal|does not yet stop using the data/i);
+    expect(text).toMatch(/We hold them, away from your coach, for 90 days, and then delete them from the live service/);
+    expect(text).toMatch(/Backups taken before the deletion still hold the data until they expire/);
+    expect(text).toMatch(/included if you ask us for a copy of your data/);
+    expect(text).toMatch(/Sick-day notes and comments on clips are not covered by that agreement/);
+    expect(text).toMatch(/Delete what's held now/);
   });
 
   it("do not promise billing, a cap or a backup that does not exist", () => {

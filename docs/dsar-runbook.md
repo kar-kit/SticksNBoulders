@@ -190,6 +190,7 @@ named equals the user being erased.
 | `profiles` | `user_id` | delete |
 | `exercises` | `owner_id` | delete (their custom exercises; the global library has no owner) |
 | `sessions`, `sets`, `bodyweight_entries`, `stats_rollups`, `sick_days` | `athlete_id` | delete |
+| `health_holds` | `athlete_id` | delete. The athlete's own held notes and clip pointers (B1, docs/health-consent-gate.md). Exported with the rest of their rows, erased with them, and erased before the sets they name. Held data is also deleted by `health:prune` 90 days after a withdrawal, whether or not anyone asks |
 | `set_comments` | `athlete_id` | delete, **including the coach's comments on their sets**: `athlete_id` is required, so there is no tombstone |
 | `set_comments` | `author_id` | delete their own words, including on other athletes' sets (as a coach). The athlete's replies under them stay and render as orphaned replies (docs/comments.md) |
 | `comment_reactions` | `athlete_id`, `author_id` | delete |
@@ -264,16 +265,26 @@ until their retention runs out:
   kept dump names it, so also about 14 days. If a dump fails validation, the
   script prunes nothing (docs/backups.md), so a run of failed dumps stretches
   the window.
-- **Offsite copy (`SNB_BACKUP_OFFSITE`).** Kept 30 days (Joey, 29 Nov
-  2026). `npm run backup:prune-offsite -- <offsite dir> --yes` runs daily at
-  04:45 on the second machine and removes dumps taken more than 30 days ago
-  and the clips only they named (docs/backups.md, section 3). So erased data
-  leaves the offsite copy within 30 days of the erasure. If the prune ever
-  stops running, run it by hand 30 days after each erasure and note it in the
-  register.
+- **The second copy (`SNB_BACKUP_OFFSITE`, which is only the variable's name).**
+  A second copy on another virtual disk of the same physical server (atlas), kept
+  30 days (Joey, 29 Nov 2026). The prune is scheduled: [Fact: read-only check of
+  atlas, 7 Dec 2026] `/etc/cron.d/snb-offsite-prune` runs
+  `/usr/local/sbin/snb-prune-offsite.py /srv/snb-backups/dumps --yes` daily at 04:45
+  (atlas's clock, Europe/London, so 04:45 UTC in winter), and removes dumps taken
+  more than 30 days ago and the clips only they named (the same rules as
+  `npm run backup:prune-offsite`, docs/backups.md, section 3). So erased data
+  leaves the second copy within 30 days of the erasure. If the prune ever stops
+  running, run it by hand 30 days after each erasure and note it in the register.
+  Do not call this copy offsite when talking to a requester.
 - **Host-level backups** of the Appwrite VM (Docker volumes, MariaDB).
   [Unverified] retention: whoever runs the box decides. Find out and state it
   in the privacy policy.
+- **Held health data.** An athlete who withdrew their health consent has bodyweight,
+  notes and clips held in `health_holds` and athlete-only files (docs/health-consent-gate.md).
+  `dsar:export` includes them and `dsar:delete` erases them with the rest. Left alone,
+  `health:prune` deletes them 90 days after the withdrawal (not scheduled yet, so check
+  before telling a requester so). A dump taken during the hold carries them until it
+  expires, which is the same 14 and 30 day windows as everything else.
 - **The export folder** you made before erasing, and anything you emailed.
 
 What to say about it: backups are kept for a limited period for disaster
@@ -328,8 +339,8 @@ Match the formality of their message. Plain text, no legal boilerplate.
 > uses them otherwise. If you want to come back later you are welcome to sign
 > up again, but nothing from before will be there.
 
-30 days is the longest window (the offsite copy, section 4), and holds only
-while the daily offsite prune runs and the host-level backup retention is no
+30 days is the longest window (the second copy, section 4), and holds only
+while the daily prune on atlas runs and the host-level backup retention is no
 longer than that [Unverified].
 
 **To each athlete of an erased coach:**
@@ -360,7 +371,7 @@ request is closed. When closed, replace the name and email with the
 | Export run | 2026-12-03, sent 2026-12-03 by encrypted zip, folder deleted |
 | Erasure run | 2026-12-03, `outcome: complete`, coach-ok: no |
 | Backup check | `appwrite:backup` passed 2026-12-03 |
-| Offsite pruned | 2027-01-02 (30 days on) |
+| Second copy pruned | 2027-01-02 (30 days on) |
 | Closed | 2026-12-03, reply sent |
 
 The operator log (`SNB_DSAR_LOG`) is the machine half: one JSON line per
@@ -383,7 +394,7 @@ that would.
 - [ ] `appwrite:backup` run, no blocking problem.
 - [ ] Coach's athletes told (if any).
 - [ ] Requester told, with the backup window.
-- [ ] Calendar reminder at +30 days: confirm the offsite prune has removed every dump older than the erasure (`backup:prune-offsite -- <dir>` lists none older than the erasure date).
+- [ ] Calendar reminder at +30 days: confirm the second-copy prune has removed every dump older than the erasure (`backup:prune-offsite -- <dir>` lists none older than the erasure date).
 - [ ] Register closed, personal details replaced with the hash.
 
 ---
@@ -397,11 +408,11 @@ that would.
    recorder overwritten by `_erased_user`.
 3. **Anonymised programs** lose the coach's free-text notes and keep their
    structure.
-4. **Offsite retention** is 30 days, enforced by `backup:prune-offsite`.
+4. **Retention of the second copy** is 30 days, enforced by the daily prune on atlas (`/etc/cron.d/snb-offsite-prune`).
 
 ## Still open
 
 - **Rectification** (Art. 16) has no script: today it is an edit in the
   console or the athlete fixing it in the app.
 - **Host-level backup retention** [Unverified]: if it is longer than 30 days,
-  it, not the offsite copy, sets the window the requester is told.
+  it, not the second copy, sets the window the requester is told.
