@@ -27,6 +27,7 @@ const gate = vi.hoisted(() => ({
   unreadable: false,
   closeWhileUploading: false,
   discarded: [] as string[],
+  log: [] as string[],
 }));
 vi.mock("@/lib/legal/health-gate-client", () => ({
   healthHeldFor: async () => {
@@ -39,6 +40,7 @@ vi.mock("@/lib/legal/health-gate-client", () => ({
   },
   discardClipFile: async (id: string) => {
     gate.discarded.push(id);
+    gate.log.push("discard");
   },
 }));
 
@@ -50,7 +52,7 @@ const entry = (over: Partial<PendingUpload> = {}): PendingUpload => ({
 beforeEach(() => {
   vi.clearAllMocks();
   vi.stubEnv("NEXT_PUBLIC_CONSENT_FLOW", "on");
-  Object.assign(gate, { held: true, unreadable: false, closeWhileUploading: false, discarded: [] });
+  Object.assign(gate, { held: true, unreadable: false, closeWhileUploading: false, discarded: [], log: [] });
   store.pendingUploads.mockResolvedValue([]);
   store.forgetUpload.mockResolvedValue(undefined);
   store.recordAttempt.mockResolvedValue(undefined);
@@ -95,6 +97,25 @@ describe("a new clip", () => {
     expect(store.forgetUpload).not.toHaveBeenCalled(); // still in the pending store
   });
 
+  it("lets the poster finish before it deletes, so a poster the coach could read cannot land after the delete", async () => {
+    gate.closeWhileUploading = true;
+    posters.startPoster.mockImplementation(
+      (_c: Blob, id: string) =>
+        new Promise((resolve) =>
+          setTimeout(() => {
+            gate.log.push("poster settled");
+            resolve(`${id}_poster`);
+          }, 5),
+        ),
+    );
+    transport.uploadResumable.mockImplementation(async (_b: Blob, _h: unknown, opts: { signal?: AbortSignal }) => {
+      await Promise.resolve();
+      return opts.signal?.aborted ? { ok: false, retryable: true, message: "Cancelled", uploadedCount: 1 } : { ok: true, fileId: "x" };
+    });
+    await attachClipToSet("set-1", "joey", file);
+    expect(gate.log).toEqual(["poster settled", "discard"]);
+  });
+
   it("is not attached when the consent went while the last chunks landed", async () => {
     let reads = 0;
     gate.held = true;
@@ -120,6 +141,18 @@ describe("clips already waiting on the phone", () => {
     expect(store.recordAttempt).not.toHaveBeenCalled();
     expect(store.forgetUpload).not.toHaveBeenCalled();
     expect(transport.uploadResumable).not.toHaveBeenCalled();
+  });
+
+  it("a resumed clip that finished after the consent went is deleted, and is neither attached nor forgotten", async () => {
+    store.pendingUploads.mockResolvedValue([entry()]);
+    transport.uploadResumable.mockImplementation(async () => {
+      gate.held = false; // withdrawn while it uploaded
+      return { ok: true, fileId: "x" };
+    });
+    expect(await resumeInterruptedUploads("joey")).toEqual({ resumed: 0, failed: 1 });
+    expect(gate.discarded).toEqual(["file-1"]);
+    expect(offline.enqueue).not.toHaveBeenCalled();
+    expect(store.forgetUpload).not.toHaveBeenCalled();
   });
 
   it("resume once the consent is back", async () => {

@@ -17,6 +17,7 @@ vi.mock("@/appwrite/env", async () => (await import("@/app/api/route-test-kit"))
 
 const consent = await import("./route");
 const sync = await import("./sync/route");
+const deleteHeld = await import("./delete-held/route");
 
 const ME = "athlete_joey";
 const COACH = "coach_ruairi";
@@ -146,6 +147,74 @@ describe("flag on", () => {
   });
 });
 
+describe("delete what's held now (B1)", () => {
+  beforeEach(() => {
+    resetAppwrite();
+    vi.stubEnv("NEXT_PUBLIC_CONSENT_FLOW", "on");
+    seed();
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  const post = (jwt = `jwt-${ME}`) => deleteHeld.POST(routeRequest("/api/consent/delete-held", { jwt }));
+
+  it("refuses while the consent is held, and deletes nothing", async () => {
+    await consent.POST(routeRequest("/api/consent", { jwt: `jwt-${ME}`, body: withdraw(true) }));
+    const writes = appwrite.writes.length;
+    const res = await post();
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "consent-held" });
+    expect(appwrite.writes.length).toBe(writes);
+    expect(appwrite.files.has("set_videos/clip1")).toBe(true);
+  });
+
+  it("after a withdrawal, deletes the holds, the weigh-ins and the clip, and keeps the consent history and the sets", async () => {
+    await consent.POST(routeRequest("/api/consent", { jwt: `jwt-${ME}`, body: withdraw(false) }));
+    expect(appwrite.tables.health_holds).toHaveLength(2);
+    const res = await post();
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ status: "ok", complete: true, removed: true });
+    expect(appwrite.tables.health_holds).toEqual([]);
+    expect(appwrite.tables.bodyweight_entries).toEqual([]);
+    expect(appwrite.files.has("set_videos/clip1")).toBe(false);
+    expect(appwrite.tables.sets).toHaveLength(1);
+    expect(appwrite.tables.sessions).toHaveLength(1);
+    // The consent rows are the evidence and are never deleted.
+    expect(appwrite.tables.consents).toHaveLength(1);
+    expect(await coachReads("health_holds")).toEqual([]);
+    expect(await coachReads("bodyweight_entries")).toEqual([]);
+  });
+
+  it("a second call finds nothing and says so", async () => {
+    await consent.POST(routeRequest("/api/consent", { jwt: `jwt-${ME}`, body: withdraw(false) }));
+    await post();
+    expect(await (await post()).json()).toEqual({ status: "ok", complete: true, removed: false });
+  });
+
+  it("takes the user from the JWT: somebody else's session cannot delete mine", async () => {
+    await consent.POST(routeRequest("/api/consent", { jwt: `jwt-${ME}`, body: withdraw(false) }));
+    jwtFor("athlete_sam");
+    await deleteHeld.POST(routeRequest("/api/consent/delete-held", { jwt: "jwt-athlete_sam", body: { user_id: ME } }));
+    expect(appwrite.tables.health_holds).toHaveLength(2);
+    expect(appwrite.tables.bodyweight_entries).toHaveLength(1);
+  });
+
+  it("deletes only what is withheld for an account that never agreed and was never synced: rows still shared are not held", async () => {
+    const res = await post();
+    expect(await res.json()).toMatchObject({ status: "ok", removed: false });
+    expect(appwrite.tables.bodyweight_entries).toHaveLength(1);
+    expect(appwrite.files.has("set_videos/clip1")).toBe(true);
+  });
+
+  it("is refused without a session, and answers every other method with a bare 404", async () => {
+    expect((await deleteHeld.POST(routeRequest("/api/consent/delete-held"))).status).toBe(401);
+    for (const method of ["GET", "PUT", "PATCH", "DELETE", "OPTIONS"] as const) {
+      const res = await (deleteHeld as unknown as Record<string, (r: Request) => Promise<Response>>)[method](routeRequest("/api/consent/delete-held", { method, jwt: `jwt-${ME}` }));
+      expect(res.status).toBe(404);
+    }
+    expect(appwrite.writes).toEqual([]);
+  });
+});
+
 describe("flag off (production)", () => {
   beforeEach(() => {
     resetAppwrite();
@@ -157,7 +226,8 @@ describe("flag off (production)", () => {
   it("both routes answer 404 and nothing is read or written", async () => {
     const a = await consent.POST(routeRequest("/api/consent", { jwt: `jwt-${ME}`, body: withdraw(false) }));
     const b = await sync.POST(routeRequest("/api/consent/sync", { jwt: `jwt-${ME}` }));
-    expect([a.status, b.status]).toEqual([404, 404]);
+    const c = await deleteHeld.POST(routeRequest("/api/consent/delete-held", { jwt: `jwt-${ME}` }));
+    expect([a.status, b.status, c.status]).toEqual([404, 404, 404]);
     expect(appwrite.writes).toEqual([]);
     expect(appwrite.adminReads).toEqual([]);
   });

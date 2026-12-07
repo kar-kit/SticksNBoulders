@@ -44,8 +44,9 @@ export function browserWriteDeps(newId: () => string, now: () => Date = () => ne
   // unset the bundler folds it away and builds no chunk for the gate.
   if (process.env.NEXT_PUBLIC_CONSENT_FLOW === "on" && userId) {
     const gated = () =>
-      Promise.all([import("./health-writer"), import("@/lib/legal/health-gate-client")]).then(([{ gateRowWriter }, client]) =>
-        gateRowWriter(plain, { allowed: () => client.healthHeldFor(userId) }),
+      Promise.all([import("./health-writer"), import("@/lib/legal/health-gate-client"), import("@/lib/legal/health-parking")]).then(
+        ([{ gateRowWriter }, client, parking]) =>
+          gateRowWriter(plain, { allowed: () => client.healthHeldFor(userId) }, (note) => parking.parkNote(userId, note)),
       );
     const writer: RowWriter = {
       createRow: async (params) => (await gated()).createRow(params),
@@ -55,4 +56,54 @@ export function browserWriteDeps(newId: () => string, now: () => Date = () => ne
     return { writer, databaseId, newId, now };
   }
   return { writer: plain, databaseId, newId, now };
+}
+
+/**
+ * Writes the notes that were parked on this device while the athlete did not
+ * hold the health consent (lib/legal/health-parking.ts), now that they do.
+ * Returns how many went. Safe to call on every load: with the flag unset it is
+ * not in the build, with nothing parked it reads nothing, and with the consent
+ * not held it writes nothing.
+ *
+ * Through the gated writer, so a consent that went again in the meantime parks
+ * the note again instead of storing it. A row that is gone is dropped; a
+ * different note on the row is joined to it when they fit (`planReplay`).
+ */
+export async function replayParkedHealth(userId: string): Promise<number> {
+  if (process.env.NEXT_PUBLIC_CONSENT_FLOW !== "on") return 0;
+  const [{ parkedFor, unpark }, { healthHeldFor }, { planReplay }] = await Promise.all([
+    import("@/lib/legal/health-parking"),
+    import("@/lib/legal/health-gate-client"),
+    import("./health-writer"),
+  ]);
+  const parked = parkedFor(userId);
+  if (parked.length === 0 || !(await healthHeldFor(userId))) return 0;
+  const { tables, databaseId } = browserAppwrite();
+  const { writer } = browserWriteDeps(() => "", undefined, userId);
+  let written = 0;
+  for (const note of parked) {
+    let existing: string | null = null;
+    try {
+      const row = (await tables.getRow({ databaseId, tableId: note.tableId, rowId: note.rowId })) as { notes?: unknown };
+      existing = typeof row.notes === "string" ? row.notes : null;
+    } catch (error) {
+      if ((error as { code?: unknown } | null)?.code === 404) {
+        unpark(userId, note.tableId, note.rowId);
+        continue;
+      }
+      return written; // offline or refused: the rest wait for the next load
+    }
+    const plan = planReplay(note.tableId, existing, note.notes);
+    if (plan.action === "keep") continue;
+    if (plan.action === "write") {
+      try {
+        await writer.updateRow({ databaseId, tableId: note.tableId, rowId: note.rowId, data: { notes: plan.notes } });
+        written += 1;
+      } catch {
+        return written;
+      }
+    }
+    unpark(userId, note.tableId, note.rowId);
+  }
+  return written;
 }

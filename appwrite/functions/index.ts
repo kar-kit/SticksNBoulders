@@ -65,6 +65,17 @@ const healthUploadEvents = ["set_videos", "set_video_posters"].map(
   (bucket) => `buckets.${bucket}.files.*.create`,
 );
 
+/**
+ * B1: a set or a session deleted while its note or clip was held. The Function
+ * removes the hold and the held files with it (health-gate-fn.ts
+ * `cascadeHeldDelete`). Only with the gate on: one execution per deleted set
+ * is a cost nobody should pay for a gate that is off.
+ */
+const healthCascadeEvents = ["sets", "sessions"].flatMap((table) => [
+  `databases.${DATABASE_ID}.collections.${table}.documents.*.delete`,
+  `databases.${DATABASE_ID}.tables.${table}.rows.*.delete`,
+]);
+
 const commentDeleteEvents = [
   `databases.${DATABASE_ID}.collections.set_comments.documents.*.delete`,
   `databases.${DATABASE_ID}.tables.set_comments.rows.*.delete`,
@@ -91,7 +102,23 @@ const notifyEvents = [
   `databases.${DATABASE_ID}.tables.sick_days.rows.*.create`,
 ];
 
-export const FUNCTIONS: readonly FunctionSpec[] = [
+/**
+ * The Function specs for a deploy.
+ *
+ * B1 (docs/health-consent-gate.md): everything the health gate adds, namely
+ * the upload and delete events, the file scopes and the HEALTH_CONSENT_GATE
+ * variable, is present only when the deploying shell says so. Run
+ * `npm run appwrite:functions` with HEALTH_CONSENT_GATE unset and the specs
+ * are what they were before B1; with `HEALTH_CONSENT_GATE=on` they gain it;
+ * with `=off` the variable is written as "off" (how a gate is switched off
+ * again after it was on). Events and scopes are deploy-time configuration, so
+ * this is the only place they can be conditional.
+ */
+export function buildFunctions(env: Record<string, string | undefined> = process.env): readonly FunctionSpec[] {
+  const gate = env.HEALTH_CONSENT_GATE;
+  const on = gate === "on";
+  const gateVariable: Record<string, string> = gate === "on" || gate === "off" ? { HEALTH_CONSENT_GATE: gate } : {};
+  return [
   {
     id: "validate-row",
     name: "validate-row",
@@ -104,18 +131,28 @@ export const FUNCTIONS: readonly FunctionSpec[] = [
       "deleted comment's reactions, which its author has no right to delete themselves.",
     runtime: "node-22",
     dir: "validate-row",
-    events: [...rowEvents("create"), ...rowEvents("update"), ...commentDeleteEvents, ...healthUploadEvents],
-    // Rows, plus (B1) files: it re-stamps a clip that a held row points at and
-    // removes one uploaded without consent. Not a user, not a team.
-    scopes: ["rows.read", "rows.write", "documents.read", "documents.write", "files.read", "files.write"],
+    events: [
+      ...rowEvents("create"),
+      ...rowEvents("update"),
+      ...commentDeleteEvents,
+      ...(on ? [...healthUploadEvents, ...healthCascadeEvents] : []),
+    ],
+    // Rows. With the health gate on (B1), also files: it re-stamps a clip that
+    // a held row points at and removes one uploaded without consent. Not a
+    // user, not a team.
+    scopes: [
+      "rows.read",
+      "rows.write",
+      "documents.read",
+      "documents.write",
+      ...(on ? ["files.read", "files.write"] : []),
+    ],
     timeoutSeconds: 15,
     variables: {
       // "true" logs the verdict and deletes nothing. The kill switch for a bad
       // policy change: flip it in the console or re-run appwrite:functions.
       VALIDATOR_DRY_RUN: "false",
-      // B1. "off" deploys the Function exactly as it was; "on" adds the health
-      // consent check. Flip it together with NEXT_PUBLIC_CONSENT_FLOW.
-      HEALTH_CONSENT_GATE: "off",
+      ...gateVariable,
     },
   },
   // Created after validate-row and must stay after it: the worker runs the
@@ -143,10 +180,11 @@ export const FUNCTIONS: readonly FunctionSpec[] = [
     variables: {
       // "true" classifies and logs, sends and writes nothing.
       NOTIFY_DRY_RUN: "false",
-      // B1. "on" stops a clip notification for an athlete without the health
-      // consent. Off, notify is what it was.
-      HEALTH_CONSENT_GATE: "off",
+      ...gateVariable,
     },
     secrets: ["NEXT_PUBLIC_VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT"],
   },
-];
+  ];
+}
+
+export const FUNCTIONS: readonly FunctionSpec[] = buildFunctions();

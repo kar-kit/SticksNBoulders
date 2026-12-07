@@ -1,6 +1,7 @@
 import { HEALTH_FIELD_COLUMNS, type HealthGate } from "@/lib/legal/health-gate";
 import { HealthConsentRequiredError } from "@/lib/legal/health-gate-error";
 import type { RowWriter } from "./row-writer";
+import { SESSION_NOTES_MAX, SET_NOTES_MAX } from "./write";
 
 /**
  * The browser's half of the health-consent gate, as a decorator on the row
@@ -27,15 +28,23 @@ import type { RowWriter } from "./row-writer";
  *   - null and blank values pass. Clearing a note or detaching a clip is the
  *     athlete removing data and is always allowed; so is a delete.
  *
+ * A note that is left out is not lost: `park` is given it (the browser keeps
+ * it on the device, lib/legal/health-parking.ts) and it is written when the
+ * consent is back (`planReplay`). Withdrawing deletes nothing, including a
+ * note the athlete typed offline and that reached this writer late.
+ *
  * A gate that cannot tell (offline) throws, and the queue retries.
  */
 
 const hasValue = (value: unknown): boolean => typeof value === "string" && value.trim() !== "";
 
-type Params = { tableId: string; data?: Record<string, unknown> };
+type Params = { tableId: string; rowId: string; data?: Record<string, unknown> };
+
+/** Where a note that cannot be written yet is kept. */
+export type ParkNote = (note: { tableId: string; rowId: string; notes: string }) => void;
 
 /** What to write instead: the data without its health values, or a refusal. */
-async function gated<T extends Params>(gate: HealthGate, params: T): Promise<T> {
+async function gated<T extends Params>(gate: HealthGate, params: T, park?: ParkNote): Promise<T> {
   const { tableId, data } = params;
   if (tableId === "bodyweight_entries") {
     if (!(await gate.allowed())) throw new HealthConsentRequiredError("bodyweight");
@@ -51,13 +60,40 @@ async function gated<T extends Params>(gate: HealthGate, params: T): Promise<T> 
   const onlyAClip =
     carried.includes("video_file_id") && Object.keys(rest).every((key) => (columns as readonly string[]).includes(key));
   if (onlyAClip) throw new HealthConsentRequiredError("video");
+  const note = data.notes;
+  if (carried.includes("notes") && typeof note === "string") park?.({ tableId, rowId: params.rowId, notes: note });
   return { ...params, data: rest };
 }
 
-export function gateRowWriter(inner: RowWriter, gate: HealthGate): RowWriter {
+export function gateRowWriter(inner: RowWriter, gate: HealthGate, park?: ParkNote): RowWriter {
   return {
-    createRow: async (params) => inner.createRow(await gated(gate, params)),
-    updateRow: async (params) => inner.updateRow(await gated(gate, params)),
+    createRow: async (params) => inner.createRow(await gated(gate, params, park)),
+    updateRow: async (params) => inner.updateRow(await gated(gate, params, park)),
     deleteRow: (params) => inner.deleteRow(params),
   };
+}
+
+/**
+ * What to do with a parked note now the consent is back, given what the row
+ * carries.
+ *
+ *   - the row has no note: write it;
+ *   - the row already has it (or one that contains it): done, drop it;
+ *   - the row has a different note: join them when they fit the column, so the
+ *     athlete's later words and the parked ones both survive;
+ *   - they do not fit: keep it parked, because dropping either would lose it.
+ */
+export function planReplay(
+  tableId: "sets" | "sessions",
+  existing: string | null,
+  parked: string,
+): { action: "write"; notes: string } | { action: "drop" } | { action: "keep" } {
+  const max = tableId === "sets" ? SET_NOTES_MAX : SESSION_NOTES_MAX;
+  const now = (existing ?? "").trim();
+  const note = parked.trim();
+  if (!note) return { action: "drop" };
+  if (!now) return { action: "write", notes: note.slice(0, max) };
+  if (now.includes(note)) return { action: "drop" };
+  const joined = `${now}\n\n${note}`;
+  return joined.length <= max ? { action: "write", notes: joined } : { action: "keep" };
 }

@@ -402,7 +402,8 @@ export const RULES: readonly ResourceRule[] = [
     invariant: (row) => {
       if (row.source_table !== "sets" && row.source_table !== "sessions") return `source_table is ${JSON.stringify(row.source_table)}`;
       if (typeof row.source_id !== "string" || row.source_id === "") return "source_id is empty";
-      if (row.$id !== row.source_id) return "the row id is not the source row's id";
+      // The first hold has its row's id; a second has a derived one (`h_` and 30 hex).
+      if (row.$id !== row.source_id && !/^h_[0-9a-f]{30}$/.test(String(row.$id))) return "the row id is neither the source row's id nor a derived hold id";
       const held = ["notes", "video_file_id", "video_poster_id", "video_proxy_id"].some(
         (column) => typeof row[column] === "string" && row[column] !== "",
       );

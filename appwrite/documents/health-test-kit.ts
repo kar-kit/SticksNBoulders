@@ -2,7 +2,7 @@ import { stateFromRows } from "@/lib/legal/consent";
 import { CURRENT_VERSIONS } from "@/lib/legal/versions";
 import { circleTeamId } from "./circle";
 import type { HealthFnPort } from "./health-gate-fn";
-import type { HealthSyncStore } from "./health-sync";
+import type { HealthPruneStore } from "./health-prune";
 import {
   bodyweightPermissions,
   consentPermissions,
@@ -30,12 +30,24 @@ const perms = (row: Row): Perms => (Array.isArray(row.$permissions) ? (row.$perm
 
 export class HealthWorld {
   tables: Record<string, Row[]> = {};
-  files = new Map<string, { bucketId: string; $id: string; $permissions: Perms }>();
+  files = new Map<string, { bucketId: string; $id: string; $permissions: Perms; $updatedAt?: string }>();
   /** Team id -> member user ids. The circle is how a coach reads an athlete's rows. */
   teams: Record<string, string[]> = {};
   log: string[] = [];
   /** Make the next call to any of these methods throw once. */
   failNext = new Set<string>();
+  /**
+   * Runs just before a write, to stage a concurrent actor: keys are
+   * "createRow:<table>", "updateRow:<table>", "deleteRow:<table>". Each runs
+   * until it returns something other than false.
+   */
+  before = new Map<string, (rowId: string) => void | false>();
+  private fire(op: string, table: string, rowId: string) {
+    const key = `${op}:${table}`;
+    const fn = this.before.get(key);
+    // Stays registered until it returns something other than false.
+    if (fn && fn(rowId) !== false) this.before.delete(key);
+  }
   private tick = 0;
 
   constructor(public athleteId = "athlete_a", public coachId = "coach_c") {
@@ -105,6 +117,14 @@ export class HealthWorld {
       $permissions: consentPermissions({ userId: this.athleteId }),
     });
   }
+  /** A consent row dated `at` (ISO), for the hold limit's clock. */
+  consentAt(kind: "terms" | "privacy" | "age18" | "health", granted: boolean, at: string): void {
+    this.tick += 1000;
+    this.rowsOf("consents").push({
+      $id: `con${this.tick}`, user_id: this.athleteId, kind, version: CURRENT_VERSIONS[kind], granted, source: "settings", accepted_at: at,
+      $permissions: consentPermissions({ userId: this.athleteId }),
+    });
+  }
   get(table: string, id: string): Row | undefined {
     return this.rowsOf(table).find((r) => r.$id === id);
   }
@@ -113,6 +133,7 @@ export class HealthWorld {
   writer: RowWriter = {
     createRow: async ({ tableId, rowId, data, permissions }) => {
       this.maybeFail("createRow");
+      this.fire("createRow", tableId, rowId);
       if (this.get(tableId, rowId)) throw Object.assign(new Error("exists"), { code: 409 });
       const row: Row = { ...data, $id: rowId, $permissions: permissions ?? [] };
       this.rowsOf(tableId).push(row);
@@ -121,6 +142,7 @@ export class HealthWorld {
     },
     updateRow: async ({ tableId, rowId, data, permissions }) => {
       this.maybeFail("updateRow");
+      this.fire("updateRow", tableId, rowId);
       const row = this.get(tableId, rowId);
       if (!row) throw Object.assign(new Error("not found"), { code: 404 });
       for (const [k, v] of Object.entries(data ?? {})) if (v !== undefined) row[k] = v;
@@ -130,6 +152,7 @@ export class HealthWorld {
     },
     deleteRow: async ({ tableId, rowId }) => {
       this.maybeFail("deleteRow");
+      this.fire("deleteRow", tableId, rowId);
       this.tables[tableId] = this.rowsOf(tableId).filter((r) => r.$id !== rowId);
       this.log.push(`delete ${tableId}/${rowId}`);
       return {};
@@ -138,20 +161,36 @@ export class HealthWorld {
   deps = { writer: this.writer, databaseId: "sticksnboulders", newId: () => "id", now: () => new Date("2026-12-02T00:00:00.000Z") };
 
   private page(table: string, athleteId: string, after: string | null, limit: number, keep: (r: Row) => boolean): Row[] {
-    let rows = this.rowsOf(table).filter((r) => r.athlete_id === athleteId && keep(r)).sort((a, b) => String(a.$id).localeCompare(String(b.$id)));
-    if (after) rows = rows.slice(rows.findIndex((r) => r.$id === after) + 1);
-    return rows.slice(0, limit).map((r) => ({ ...r }));
+    let rows = this.rowsOf(table).filter((r) => r.athlete_id === athleteId).sort((a, b) => String(a.$id).localeCompare(String(b.$id)));
+    if (after) {
+      // The cursor is looked up in the table, not in the filtered result, as
+      // Appwrite does; a row that is gone is refused, as Appwrite refuses it.
+      const at = rows.findIndex((r) => r.$id === after);
+      if (at < 0) throw Object.assign(new Error(`cursor ${after} not found`), { code: 400 });
+      rows = rows.slice(at + 1);
+    }
+    return rows.filter(keep).slice(0, limit).map((r) => ({ ...r }));
   }
   private has = (r: Row, cols: string[]) => cols.some((c) => typeof r[c] === "string" && (r[c] as string).trim() !== "");
 
-  /** The sync's store. */
-  store: HealthSyncStore = {
+  /** The sync's store, and the prune's. */
+  store: HealthPruneStore = {
     deps: this.deps,
     consentState: async (athleteId) => stateFromRows(this.rowsOf("consents").filter((r) => r.user_id === athleteId)),
     bodyweightPage: async (a, after, n) => this.page("bodyweight_entries", a, after, n, () => true),
     setsPage: async (a, after, n) => this.page("sets", a, after, n, (r) => this.has(r, ["notes", "video_file_id"])),
     sessionsPage: async (a, after, n) => this.page("sessions", a, after, n, (r) => this.has(r, ["notes"])),
     holdsPage: async (a, after, n) => this.page("health_holds", a, after, n, () => true),
+    filesPage: async (bucketId, after, limit) => {
+      let files = [...this.files.values()].filter((f) => f.bucketId === bucketId).sort((a, b) => a.$id.localeCompare(b.$id));
+      if (after) {
+        // As for rows: the cursor must be a file that is still there.
+        const at = files.findIndex((f) => f.$id === after);
+        if (at < 0) throw Object.assign(new Error(`cursor ${after} not found`), { code: 400 });
+        files = files.slice(at + 1);
+      }
+      return files.slice(0, limit).map((f) => ({ $id: f.$id, $permissions: [...f.$permissions], $updatedAt: f.$updatedAt }));
+    },
     getRow: async (t, id) => {
       const row = this.get(t, id);
       return row ? { ...row } : null;
@@ -162,6 +201,11 @@ export class HealthWorld {
       if (!f) return "missing";
       f.$permissions = permissions;
       return "ok";
+    },
+    deleteFile: async (bucketId, fileId) => {
+      this.maybeFail("deleteFile");
+      this.files.delete(`${bucketId}/${fileId}`);
+      this.log.push(`delete file ${bucketId}/${fileId}`);
     },
   };
 
@@ -174,6 +218,7 @@ export class HealthWorld {
       this.maybeFail("listConsents");
       return this.rowsOf("consents").filter((r) => r.user_id === athleteId).map((r) => ({ ...r }));
     },
+    listHolds: async (sourceId) => this.rowsOf("health_holds").filter((r) => r.source_id === sourceId).map((r) => ({ ...r })),
     deleteFile: async (bucketId, fileId) => {
       this.files.delete(`${bucketId}/${fileId}`);
       this.log.push(`delete file ${bucketId}/${fileId}`);

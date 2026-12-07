@@ -1,6 +1,6 @@
 import { Client, Query, Storage, TablesDB } from "node-appwrite";
 import { consentStateFor, adminConsentTables } from "./consent-admin";
-import type { HealthSyncStore } from "./health-sync";
+import type { HealthPruneStore } from "./health-prune";
 import type { Row } from "./provenance";
 
 /**
@@ -19,7 +19,11 @@ import type { Row } from "./provenance";
 
 /** Appwrite's own ceiling on one page of a list. */
 const FETCH = 100;
-/** Pages read to find `limit` matching rows. 400 pages is 40,000 rows, far past one athlete's. */
+/**
+ * Pages read to find `limit` matching rows. 400 pages is 40,000 rows, far past
+ * one athlete's. Each call starts at its cursor, so walking a whole table is
+ * one pass in total, not one pass per page.
+ */
 const MAX_PAGES = 400;
 
 const rowsOf = (page: unknown): Row[] =>
@@ -31,7 +35,7 @@ export function adminHealthSyncStore(
   client: Client,
   config: { databaseId: string },
   clock: { newId: () => string; now: () => Date } = { newId: () => "", now: () => new Date() },
-): HealthSyncStore {
+): HealthPruneStore {
   const db = new TablesDB(client);
   const storage = new Storage(client);
   const consentTables = adminConsentTables(client);
@@ -78,12 +82,42 @@ export function adminHealthSyncStore(
     sessionsPage: (athleteId, after, limit) =>
       scan("sessions", athleteId, after, limit, (row) => hasValue(row, ["notes"])),
     holdsPage: (athleteId, after, limit) => scan("health_holds", athleteId, after, limit, () => true),
+    async filesPage(bucketId, after, limit) {
+      const out: Array<{ $id: string; $permissions: string[]; $updatedAt?: string }> = [];
+      let cursor = after;
+      for (let pages = 0; pages < MAX_PAGES && out.length < limit; pages += 1) {
+        const queries = [Query.orderAsc("$id"), Query.limit(FETCH), ...(cursor ? [Query.cursorAfter(cursor)] : [])];
+        let files: Array<{ $id: string; $permissions?: string[]; $updatedAt?: string }>;
+        try {
+          files = (await storage.listFiles({ bucketId, queries })).files as Array<{ $id: string; $permissions?: string[]; $updatedAt?: string }>;
+        } catch (error) {
+          // A bucket the instance does not have is no files.
+          if (isMissing(error)) return out;
+          throw error;
+        }
+        for (const file of files) {
+          out.push({ $id: file.$id, $permissions: Array.isArray(file.$permissions) ? file.$permissions : [], $updatedAt: file.$updatedAt });
+          if (out.length >= limit) break;
+        }
+        if (files.length < FETCH) break;
+        cursor = files[files.length - 1].$id;
+      }
+      return out;
+    },
     async getRow(tableId, rowId) {
       try {
         return (await db.getRow({ databaseId, tableId, rowId })) as unknown as Row;
       } catch (error) {
         if (isMissing(error)) return null;
         throw error;
+      }
+    },
+    async deleteFile(bucketId, fileId) {
+      try {
+        await storage.deleteFile({ bucketId, fileId });
+      } catch (error) {
+        // Already gone (a poster or proxy never made, or an earlier run): fine.
+        if (!isMissing(error)) throw error;
       }
     },
     async setFilePermissions(bucketId, fileId, permissions) {

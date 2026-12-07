@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { HOLD_COLUMNS, type HoldColumn } from "@/lib/legal/health-gate";
 import { bodyweightPermissions, healthHoldPermissions, withheldBodyweightPermissions } from "./policy";
 import type { WriteDeps } from "./write";
@@ -19,10 +20,20 @@ const iso = (date: Date) => date.toISOString();
  * except the one case named on `removeUnconsentedBodyweight`.
  * ---------------------------------------------------------------------- */
 
-/** The hold row's id is the id of the row whose values it keeps. */
-export const healthHoldRowId = (sourceId: string): string => {
+/**
+ * The first hold for a row has the row's own id. A second hold, for a row
+ * whose values changed while an earlier hold was still waiting, has an id
+ * derived from the row and the values, so a retry writes the same row rather
+ * than another, and two holds never overwrite one another.
+ */
+export const healthHoldRowId = (sourceId: string, values?: Partial<Record<HoldColumn, string>>): string => {
   if (!sourceId) throw new Error("healthHoldRowId: sourceId is required");
-  return sourceId;
+  if (!values) return sourceId;
+  const digest = createHash("sha1")
+    .update(JSON.stringify([sourceId, HOLD_COLUMNS.map((column) => values[column] ?? null)]))
+    .digest("hex")
+    .slice(0, 30);
+  return `h_${digest}`;
 };
 
 export interface HealthHoldInput {
@@ -31,6 +42,8 @@ export interface HealthHoldInput {
   sourceId: string;
   /** Only the columns that hold a value. At least one. */
   values: Partial<Record<HoldColumn, string>>;
+  /** Which hold row. Default: the row's own id (`healthHoldRowId(sourceId)`). */
+  holdId?: string;
 }
 
 /**
@@ -58,15 +71,16 @@ export async function createHealthHold(deps: WriteDeps, input: HealthHoldInput) 
   return deps.writer.createRow({
     databaseId: deps.databaseId,
     tableId: "health_holds",
-    rowId: healthHoldRowId(input.sourceId),
+    rowId: input.holdId ?? healthHoldRowId(input.sourceId),
     data,
     permissions: healthHoldPermissions({ athleteId: input.athleteId }),
   });
 }
 
-/** Drops a hold once its values are back on the row, or the row is gone. */
-export async function deleteHealthHold(deps: WriteDeps, sourceId: string) {
-  return deps.writer.deleteRow({ databaseId: deps.databaseId, tableId: "health_holds", rowId: healthHoldRowId(sourceId) });
+/** Drops a hold once its values are back on the row, or the row is gone. Takes the hold's own id. */
+export async function deleteHealthHold(deps: WriteDeps, holdId: string) {
+  if (!holdId) throw new Error("deleteHealthHold: holdId is required");
+  return deps.writer.deleteRow({ databaseId: deps.databaseId, tableId: "health_holds", rowId: holdId });
 }
 
 /**

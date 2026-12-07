@@ -1,0 +1,77 @@
+import { ID } from "node-appwrite";
+import { NextResponse } from "next/server";
+import { serverAppwriteConfig } from "@/appwrite/env";
+import { createServerClient } from "@/appwrite/server-client";
+// By path, not through the barrel: these modules construct the server SDK.
+import { SYNC_BUDGET } from "@/appwrite/documents/consent-admin";
+import { adminHealthSyncStore } from "@/appwrite/documents/health-sync-admin";
+import { pruneHeldHealth } from "@/appwrite/documents/health-prune";
+import { createRateLimiter } from "@/lib/auth/rate-limit";
+import { consentFlowOn } from "@/lib/legal/flag";
+import { callerFrom } from "../../push/caller";
+
+/**
+ * "Delete what's held now" (docs/health-consent-gate.md, the hold limit).
+ *
+ *   POST  (no body)  ->  { status: "ok", complete, removed }   |   409 { error: "consent-held" }
+ *
+ * Permanently deletes the signed-in athlete's held bodyweight, notes and clips
+ * without waiting for the 90 days. Only while they do not hold the health
+ * consent: with it held nothing is held, and the route refuses rather than
+ * delete live data. The user is whoever the JWT says, and nothing in a body is
+ * read. One request deletes up to SYNC_BUDGET items; the browser calls again
+ * while `complete` is false.
+ *
+ * 404 while NEXT_PUBLIC_CONSENT_FLOW is off, every method, as the sync route.
+ */
+
+export const runtime = "nodejs";
+/** Seconds this route may run; see app/api/consent/sync/route.ts. */
+export const maxDuration = 60;
+
+const byUser = createRateLimiter({ limit: 30, windowMs: 10 * 60_000 });
+const byIp = createRateLimiter({ limit: 120, windowMs: 60_000 });
+
+const NO_STORE = { "Cache-Control": "no-store" };
+
+const absent = () => new NextResponse(null, { status: 404 });
+export { absent as GET, absent as PUT, absent as PATCH, absent as DELETE, absent as OPTIONS };
+
+function callerKey(request: Request): string {
+  const forwarded = request.headers.get("x-forwarded-for");
+  return forwarded?.split(",")[0]?.trim() || request.headers.get("x-real-ip") || "unknown";
+}
+
+export async function POST(request: Request) {
+  if (!consentFlowOn()) return absent();
+
+  const callerId = await callerFrom(request);
+  if (!callerId) return NextResponse.json({ error: "unauthenticated" }, { status: 401 });
+
+  for (const [limiter, key] of [
+    [byUser, callerId],
+    [byIp, callerKey(request)],
+  ] as const) {
+    const verdict = limiter.check(key);
+    if (!verdict.allowed) {
+      return NextResponse.json(
+        { error: "too-many-requests" },
+        { status: 429, headers: { "Retry-After": String(verdict.retryAfterSeconds) } },
+      );
+    }
+  }
+
+  const config = serverAppwriteConfig();
+  try {
+    const store = adminHealthSyncStore(createServerClient(config), config, { newId: () => ID.unique(), now: () => new Date() });
+    const result = await pruneHeldHealth(store, callerId, { now: new Date(), force: true, budget: SYNC_BUDGET });
+    if (result.refused === "consent-held") return NextResponse.json({ error: "consent-held" }, { status: 409, headers: NO_STORE });
+    // Counts go to the log; the browser is told only whether anything went.
+    console.info(`[consent] athlete deleted held health data: ${result.holds} hold(s), ${result.bodyweight} weigh-in(s), ${result.files} file(s)${result.complete ? "" : " (not finished)"}`);
+    const removed = result.holds + result.bodyweight + result.files > 0;
+    return NextResponse.json({ status: "ok", complete: result.complete, removed }, { headers: NO_STORE });
+  } catch (error) {
+    console.error("[consent] deleting held health data failed", error);
+    return NextResponse.json({ error: "failed" }, { status: 500 });
+  }
+}

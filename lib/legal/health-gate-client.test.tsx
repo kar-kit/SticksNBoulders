@@ -114,3 +114,28 @@ describe("flag on", () => {
     stop();
   });
 });
+
+describe("discardClipFile (B1)", () => {
+  it("deletes the clip, its poster and its proxy, so none of them stays readable to a coach", async () => {
+    const { client } = await load("on");
+    const { posterIdFor } = await import("@/appwrite/documents/poster");
+    const { proxyIdFor } = await import("@/appwrite/documents/proxy");
+    await client.discardClipFile("clip1");
+    expect(consentServer.fileDeletes.sort()).toEqual(
+      ["set_videos/clip1", `set_video_posters/${posterIdFor("clip1")}`, `set_video_proxies/${proxyIdFor("clip1")}`].sort(),
+    );
+  });
+
+  it("goes on to the next file when one is already gone, and never throws", async () => {
+    const { client } = await load("on");
+    consentServer.filesGone = ["set_videos/clip1"];
+    await expect(client.discardClipFile("clip1")).resolves.toBeUndefined();
+    expect(consentServer.fileDeletes).toHaveLength(3);
+  });
+
+  it("does not throw when offline", async () => {
+    const { client } = await load("on");
+    consentServer.reachable = false;
+    await expect(client.discardClipFile("clip1")).resolves.toBeUndefined();
+  });
+});

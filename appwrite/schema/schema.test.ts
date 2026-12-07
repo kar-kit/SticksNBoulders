@@ -196,8 +196,8 @@ describe("invite codes", () => {
 describe("access codes (v29)", () => {
   const column = (key: string) => table("access_codes").columns.find((c) => c.key === key);
 
-  it("is schema version 29 and the table before v30's, so applying it rewrites no existing row", () => {
-    expect(schema.version).toBeGreaterThanOrEqual(29);
+  it("is the table v29 appended, directly before v30's, so applying it rewrites no existing row", () => {
+    expect(schema.version).toBe(30);
     expect(schema.tables.at(-2)?.id).toBe("access_codes");
   });
 
@@ -955,5 +955,44 @@ describe("consents (v28, GDPR)", () => {
     for (const t of schema.tables) {
       expect(t.columns.some((c) => /birth|dob|age$/i.test(c.key)), t.id).toBe(false);
     }
+  });
+});
+
+
+describe("health holds (v30, B1)", () => {
+  const holds = () => table("health_holds");
+
+  it("is schema version 30 and the last table appended, so applying it rewrites no existing row", () => {
+    expect(schema.version).toBe(30);
+    expect(schema.tables.at(-1)?.id).toBe("health_holds");
+  });
+
+  it("is server-only with row security, like consents", () => {
+    expect(holds().permissions).toEqual([]);
+    expect(holds().rowSecurity).toBe(true);
+    expect(SERVER_ONLY_TABLES).toContain("health_holds");
+    expect(USER_WRITABLE_TABLES).not.toContain("health_holds" as never);
+  });
+
+  it("has exactly these columns", () => {
+    expect(columnKeys("health_holds")).toEqual([
+      "athlete_id",
+      "source_table",
+      "source_id",
+      "notes",
+      "video_file_id",
+      "video_poster_id",
+      "video_proxy_id",
+      "held_at",
+    ]);
+    const required = holds().columns.filter((c) => c.required).map((c) => c.key);
+    expect(required).toEqual(["athlete_id", "source_table", "source_id", "held_at"]);
+  });
+
+  it("indexes by athlete and by source, and the source index is not unique because a second hold may follow a first", () => {
+    expect(holds().indexes).toEqual([
+      { key: "idx_athlete", type: "key", columns: ["athlete_id"] },
+      { key: "idx_source", type: "key", columns: ["source_table", "source_id"] },
+    ]);
   });
 });

@@ -17,6 +17,7 @@ import { TransientDownloadError, type BucketSource } from "../appwrite/backup/bu
 import { cursorSafe, type BackupSource, type PageStart } from "../appwrite/backup/dump";
 import { blobPath } from "../appwrite/backup/files";
 import { uploadSequentially, type UploadOptions } from "./chunked-upload";
+import { isToleratedMissingTable } from "./optional-tables";
 import type { RestoreTarget, Outcome } from "../appwrite/backup/restore";
 import type { BackupRow, BackupTeam, BackupUser } from "../appwrite/backup/types";
 import type { ClipStore } from "../appwrite/documents/clip-admin";
@@ -76,13 +77,20 @@ export function appwriteSource(
     tableIds: () => options.tableIds,
 
     async rowPage(tableId, start, limit) {
-      const result = await db.listRows({
-        databaseId: options.databaseId,
-        tableId,
-        queries: page(start, limit),
-        ttl: 0,
-      });
-      return { total: result.total, rows: result.rows.map(toBackupRow) };
+      try {
+        const result = await db.listRows({
+          databaseId: options.databaseId,
+          tableId,
+          queries: page(start, limit),
+          ttl: 0,
+        });
+        return { total: result.total, rows: result.rows.map(toBackupRow) };
+      } catch (error) {
+        // A table that exists in the schema but not yet on this instance (v30,
+        // before it is applied) has no rows to back up.
+        if (isToleratedMissingTable(tableId, error)) return { total: 0, rows: [] };
+        throw error;
+      }
     },
 
     async userPage(start, limit) {

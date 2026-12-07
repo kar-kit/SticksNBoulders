@@ -2,17 +2,19 @@ import { stateFromRows, type ConsentState } from "@/lib/legal/consent";
 import { HEALTH_BUCKETS, HEALTH_FIELD_COLUMNS, HOLD_COLUMNS, healthAllowed, heldValuesOf, type HoldColumn } from "@/lib/legal/health-gate";
 import { posterIdFor } from "./poster";
 import { circleCanRead, videoPermissions, withheldVideoPermissions } from "./policy";
+import { athleteOfFile } from "./health-verdict";
 import { proxyIdFor } from "./proxy";
 import type { Row } from "./provenance";
 import {
   clearHealthColumns,
   createHealthHold,
   deleteHealthHold,
+  healthHoldRowId,
   restoreHealthColumns,
   revealBodyweightEntry,
   withholdBodyweightEntry,
 } from "./health-write";
-import type { WriteDeps } from "./write";
+import { SESSION_NOTES_MAX, SET_NOTES_MAX, type WriteDeps } from "./write";
 
 /**
  * The withdrawal and re-grant sync (docs/health-consent-gate.md).
@@ -68,6 +70,11 @@ export interface HealthSyncStore extends HealthRowPort {
   sessionsPage(athleteId: string, after: string | null, limit: number): Promise<Row[]>;
   /** A page of the athlete's holds. */
   holdsPage(athleteId: string, after: string | null, limit: number): Promise<Row[]>;
+  /**
+   * A page of the files in a health bucket, after `after` (a file id). Not
+   * filtered by owner: storage cannot filter on a stamp, so the caller does.
+   */
+  filesPage(bucketId: string, after: string | null, limit: number): Promise<Array<{ $id: string; $permissions: string[]; $updatedAt?: string }>>;
 }
 
 export type SyncDirection = "withhold" | "restore";
@@ -145,16 +152,50 @@ async function restampFiles(
   return ok;
 }
 
+type Values = Partial<Record<HoldColumn, string>>;
+
+/** Whether an existing hold is for this row and already carries these values. */
+function holdCovers(existing: Row | null, tableId: string, sourceId: string, values: Values): boolean {
+  if (existing === null) return false;
+  if (str(existing, "source_table") !== tableId || str(existing, "source_id") !== sourceId) return false;
+  return (Object.keys(values) as HoldColumn[]).every((column) => str(existing, column) === values[column]);
+}
+
+/**
+ * Makes sure a hold carrying `values` exists for the row and returns its id.
+ * Nothing is overwritten and nothing is skipped: if the row's own hold is
+ * already there with different values (the row was written again while the
+ * first hold waited), the new values get a second hold with a derived id, so a
+ * retry finds the same one. A value is never left only on the row for lack of
+ * a place to put it.
+ */
+async function ensureHold(port: HealthRowPort, athleteId: string, tableId: "sets" | "sessions", sourceId: string, values: Values): Promise<string> {
+  const primary = healthHoldRowId(sourceId);
+  try {
+    await createHealthHold(port.deps, { athleteId, sourceTable: tableId, sourceId, values, holdId: primary });
+    return primary;
+  } catch (error) {
+    if (!isConflict(error)) throw error;
+  }
+  if (holdCovers(await port.getRow("health_holds", primary), tableId, sourceId, values)) return primary;
+  const extra = healthHoldRowId(sourceId, values);
+  try {
+    await createHealthHold(port.deps, { athleteId, sourceTable: tableId, sourceId, values, holdId: extra });
+    return extra;
+  } catch (error) {
+    if (!isConflict(error)) throw error;
+  }
+  if (holdCovers(await port.getRow("health_holds", extra), tableId, sourceId, values)) return extra;
+  throw new Error(`health hold ${extra} exists for something else`);
+}
+
 /**
  * Moves one row's health values out of the shared row: hold, re-stamp the
  * files, clear the columns, in that order, so a crash leaves a value in two
- * places and never in none.
- *
- * `onConflict` is for a row that already has a hold carrying different
- * values (the row has been written since): "skip" leaves the row for a person
- * (the sync); "discard" clears the row anyway and keeps the hold (the
- * validate-row Function, where the row's value is a write that went round the
- * browser's check and the hold's is the one the athlete consented to store).
+ * places and never in none. Then checks the hold is still there, because a
+ * restore running at the same moment can delete the hold this reused
+ * (docs/health-consent-gate.md, "Races"); if it is gone the hold is made again
+ * from the values in hand.
  */
 export async function withholdOne(
   port: HealthRowPort,
@@ -162,33 +203,20 @@ export async function withholdOne(
   tableId: "sets" | "sessions",
   row: Row,
   c: SyncCounters,
-  onConflict: "skip" | "discard",
 ): Promise<"moved" | "empty" | "left"> {
   const values = heldValuesOf(tableId, row);
   const columns = Object.keys(values) as HoldColumn[];
   if (columns.length === 0) return "empty";
   const sourceId = str(row, "$id");
   try {
-    try {
-      await createHealthHold(port.deps, { athleteId, sourceTable: tableId, sourceId, values });
-    } catch (error) {
-      if (!isConflict(error)) throw error;
-      // Already held: an earlier run got this far, and the row then carries
-      // the same values. If it carries different ones, clearing it would lose
-      // them unless the caller has said which side wins.
-      const existing = await port.getRow("health_holds", sourceId);
-      const same = existing !== null && columns.every((column) => str(existing, column) === values[column]);
-      if (!same && onConflict === "skip") {
-        c.failures += 1;
-        return "left";
-      }
-    }
+    const holdId = await ensureHold(port, athleteId, tableId, sourceId, values);
     if (values.video_file_id && !(await restampFiles(port, athleteId, values.video_file_id, "withheld", c))) {
       // The clip is still readable by the coach. Do not clear the pointer and
       // call it done: the next run retries this row.
       return "left";
     }
     await clearHealthColumns(port.deps, { tableId, rowId: sourceId, columns });
+    if ((await port.getRow("health_holds", holdId)) === null) await ensureHold(port, athleteId, tableId, sourceId, values);
     c.holds += 1;
     return "moved";
   } catch {
@@ -215,31 +243,51 @@ async function withhold(store: HealthSyncStore, athleteId: string, budget: Budge
     after = str(page[page.length - 1], "$id");
   }
 
-  // 2. Sets and sessions: move the values out, clear the columns. A cleared
-  // row leaves the query, so each pass reads from the start and stops when a
-  // pass moves nothing (what is left failed, and the next call retries it).
+  // 2. Sets and sessions: move the values out, clear the columns. The rows
+  // stay (only their columns are cleared), so a cursor over them stays valid
+  // and a page of rows that could not be moved does not stop the pass.
   for (const tableId of ["sets", "sessions"] as const) {
     const pageOf = tableId === "sets" ? store.setsPage.bind(store) : store.sessionsPage.bind(store);
-    // Rows that could not be moved this call: they stay first in the query, so
-    // they are skipped rather than counted again on every pass.
-    const skip = new Set<string>();
-    for (;;) {
-      const page: Row[] = await pageOf(athleteId, null, PAGE);
-      let moved = 0;
+    for (let after: string | null = null; ; ) {
+      const page: Row[] = await pageOf(athleteId, after, PAGE);
       for (const row of page) {
-        const values = heldValuesOf(tableId, row);
-        const columns = Object.keys(values) as HoldColumn[];
-        const sourceId = str(row, "$id");
-        if (columns.length === 0 || skip.has(sourceId)) continue;
+        if (Object.keys(heldValuesOf(tableId, row)).length === 0) continue;
         if (!budget.spend()) return false;
-        const outcome = await withholdOne(store, athleteId, tableId, row, c, "skip");
-        if (outcome === "moved") moved += 1;
-        else skip.add(sourceId);
+        await withholdOne(store, athleteId, tableId, row, c);
       }
-      if (moved === 0 || page.length < PAGE) break;
+      if (page.length < PAGE) break;
+      after = str(page[page.length - 1], "$id");
+    }
+  }
+
+  // 3. Every file the athlete owns in a health bucket that the circle can
+  // read, whether or not a row points at it: a clip uploaded and never
+  // attached, a poster left by an upload that stopped. A file stamped to the
+  // athlete alone is already withheld.
+  for (const bucketId of HEALTH_BUCKETS) {
+    for (let after: string | null = null; ; ) {
+      const page = await store.filesPage(bucketId, after, PAGE);
+      for (const file of page) {
+        if (athleteOfFile(file.$permissions) !== athleteId || !circleCanRead(athleteId, file.$permissions)) continue;
+        if (!budget.spend()) return false;
+        try {
+          if ((await store.setFilePermissions(bucketId, file.$id, withheldVideoPermissions({ athleteId }))) === "ok") c.files += 1;
+        } catch {
+          c.failures += 1;
+        }
+      }
+      if (page.length < PAGE) break;
+      after = page[page.length - 1].$id;
     }
   }
   return true;
+}
+
+/** `existing` and `held` joined, when the two notes are different and both fit the column. */
+function mergedNote(tableId: "sets" | "sessions", existing: string, held: string): string | null {
+  const max = tableId === "sets" ? SET_NOTES_MAX : SESSION_NOTES_MAX;
+  const joined = `${existing}\n\n${held}`;
+  return joined.length <= max ? joined : null;
 }
 
 async function restore(store: HealthSyncStore, athleteId: string, budget: Budget, c: SyncCounters): Promise<boolean> {
@@ -260,67 +308,92 @@ async function restore(store: HealthSyncStore, athleteId: string, budget: Budget
     after = str(page[page.length - 1], "$id");
   }
 
-  // 2. Holds go back to their rows. A finished hold is deleted, so this too
-  // reads from the start each pass and stops when a pass finishes nothing.
-  const skip = new Set<string>();
+  // 2. Holds go back to their rows. A finished hold is deleted, so the cursor
+  // is the last hold that is still there: later pages start after it, and a
+  // page of stuck holds does not stop the pass.
+  let cursor: string | null = null;
+  const seen = new Set<string>();
   for (;;) {
-    const page: Row[] = await store.holdsPage(athleteId, null, PAGE);
-    let finished = 0;
+    const page: Row[] = await store.holdsPage(athleteId, cursor, PAGE);
+    let fresh = 0;
     for (const hold of page) {
-      const sourceId = str(hold, "source_id");
-      const tableId = str(hold, "source_table");
-      if (skip.has(hold.$id as string)) continue;
-      if (!budget.spend()) return false;
-      if ((tableId !== "sets" && tableId !== "sessions") || !sourceId) {
-        skip.add(hold.$id as string);
-        c.failures += 1;
+      const holdId = str(hold, "$id");
+      if (seen.has(holdId)) {
+        cursor = holdId;
         continue;
       }
-      try {
-        const source = await store.getRow(tableId, sourceId);
-        if (!source) {
-          // Deleted while held. The athlete removed the row, so its note goes
-          // and its clip is left unreferenced for the orphan sweep, which
-          // checks a fresh backup before it deletes anything.
-          await deleteHealthHold(store.deps, sourceId);
-          c.orphans += 1;
-          finished += 1;
-          continue;
-        }
-        const held: Partial<Record<HoldColumn, string>> = {};
-        let differs = false;
-        for (const column of HOLD_COLUMNS) {
-          if (!(HEALTH_FIELD_COLUMNS[tableId] as readonly string[]).includes(column)) continue;
-          const value = str(hold, column);
-          if (!value) continue;
-          const now = str(source, column);
-          // Never over a value the row has now: it is newer than the hold and
-          // not this sync's to overwrite. The same value is already restored.
-          if (!now) held[column] = value;
-          else if (now !== value) differs = true;
-        }
-        if (differs) {
-          skip.add(hold.$id as string);
-          c.kept += 1;
-          continue;
-        }
-        const clipId = str(hold, "video_file_id");
-        if (clipId && !(await restampFiles(store, athleteId, clipId, "shared", c))) {
-          skip.add(hold.$id as string);
-          continue;
-        }
-        if (Object.keys(held).length > 0) await restoreHealthColumns(store.deps, { tableId, rowId: sourceId, values: held });
-        await deleteHealthHold(store.deps, sourceId);
-        c.holds += 1;
-        finished += 1;
-      } catch {
-        skip.add(hold.$id as string);
-        c.failures += 1;
-      }
+      fresh += 1;
+      seen.add(holdId);
+      if (!budget.spend()) return false;
+      const done = await restoreOne(store, athleteId, hold, c, seen);
+      if (!done) cursor = holdId; // still there: pages resume after it
     }
-    if (finished === 0 || page.length < PAGE) break;
+    if (page.length < PAGE || fresh === 0) break;
   }
   return true;
+}
+
+/** One hold back onto its row. True when the hold is gone, false when it is left. */
+async function restoreOne(store: HealthSyncStore, athleteId: string, hold: Row, c: SyncCounters, seen: Set<string>): Promise<boolean> {
+  const holdId = str(hold, "$id");
+  const sourceId = str(hold, "source_id");
+  const tableId = str(hold, "source_table");
+  if ((tableId !== "sets" && tableId !== "sessions") || !sourceId) {
+    c.failures += 1;
+    return false;
+  }
+  try {
+    const source = await store.getRow(tableId, sourceId);
+    if (!source) {
+      // Deleted while held. The athlete removed the row, so its note goes and
+      // its clip is left unreferenced for the orphan sweep, which checks a
+      // fresh backup before it deletes anything.
+      await deleteHealthHold(store.deps, holdId);
+      c.orphans += 1;
+      return true;
+    }
+    const toWrite: Values = {};
+    const heldValues: Values = {};
+    let differs = false;
+    for (const column of HOLD_COLUMNS) {
+      if (!(HEALTH_FIELD_COLUMNS[tableId] as readonly string[]).includes(column)) continue;
+      const value = str(hold, column);
+      if (!value) continue;
+      heldValues[column] = value;
+      const now = str(source, column);
+      // Never over a value the row has now: it is newer than the hold and not
+      // this sync's to overwrite. Two different notes are joined when they fit;
+      // anything else that differs is kept for a person to look at.
+      if (!now) toWrite[column] = value;
+      else if (now === value || (column === "notes" && now.includes(value))) continue;
+      else if (column === "notes" && mergedNote(tableId, now, value) !== null) toWrite[column] = mergedNote(tableId, now, value) as string;
+      else differs = true;
+    }
+    if (differs) {
+      c.kept += 1;
+      return false;
+    }
+    const clipId = str(hold, "video_file_id");
+    if (clipId && !(await restampFiles(store, athleteId, clipId, "shared", c))) return false;
+    if (Object.keys(toWrite).length > 0) await restoreHealthColumns(store.deps, { tableId, rowId: sourceId, values: toWrite });
+    await deleteHealthHold(store.deps, holdId);
+    // A withhold running at the same moment may have reused this hold and then
+    // cleared the row. Check the row still carries what was restored; if not,
+    // the hold is made again from the values in hand.
+    const after = await store.getRow(tableId, sourceId);
+    const lost = (Object.keys(heldValues) as HoldColumn[]).filter((column) => !after || !str(after, column));
+    if (lost.length > 0) {
+      const again: Values = {};
+      for (const column of lost) again[column] = heldValues[column];
+      seen.add(await ensureHold(store, athleteId, tableId, sourceId, again));
+      return false;
+    }
+    c.holds += 1;
+    return true;
+  } catch {
+    c.failures += 1;
+    return false;
+  }
 }
 
 /**

@@ -26,13 +26,19 @@ export interface RestConfig {
 const enc = encodeURIComponent;
 
 /** `queries[i]=<json>`, as the SDK sends a GET. */
-export function restQuery(where: Readonly<Record<string, string | readonly string[]>>, limit: number): string {
+export function restQuery(
+  where: Readonly<Record<string, string | readonly string[]>>,
+  limit: number,
+  order: { orderDesc?: string; orderAsc?: string } = {},
+): string {
   const params = new URLSearchParams();
   let i = 0;
   for (const [attribute, value] of Object.entries(where)) {
     const values = typeof value === "string" ? [value] : [...value];
     params.append(`queries[${i++}]`, JSON.stringify({ method: "equal", attribute, values }));
   }
+  if (order.orderDesc) params.append(`queries[${i++}]`, JSON.stringify({ method: "orderDesc", attribute: order.orderDesc }));
+  if (order.orderAsc) params.append(`queries[${i++}]`, JSON.stringify({ method: "orderAsc", attribute: order.orderAsc }));
   params.append(`queries[${i}]`, JSON.stringify({ method: "limit", values: [limit] }));
   return params.toString();
 }
@@ -93,8 +99,13 @@ export function restTables(config: RestConfig) {
 
   return {
     writer,
-    async listRows(tableId: string, where: Readonly<Record<string, string | readonly string[]>>, limit: number) {
-      const response = await f(`${rows(tableId)}?${restQuery(where, limit)}`, { method: "GET", headers });
+    async listRows(
+      tableId: string,
+      where: Readonly<Record<string, string | readonly string[]>>,
+      limit: number,
+      order: { orderDesc?: string; orderAsc?: string } = {},
+    ) {
+      const response = await f(`${rows(tableId)}?${restQuery(where, limit, order)}`, { method: "GET", headers });
       if (!response.ok) throw await fail(`list ${tableId}`, response);
       const page = (await response.json()) as { rows?: unknown };
       return (Array.isArray(page.rows) ? page.rows : []).filter((r): r is Row => Boolean(r) && typeof r === "object");

@@ -4,6 +4,7 @@ import { Query } from "appwrite";
 import { browserAppwrite } from "@/appwrite/browser-client";
 import { CONSENT_PAGE, CONSENT_TABLE } from "@/appwrite/documents/consent";
 import { stateFromRows, type ConsentChange, type ConsentState } from "./consent";
+import { clearParked } from "./health-parking";
 import type { ConsentSource } from "./versions";
 
 /**
@@ -84,22 +85,93 @@ async function post(path: string, body?: unknown): Promise<{ response: Response;
   return { response, json: (await response.json().catch(() => ({}))) as Record<string, unknown> };
 }
 
+const pendingKey = (userId: string) => `snb-health-sync-pending:${userId}`;
+
+/**
+ * Whether the last health sync for this user did not finish. Kept on the
+ * device so the next load picks it up: a sync that stopped at its time budget,
+ * or after a request that timed out, is otherwise never retried for a user
+ * whose consent is held and who has nothing left to hide.
+ */
+export function isHealthSyncPending(userId: string): boolean {
+  try {
+    return window.localStorage.getItem(pendingKey(userId)) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function setHealthSyncPending(userId: string, pending: boolean): void {
+  try {
+    if (pending) window.localStorage.setItem(pendingKey(userId), "1");
+    else window.localStorage.removeItem(pendingKey(userId));
+  } catch {
+    // Storage blocked: the next consent read still finds anything held.
+  }
+}
+
+/** Whether any health data is still held back for this user (their own holds, readable by them). */
+export async function heldRowsRemain(userId: string): Promise<boolean> {
+  const { tables, databaseId } = browserAppwrite();
+  try {
+    const page = await tables.listRows({
+      databaseId,
+      tableId: "health_holds",
+      queries: [Query.equal("athlete_id", userId), Query.limit(1)],
+      ttl: 0,
+    });
+    return page.rows.length > 0;
+  } catch {
+    // No table yet (v30 not applied), or offline: nothing known to be held.
+    return false;
+  }
+}
+
 /**
  * Records `changes` and returns the state the server now holds, with what the
  * server did about health data when the change was to the health consent.
  * Throws ConsentSaveError on a refusal and whatever fetch throws when offline:
  * the screens show both as "couldn't save" and keep the person where they are.
+ *
+ * One exception, so the screen never says "couldn't save" about something that
+ * was saved: if the request failed but the consent row is there (the route
+ * recorded it and then ran out of time on the sync, or the answer was lost),
+ * it answers as saved with a sync that is not complete, and the caller goes on
+ * to finish it.
  */
 export async function saveConsentsWithSync(
   userId: string,
   source: ConsentSource,
   changes: ConsentChange[],
 ): Promise<{ state: ConsentState; sync: HealthSyncSummary | null }> {
-  const { response, json } = await post("/api/consent", { source, consents: changes });
-  const body = json as { state?: ConsentState; reason?: string; sync?: HealthSyncSummary };
-  if (!response.ok || !body.state) throw new ConsentSaveError(response.status, body.reason ?? null);
-  remember(userId, body.state);
-  return { state: body.state, sync: body.sync ?? null };
+  let failure: unknown;
+  try {
+    const { response, json } = await post("/api/consent", { source, consents: changes });
+    const body = json as { state?: ConsentState; reason?: string; sync?: HealthSyncSummary };
+    if (response.ok && body.state) {
+      remember(userId, body.state);
+      return { state: body.state, sync: body.sync ?? null };
+    }
+    failure = new ConsentSaveError(response.status, body.reason ?? null);
+    // A refusal with a reason (stale version, not withdrawable) is the server
+    // saying no, not a timeout: nothing to recover.
+    if (body.reason) throw failure;
+  } catch (error) {
+    failure = error;
+    if (error instanceof ConsentSaveError && error.reason) throw error;
+  }
+  try {
+    const state = await readMyConsents(userId, { fresh: true });
+    const applied = changes.every((c) => state[c.kind]?.granted === c.granted && state[c.kind]?.version === c.version);
+    if (applied) {
+      const health = changes.find((c) => c.kind === "health");
+      setHealthSyncPending(userId, true);
+      return { state, sync: health ? { direction: health.granted ? "restore" : "withhold", complete: false } : null };
+    }
+  } catch {
+    // Cannot tell: say what we know, which is that it did not save.
+  }
+  throw failure;
 }
 
 export async function saveConsents(userId: string, source: ConsentSource, changes: ConsentChange[]): Promise<ConsentState> {
@@ -117,14 +189,47 @@ export async function syncHealthOnce(): Promise<HealthSyncSummary | null> {
   }
 }
 
-/** Calls the sync until it says it is complete, up to `passes` times. True when it finished. */
-export async function finishHealthSync(passes = 10): Promise<boolean> {
+/**
+ * Calls the sync until it says it is complete, up to `passes` times. True when
+ * it finished. With a user id it records whether it did, so a load after one
+ * that did not finish tries again (`isHealthSyncPending`).
+ */
+export async function finishHealthSync(passes = 10, userId?: string): Promise<boolean> {
   for (let i = 0; i < passes; i += 1) {
     const sync = await syncHealthOnce();
-    if (!sync) return false;
-    if (sync.complete) return true;
+    if (!sync) break;
+    if (sync.complete) {
+      if (userId) setHealthSyncPending(userId, false);
+      return true;
+    }
   }
+  if (userId) setHealthSyncPending(userId, true);
   return false;
+}
+
+export type DeleteHeldOutcome = "deleted" | "nothing" | "incomplete" | "consent-held";
+
+/**
+ * "Delete what's held now": calls POST /api/consent/delete-held until it says
+ * it is finished, up to `passes` times. Throws when the server could not be
+ * reached or refused for any reason but the consent being held (which is an
+ * answer, not a failure). Notes parked on this device go with it, so nothing
+ * of what was held is left behind in this browser either.
+ */
+export async function deleteHeldHealth(userId: string, passes = 20): Promise<DeleteHeldOutcome> {
+  let removed = false;
+  for (let i = 0; i < passes; i += 1) {
+    const { response, json } = await post("/api/consent/delete-held");
+    if (response.status === 409) return "consent-held";
+    const body = json as { status?: string; complete?: boolean; removed?: boolean };
+    if (!response.ok || body.status !== "ok") throw new Error(`delete-held answered ${response.status}`);
+    removed ||= body.removed === true;
+    if (body.complete) {
+      clearParked(userId);
+      return removed ? "deleted" : "nothing";
+    }
+  }
+  return "incomplete";
 }
 
 /** For tests: forget everything this page load has learned. */

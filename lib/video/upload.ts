@@ -142,8 +142,11 @@ export async function attachClipToSet(
   ).finally(unwatch);
 
   if (stopper?.signal.aborted) {
-    // The blob stays in the pending store; the partial file does not stay on
-    // the server. Re-granting resumes it from the start.
+    // The blob stays in the pending store; nothing of it stays on the server,
+    // the poster included. The poster is uploading beside the clip, so it is
+    // let settle first, or it would land after the delete. Re-granting resumes
+    // from the start.
+    await poster.catch(() => null);
     await discardClipFile(fileId);
     return { ok: false, reason: "consent", message: CONSENT_HELD_MESSAGE };
   }
@@ -219,6 +222,13 @@ export async function resumeInterruptedUploads(athleteId: string): Promise<{ res
       name: entry.name,
     });
 
+    if (result.ok && !(await consentAllows(athleteId))) {
+      // B1: consent withdrawn while it uploaded. Not attached and not left on
+      // the server, poster included; the blob stays for when it returns.
+      await discardClipFile(entry.fileId);
+      failed += 1;
+      continue;
+    }
     if (result.ok) {
       // The blob is still in hand, so a resumed clip gets its poster too.
       // Forgotten after the attach is queued, as for a fresh clip.

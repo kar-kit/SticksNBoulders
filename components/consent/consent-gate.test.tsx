@@ -60,6 +60,7 @@ const gate = () => screen.queryByRole("heading", { name: TERMS_COPY.reconsentHea
 beforeEach(() => {
   resetConsentServer();
   resetConsentStore();
+  window.localStorage.clear();
   online = true;
   Object.defineProperty(window.navigator, "onLine", { configurable: true, get: () => online });
   vi.stubGlobal("fetch", vi.fn(fakeFetch));
@@ -213,5 +214,56 @@ describe("the gate and health data stored before the consent existed (B1)", () =
     renderGate();
     await new Promise((r) => setTimeout(r, 20));
     expect(consentServer.syncCalls).toBe(0);
+  });
+});
+
+describe("the gate finishes what a withdrawal or a re-grant left undone (B1)", () => {
+  const holdsHealth = () => seedConsent({ user_id: "u1", kind: "health", version: HEALTH_CONSENT_VERSION });
+
+  it("asks the server to finish a restore that did not complete, when the consent is held and the device remembers it", async () => {
+    accepted();
+    holdsHealth();
+    window.localStorage.setItem("snb-health-sync-pending:u1", "1");
+    consentServer.syncScript = [{ direction: "restore", complete: true }];
+    renderGate();
+    await waitFor(() => expect(consentServer.syncCalls).toBe(1));
+    await waitFor(() => expect(window.localStorage.getItem("snb-health-sync-pending:u1")).toBeNull());
+  });
+
+  it("asks when the consent is held and something is still held back, though the device remembers nothing", async () => {
+    accepted();
+    holdsHealth();
+    consentServer.holds = 1;
+    consentServer.syncScript = [{ direction: "restore", complete: true }];
+    renderGate();
+    await waitFor(() => expect(consentServer.syncCalls).toBe(1));
+  });
+
+  it("asks nothing for an account that holds the consent and has nothing held back", async () => {
+    accepted();
+    holdsHealth();
+    renderGate();
+    await waitFor(() => expect(consentServer.reads).toBeGreaterThan(0));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(consentServer.syncCalls).toBe(0);
+  });
+
+  it("writes the notes parked on this device, once, when the consent is held", async () => {
+    vi.stubEnv("NEXT_PUBLIC_CONSENT_FLOW", "on");
+    accepted();
+    holdsHealth();
+    const { parkNote } = await import("@/lib/legal/health-parking");
+    parkNote("u1", { tableId: "sets", rowId: "s1", notes: "Typed offline" });
+    consentServer.rowStore["sets/s1"] = { notes: null };
+    renderGate();
+    await waitFor(() => expect(consentServer.rowWrites).toEqual([{ op: "update", tableId: "sets", data: { notes: "Typed offline" } }]));
+    vi.unstubAllEnvs();
+  });
+
+  it("keeps trying on the next load when the sync did not finish this time", async () => {
+    accepted();
+    consentServer.syncScript = [{ direction: "withhold", complete: false }];
+    renderGate();
+    await waitFor(() => expect(window.localStorage.getItem("snb-health-sync-pending:u1")).toBe("1"));
   });
 });

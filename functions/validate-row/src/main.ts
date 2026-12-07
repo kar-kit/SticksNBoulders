@@ -1,5 +1,5 @@
 import { cascadeFor, verdictFor, type Cascade, type Row } from "../../../appwrite/documents/provenance";
-import { enforceFile, enforceRow, gateOn, restPort } from "../../../appwrite/documents/health-gate-fn";
+import { cascadeHeldDelete, enforceFile, enforceRow, gateOn, restPort } from "../../../appwrite/documents/health-gate-fn";
 import { restTables } from "../../../appwrite/documents/rest-tables";
 
 /**
@@ -93,6 +93,15 @@ export default async function main({ req, res, log, error }: Context) {
   }
 
   if (event.endsWith(".delete")) {
+    // B1: a set or session deleted while its note or clip was held. Only with
+    // HEALTH_CONSENT_GATE=on (the events are subscribed only then too).
+    if ((tableId === "sets" || tableId === "sessions") && gateOn(process.env)) {
+      const health = await healthPort(req, row, log, error);
+      if (!health) return res.json({ action: "skip", reason: "health gate: not configured" });
+      const outcome = await cascadeHeldDelete(health, tableId, rowId);
+      log(`health gate ${tableId}/${rowId} deleted: ${outcome.reason}`);
+      return res.json({ ...outcome, tableId, rowId }, outcome.done === false ? 500 : 200);
+    }
     return cascade({ res, log, error }, tableId, databaseId, rowId, cascadeFor(tableId, row), req.headers["x-appwrite-key"] || "");
   }
 

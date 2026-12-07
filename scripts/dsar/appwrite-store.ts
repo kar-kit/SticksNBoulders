@@ -8,6 +8,7 @@
  */
 import { AppwriteException, Query, Storage, TablesDB, Teams, Users, type Client, type Models } from "node-appwrite";
 import { appwriteBucketSource } from "../backup-driver";
+import { isToleratedMissingTable } from "../optional-tables";
 import { pageAll, pageQueries } from "./paging";
 import type { DsarStore, Removal, StoredAccount, StoredFile, StoredMembership, StoredRow } from "./store";
 
@@ -150,20 +151,27 @@ export function appwriteDsarStore(client: Client, options: StoreOptions): DsarSt
       const out: StoredRow[] = [];
       for (let i = 0; i < values.length; i += IDS_PER_QUERY) {
         const ids = values.slice(i, i + IDS_PER_QUERY);
-        const rows = await pageAll(
-          async (request) => {
-            // ttl 0: a DSAR that reads a cached page misses yesterday's session.
-            const page = await db.listRows({
-              databaseId,
-              tableId,
-              queries: [Query.equal(column, [...ids]), ...pageQueries(request, true)],
-              ttl: 0,
-            });
-            return { total: page.total, items: page.rows.map(toStoredRow) };
-          },
-          (row) => row.$id,
-          `${tableId}.${column}`,
-        );
+        let rows: StoredRow[];
+        try {
+          rows = await pageAll(
+            async (request) => {
+              // ttl 0: a DSAR that reads a cached page misses yesterday's session.
+              const page = await db.listRows({
+                databaseId,
+                tableId,
+                queries: [Query.equal(column, [...ids]), ...pageQueries(request, true)],
+                ttl: 0,
+              });
+              return { total: page.total, items: page.rows.map(toStoredRow) };
+            },
+            (row) => row.$id,
+            `${tableId}.${column}`,
+          );
+        } catch (error) {
+          // A table the schema has and this instance does not yet (v30): no rows.
+          if (isToleratedMissingTable(tableId, error)) continue;
+          throw error;
+        }
         out.push(...rows);
       }
       return out;

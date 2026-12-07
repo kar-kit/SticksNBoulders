@@ -2,13 +2,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { deleteClipIfUnused } from "./clip-cleanup";
 
 const appwrite = vi.hoisted(() => ({
+  listRows: vi.fn<(p: { tableId: string; queries: string[] }) => Promise<unknown>>(),
   getRow: vi.fn<(p: { tableId: string; rowId: string }) => Promise<unknown>>(),
   deleteFile: vi.fn<(p: { bucketId: string; fileId: string }) => Promise<unknown>>(),
 }));
 vi.mock("@/appwrite/browser-client", () => ({
   browserAppwrite: () => ({
     databaseId: "db",
-    tables: { getRow: appwrite.getRow },
+    tables: { getRow: appwrite.getRow, listRows: appwrite.listRows },
     storage: { deleteFile: appwrite.deleteFile },
   }),
 }));
@@ -17,6 +18,7 @@ const notFound = { code: 404, message: "not found" };
 
 beforeEach(() => {
   appwrite.getRow.mockReset();
+  appwrite.listRows.mockReset().mockResolvedValue({ total: 0, rows: [] });
   appwrite.deleteFile.mockReset().mockResolvedValue({});
 });
 
@@ -95,5 +97,51 @@ describe("deleteClipIfUnused", () => {
     appwrite.getRow.mockRejectedValue(notFound);
     appwrite.deleteFile.mockRejectedValue(notFound);
     await expect(deleteClipIfUnused("st-1", "vid-1")).resolves.toBeUndefined();
+  });
+});
+
+describe("deleteClipIfUnused and a clip a health hold keeps (B1)", () => {
+  beforeEach(() => {
+    vi.stubEnv("NEXT_PUBLIC_CONSENT_FLOW", "on");
+    appwrite.getRow.mockRejectedValue(notFound); // the set no longer names it: exactly how a held clip looks
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("keeps a clip that a hold on its set names, and deletes no file", async () => {
+    appwrite.listRows.mockResolvedValue({ total: 1, rows: [{ $id: "set1", video_file_id: "clip1" }] });
+    await deleteClipIfUnused("set1", "clip1");
+    expect(appwrite.deleteFile).not.toHaveBeenCalled();
+    expect(appwrite.listRows).toHaveBeenCalledWith(expect.objectContaining({ tableId: "health_holds" }));
+  });
+
+  it("keeps it when the hold is a second one under a derived id", async () => {
+    appwrite.listRows.mockResolvedValue({ total: 2, rows: [{ $id: "h_abc", video_file_id: null }, { $id: "h_def", video_file_id: "clip1" }] });
+    await deleteClipIfUnused("set1", "clip1");
+    expect(appwrite.deleteFile).not.toHaveBeenCalled();
+  });
+
+  it("still deletes a clip no hold names", async () => {
+    appwrite.listRows.mockResolvedValue({ total: 1, rows: [{ $id: "set1", video_file_id: "another-clip" }] });
+    await deleteClipIfUnused("set1", "clip1");
+    expect(appwrite.deleteFile).toHaveBeenCalledWith({ bucketId: "set_videos", fileId: "clip1" });
+  });
+
+  it("retries rather than deletes when the holds cannot be read", async () => {
+    appwrite.listRows.mockRejectedValue({ code: 500, message: "boom" });
+    await expect(deleteClipIfUnused("set1", "clip1")).rejects.toMatchObject({ code: 500 });
+    expect(appwrite.deleteFile).not.toHaveBeenCalled();
+  });
+
+  it("treats a missing table (v30 not applied) as no holds", async () => {
+    appwrite.listRows.mockRejectedValue(notFound);
+    await deleteClipIfUnused("set1", "clip1");
+    expect(appwrite.deleteFile).toHaveBeenCalledWith({ bucketId: "set_videos", fileId: "clip1" });
+  });
+
+  it("flag off: the holds are never read", async () => {
+    vi.stubEnv("NEXT_PUBLIC_CONSENT_FLOW", "");
+    await deleteClipIfUnused("set1", "clip1");
+    expect(appwrite.listRows).not.toHaveBeenCalled();
+    expect(appwrite.deleteFile).toHaveBeenCalled();
   });
 });

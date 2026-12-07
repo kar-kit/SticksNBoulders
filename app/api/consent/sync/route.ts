@@ -34,6 +34,14 @@ import { callerFrom } from "../../push/caller";
  */
 
 export const runtime = "nodejs";
+/**
+ * Seconds this route may run. The health sync moves up to 60 rows per request
+ * (a hold, a file re-stamp and a clear each), which is well over the platform's
+ * short default when the instance is slow. A request that still runs out of
+ * time has already written the consent row, and the browser reports that
+ * truthfully (lib/legal/consent-store.ts `saveConsentsWithSync`).
+ */
+export const maxDuration = 60;
 
 const byUser = createRateLimiter({ limit: 30, windowMs: 10 * 60_000 });
 const byIp = createRateLimiter({ limit: 120, windowMs: 60_000 });

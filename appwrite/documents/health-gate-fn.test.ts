@@ -133,3 +133,89 @@ describe("HEALTH_CONSENT_GATE", () => {
     for (const v of [undefined, "", "off", "true", "ON", "1"]) expect(gateOn({ HEALTH_CONSENT_GATE: v })).toBe(false);
   });
 });
+
+describe("a set or session deleted while its note or clip is held (B1)", () => {
+  async function held() {
+    const { syncHealthVisibility } = await import("./health-sync");
+    const w = new HealthWorld(A, C);
+    w.addSet("s1", { notes: "Left knee twinged", video_file_id: "clip1", video_poster_id: "clip1_poster", video_proxy_id: "clip1_proxy" });
+    w.addSet("s2", { notes: "Felt heavy" });
+    w.addSession("ses1", { notes: "Slept badly" });
+    w.addClip("clip1");
+    await syncHealthVisibility(w.store, A);
+    return { w, syncHealthVisibility };
+  }
+
+  it("removes the hold and the clip, poster and proxy it kept, and no other athlete's or set's", async () => {
+    const { cascadeHeldDelete } = await import("./health-gate-fn");
+    const { w } = await held();
+    // The set itself is gone (the athlete deleted it); the Function hears the delete.
+    w.tables.sets = w.tables.sets.filter((r) => r.$id !== "s1");
+    const outcome = await cascadeHeldDelete(w.port, "sets", "s1");
+    expect(outcome).toMatchObject({ action: "cascade-holds", done: true });
+    expect(w.get("health_holds", "s1")).toBeUndefined();
+    expect(w.files.size).toBe(0);
+    expect(w.get("health_holds", "s2")).toBeDefined();
+    expect(w.get("health_holds", "ses1")).toBeDefined();
+  });
+
+  it("removes a second hold under a derived id too, so nothing of the row is left", async () => {
+    const { cascadeHeldDelete } = await import("./health-gate-fn");
+    const { w, syncHealthVisibility } = await held();
+    // Written again while the first hold waited: the second value gets its own hold.
+    w.get("sets", "s2")!.notes = "A later note";
+    await syncHealthVisibility(w.store, A);
+    expect(w.seenBy(A, "health_holds").filter((h) => h.source_id === "s2")).toHaveLength(2);
+    w.tables.sets = w.tables.sets.filter((r) => r.$id !== "s2");
+    const outcome = await cascadeHeldDelete(w.port, "sets", "s2");
+    expect(outcome).toMatchObject({ done: true });
+    expect(w.seenBy(A, "health_holds").filter((h) => h.source_id === "s2")).toEqual([]);
+  });
+
+  it("does the same for a session's note", async () => {
+    const { cascadeHeldDelete } = await import("./health-gate-fn");
+    const { w } = await held();
+    w.tables.sessions = [];
+    expect(await cascadeHeldDelete(w.port, "sessions", "ses1")).toMatchObject({ done: true });
+    expect(w.get("health_holds", "ses1")).toBeUndefined();
+  });
+
+  it("does not take a hold that names a row of the other table with the same id", async () => {
+    const { cascadeHeldDelete } = await import("./health-gate-fn");
+    const { w } = await held();
+    await cascadeHeldDelete(w.port, "sessions", "s1");
+    expect(w.get("health_holds", "s1")).toBeDefined();
+  });
+
+  it("answers allow for a table that has no holds, and does nothing for a set with none", async () => {
+    const { cascadeHeldDelete } = await import("./health-gate-fn");
+    const w = new HealthWorld(A, C);
+    expect(await cascadeHeldDelete(w.port, "bodyweight_entries", "x")).toMatchObject({ action: "allow" });
+    expect(await cascadeHeldDelete(w.port, "sets", "none")).toMatchObject({ action: "cascade-holds", done: true });
+    expect(w.log).toEqual([]);
+  });
+
+  it("reports not done, and keeps the hold, when a file cannot be deleted, so the Function answers 500", async () => {
+    const { cascadeHeldDelete } = await import("./health-gate-fn");
+    const { w } = await held();
+    w.port.deleteFile = async () => {
+      throw new Error("storage down");
+    };
+    const outcome = await cascadeHeldDelete(w.port, "sets", "s1");
+    expect(outcome).toMatchObject({ action: "cascade-holds", done: false });
+    expect(w.get("health_holds", "s1")).toBeDefined();
+  });
+});
+
+describe("the Function's consent read (B1)", () => {
+  it("asks for the newest rows first, so the latest word is in the page however long the history", async () => {
+    const { restPort } = await import("./health-gate-fn");
+    const listRows = vi.fn(async () => []);
+    const port = restPort(
+      { writer: new HealthWorld(A, C).writer, listRows, getRow: async () => null, setFilePermissions: async () => "ok", deleteFile: async () => {} },
+      "sticksnboulders",
+    );
+    await port.listConsents(A);
+    expect(listRows).toHaveBeenCalledWith("consents", { user_id: A }, 200, { orderDesc: "accepted_at" });
+  });
+});

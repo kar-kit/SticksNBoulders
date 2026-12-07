@@ -988,7 +988,7 @@ export const schema: DatabaseSpec = {
       id: "health_holds",
       name: "Health holds",
       purpose:
-        "Health data held back from the coach: a set's or a session's note and clip pointers, moved here from the shared row while the athlete does not hold the health consent, and moved back when they do. One row per source row, the row id being the source row's id. Nothing is deleted by a withdrawal; this is where it waits. Written only server side with the API key (the withdrawal sync behind POST /api/consent); read by its athlete alone, never by a coach, so the athlete can still export it.",
+        "Health data held back from the coach: a set's or a session's note and clip pointers, moved here from the shared row while the athlete does not hold the health consent, and moved back when they do. One row per held value set: the first hold for a source row has that row's id, and a row written again while it waited gets a second hold under a derived id. Nothing is deleted by a withdrawal; this is where it waits. Written only server side with the API key (the withdrawal sync behind POST /api/consent); read by its athlete alone, never by a coach, so the athlete can still export it.",
       rowSecurity: true,
       // Server-only, like consents and for the same reason: a session that
       // could create or edit a row here could move somebody else's note, or
@@ -996,8 +996,7 @@ export const schema: DatabaseSpec = {
       permissions: [],
       columns: [
         { key: "athlete_id", type: "string", size: 36, required: true },
-        // Which table the value came from. The row id is the source row's id,
-        // so (source_table, source_id) is unique.
+        // Which table the value came from.
         { key: "source_table", type: "enum", elements: ["sets", "sessions"], required: true },
         { key: "source_id", type: "string", size: 36, required: true },
         // The values held. Each is null when the source row had none, and the
@@ -1013,9 +1012,12 @@ export const schema: DatabaseSpec = {
         // The sync lists one athlete's holds to restore them, and DSAR finds
         // a person's rows by it (scripts/dsar/collect.ts).
         { key: "idx_athlete", type: "key", columns: ["athlete_id"] },
-        // Belt and braces beside the row id: holding the same row twice is
-        // one row, and says so in the schema where the next person looks.
-        { key: "idx_source", type: "unique", columns: ["source_table", "source_id"] },
+        // Not unique, on purpose. A row's own hold has the row's id, but a row
+        // written again while that hold waited gets a second hold under a
+        // derived id, so neither value is overwritten or left visible
+        // (appwrite/documents/health-sync.ts `ensureHold`). Cascading a deleted
+        // set's holds, and the sync, find them by this.
+        { key: "idx_source", type: "key", columns: ["source_table", "source_id"] },
       ],
     },
   ],

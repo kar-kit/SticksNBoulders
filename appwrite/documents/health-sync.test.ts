@@ -155,16 +155,26 @@ describe("giving the consent back", () => {
     expect(w.files.get("set_videos/clip1")?.$permissions).toEqual(videoPermissions({ athleteId: A }));
   });
 
-  it("never overwrites a value the row has now, and keeps the hold instead of dropping it", async () => {
+  it("joins two different notes when they fit, and drops neither", async () => {
     const w = await withdrawn();
     w.get("sets", "s2")!.notes = "Typed after consent came back";
     w.consent("health", true);
     const result = await syncHealthVisibility(w.store, A);
-    expect(result.kept).toBe(1);
-    expect(w.get("sets", "s2")?.notes).toBe("Typed after consent came back");
-    expect(w.get("health_holds", "s2")?.notes).toBe("Felt heavy");
-    // The other rows were restored regardless.
+    expect(result.kept).toBe(0);
+    expect(w.get("sets", "s2")?.notes).toBe("Typed after consent came back\n\nFelt heavy");
+    expect(w.get("health_holds", "s2")).toBeUndefined();
     expect(w.get("sets", "s1")?.notes).toBe("Left knee twinged");
+  });
+
+  it("never overwrites a different clip pointer, and keeps the hold instead of dropping it", async () => {
+    const w = await withdrawn();
+    w.addClip("clip2");
+    w.get("sets", "s1")!.video_file_id = "clip2";
+    w.consent("health", true);
+    const result = await syncHealthVisibility(w.store, A);
+    expect(result.kept).toBe(1);
+    expect(w.get("sets", "s1")?.video_file_id).toBe("clip2");
+    expect(w.get("health_holds", "s1")).toMatchObject({ video_file_id: "clip1", notes: "Left knee twinged" });
   });
 
   it("drops the hold of a row the athlete deleted while it was held, and leaves its clip to the orphan sweep", async () => {
@@ -219,5 +229,167 @@ describe("planHealthSync, the dry run", () => {
     const back = await planHealthSync(w.store, A);
     const restored = await syncHealthVisibility(w.store, A);
     expect([back.bodyweight, back.rows]).toEqual([restored.bodyweight, restored.holds]);
+  });
+});
+
+
+describe("fail closed: a value never stays visible and is never lost", () => {
+  it("withdraw, re-grant that leaves a hold behind, edit, withdraw again: the coach sees nothing and both values are kept", async () => {
+    const w = world();
+    w.consent("health", true);
+    w.consent("health", false);
+    await syncHealthVisibility(w.store, A);
+    expect(w.get("health_holds", "s1")).toMatchObject({ video_file_id: "clip1" });
+
+    // Re-grant, but the restore does not finish: a different clip is attached first.
+    w.addClip("clip2");
+    w.get("sets", "s1")!.video_file_id = "clip2";
+    w.get("sets", "s1")!.notes = "Typed after the re-grant";
+    w.consent("health", true);
+    const partial = await syncHealthVisibility(w.store, A);
+    expect(partial.kept).toBe(1); // the held clip could not go back over clip2
+    expect(w.coachSees("sets").find((r) => r.$id === "s1")?.notes).toBeTruthy(); // visible while consent is held: that is correct
+
+    // Withdraw again. The row's values differ from the hold already waiting.
+    w.consent("health", false);
+    const second = await syncHealthVisibility(w.store, A);
+    expect(second).toMatchObject({ direction: "withhold", complete: true, failures: 0 });
+
+    const seen = w.coachSees("sets").find((r) => r.$id === "s1")!;
+    expect(seen.notes ?? null).toBeNull();
+    expect(seen.video_file_id ?? null).toBeNull();
+    expect(w.fileReadableBy("set_videos", "clip2", C)).toBe(false);
+    expect(w.fileReadableBy("set_videos", "clip1", C)).toBe(false);
+    // Both generations are kept, readable by the athlete alone.
+    const holds = w.seenBy(A, "health_holds").filter((h) => h.source_id === "s1");
+    expect(holds).toHaveLength(2);
+    expect(holds.map((h) => h.video_file_id).sort()).toEqual(["clip1", "clip2"]);
+    expect(holds.some((h) => h.notes === "Typed after the re-grant")).toBe(true);
+    expect(w.coachSees("health_holds")).toEqual([]);
+    // Running it again changes nothing and makes no third hold.
+    await syncHealthVisibility(w.store, A);
+    expect(w.seenBy(A, "health_holds").filter((h) => h.source_id === "s1")).toHaveLength(2);
+  });
+
+  it("a row whose notes differ from an existing hold is held under a second id, not left visible", async () => {
+    const w = world();
+    await syncHealthVisibility(w.store, A);
+    w.get("sets", "s2")!.notes = "Something else typed meanwhile";
+    const again = await syncHealthVisibility(w.store, A);
+    expect(again).toMatchObject({ complete: true, failures: 0 });
+    expect(w.get("sets", "s2")?.notes ?? null).toBeNull();
+    expect(w.seenBy(A, "health_holds").filter((h) => h.source_id === "s2").map((h) => h.notes).sort()).toEqual(["Felt heavy", "Something else typed meanwhile"]);
+  });
+
+  it("restore then a withdrawal that cleared the row in between: the hold is made again, nothing is lost", async () => {
+    const w = world();
+    w.consent("health", true);
+    w.consent("health", false);
+    await syncHealthVisibility(w.store, A);
+    w.consent("health", true);
+    // Just before the restore deletes the hold, a concurrent withdrawal has
+    // reused it and cleared the row.
+    w.before.set("deleteRow:health_holds", (id) => {
+      if (id !== "s2") return false;
+      w.get("sets", "s2")!.notes = null;
+    });
+    await syncHealthVisibility(w.store, A);
+    const holds = w.seenBy(A, "health_holds").filter((h) => h.source_id === "s2");
+    expect(holds.map((h) => h.notes)).toEqual(["Felt heavy"]);
+  });
+
+  it("withhold then a restore that deleted the hold in between: the hold is made again, nothing is lost", async () => {
+    const w = world();
+    // The restore deletes the hold between the withhold's hold and its clear.
+    w.before.set("updateRow:sets", () => {
+      delete w.tables.health_holds?.splice(0, w.tables.health_holds.length)[0];
+    });
+    await syncHealthVisibility(w.store, A);
+    const held = w.seenBy(A, "health_holds").map((h) => h.source_id).sort();
+    expect(held).toContain("s1");
+    expect(held).toContain("s2");
+    expect(w.coachSees("sets").every((r) => !r.notes)).toBe(true);
+  });
+});
+
+describe("a hold id that belongs to another table's row", () => {
+  it("is not taken for this row's hold: the value goes under a derived id and the row is cleared", async () => {
+    const w = new HealthWorld(A, C);
+    w.addSet("dup", { notes: "A set note" });
+    // A session with the same id was held earlier: same hold id, different source.
+    w.tables.health_holds = [{ $id: "dup", athlete_id: A, source_table: "sessions", source_id: "dup", notes: "A session note", held_at: "2026-12-01T00:00:00.000Z", $permissions: [`read("user:${A}")`] }];
+    const result = await syncHealthVisibility(w.store, A);
+    expect(result).toMatchObject({ complete: true, failures: 0 });
+    expect(w.coachSees("sets").find((r) => r.$id === "dup")?.notes ?? null).toBeNull();
+    const notes = w.seenBy(A, "health_holds").map((h) => h.notes).sort();
+    expect(notes).toEqual(["A session note", "A set note"]);
+  });
+});
+
+describe("paging", () => {
+  it("a page of rows that cannot be moved does not stop the rest (more than 50 stuck)", async () => {
+    const w = new HealthWorld(A, C);
+    // 60 sets that will fail to hold, then 10 that can be.
+    for (let i = 0; i < 60; i += 1) w.addSet(`a${String(i).padStart(3, "0")}`, { notes: `stuck ${i}` });
+    for (let i = 0; i < 10; i += 1) w.addSet(`z${String(i).padStart(3, "0")}`, { notes: `fine ${i}` });
+    const original = w.writer.createRow;
+    w.writer.createRow = async (p) => {
+      if (p.tableId === "health_holds" && String(p.rowId).startsWith("a")) throw Object.assign(new Error("boom"), { code: 500 });
+      return original(p);
+    };
+    const result = await syncHealthVisibility(w.store, A, { budget: 500 });
+    expect(result.complete).toBe(false);
+    expect(result.failures).toBe(60);
+    // Every later row was still moved and hidden.
+    for (let i = 0; i < 10; i += 1) expect(w.get("sets", `z${String(i).padStart(3, "0")}`)?.notes ?? null).toBeNull();
+    expect(w.seenBy(A, "health_holds")).toHaveLength(10);
+  });
+
+  it("more than 50 holds restore in one pass, with a stuck one among them", async () => {
+    const w = new HealthWorld(A, C);
+    for (let i = 0; i < 120; i += 1) w.addSet(`s${String(i).padStart(3, "0")}`, { notes: `n${i}` });
+    await syncHealthVisibility(w.store, A, { budget: 1000 });
+    expect(w.seenBy(A, "health_holds")).toHaveLength(120);
+    w.addClip("clipx");
+    w.get("sets", "s010")!.video_file_id = "clipx"; // will conflict with nothing; make one stuck instead
+    w.get("sets", "s010")!.notes = null;
+    w.get("health_holds", "s010")!.video_file_id = "clipY";
+    w.get("sets", "s010")!.video_file_id = "clipZ";
+    w.consent("health", true);
+    const result = await syncHealthVisibility(w.store, A, { budget: 1000 });
+    expect(result.kept).toBe(1);
+    expect(w.seenBy(A, "health_holds").map((h) => h.$id)).toEqual(["s010"]);
+    expect(w.get("sets", "s119")?.notes).toBe("n119");
+  });
+
+  it("walks the athlete's rows once, not once per page", async () => {
+    const w = new HealthWorld(A, C);
+    for (let i = 0; i < 160; i += 1) w.addSet(`s${String(i).padStart(3, "0")}`, { notes: `n${i}` });
+    const cursors: Array<string | null> = [];
+    const original = w.store.setsPage;
+    w.store.setsPage = async (a, after, n) => (cursors.push(after), original(a, after, n));
+    await syncHealthVisibility(w.store, A, { budget: 1000 });
+    // 160 rows in pages of 50: four reads, each starting after the one before.
+    expect(cursors).toEqual([null, "s049", "s099", "s149"]);
+  });
+});
+
+describe("files nothing points at", () => {
+  it("a clip and a poster that no set references are withheld too", async () => {
+    const w = world();
+    w.addClip("orphanclip"); // uploaded, never attached
+    w.files.set("set_video_posters/lateposter", { bucketId: "set_video_posters", $id: "lateposter", $permissions: videoPermissions({ athleteId: A }) });
+    await syncHealthVisibility(w.store, A);
+    for (const [b, id] of [["set_videos", "orphanclip"], ["set_video_posters", "lateposter"], ["set_video_posters", "orphanclip_poster"]] as const) {
+      expect(w.fileReadableBy(b, id, C), `${b}/${id}`).toBe(false);
+      expect(w.fileReadableBy(b, id, A), `${b}/${id} athlete`).toBe(true);
+    }
+  });
+
+  it("leaves another athlete's files alone", async () => {
+    const w = world();
+    w.files.set("set_videos/bclip", { bucketId: "set_videos", $id: "bclip", $permissions: videoPermissions({ athleteId: "athlete_b" }) });
+    await syncHealthVisibility(w.store, A);
+    expect(w.files.get("set_videos/bclip")?.$permissions).toEqual(videoPermissions({ athleteId: "athlete_b" }));
   });
 });

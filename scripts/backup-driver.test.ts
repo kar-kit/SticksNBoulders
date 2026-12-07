@@ -74,6 +74,35 @@ const user = (over: Partial<BackupUser> = {}): BackupUser => ({
   ...over,
 });
 
+const tableNotFound = () => new AppwriteException("Table with the requested ID could not be found.", 404, "table_not_found");
+
+describe("appwriteSource and a table schema v30 has but the instance does not yet (B1)", () => {
+  const sourceFor = (tableIds: string[]) => {
+    const { db, users, teams } = fakes();
+    return { db, source: appwriteSource(db as unknown as TablesDB, users as unknown as Users, teams as unknown as Teams, { databaseId: "main", tableIds }) };
+  };
+
+  it("reads health_holds as no rows when the table is not there, so a dump, the orphan sweep and a DSAR do not stop", async () => {
+    const { db, source } = sourceFor(["sets", "health_holds"]);
+    db.listRows.mockRejectedValue(tableNotFound());
+    expect(await source.rowPage("health_holds", null, 100)).toEqual({ total: 0, rows: [] });
+  });
+
+  it("still fails for any other table that is missing", async () => {
+    const { db, source } = sourceFor(["sets", "health_holds"]);
+    db.listRows.mockRejectedValue(tableNotFound());
+    await expect(source.rowPage("sets", null, 100)).rejects.toMatchObject({ code: 404 });
+  });
+
+  it("still fails for health_holds on any other error", async () => {
+    const { db, source } = sourceFor(["health_holds"]);
+    db.listRows.mockRejectedValue(serverError());
+    await expect(source.rowPage("health_holds", null, 100)).rejects.toMatchObject({ code: 500 });
+    db.listRows.mockRejectedValue(new AppwriteException("Row with the requested ID could not be found.", 404, "row_not_found"));
+    await expect(source.rowPage("health_holds", null, 100)).rejects.toMatchObject({ code: 404 });
+  });
+});
+
 describe("appwriteSource (dump)", () => {
   it("keeps each row's permissions and moves only non-$ fields into data", async () => {
     const { db, source } = fakes();

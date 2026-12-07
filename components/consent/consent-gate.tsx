@@ -2,7 +2,15 @@
 
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { holds, needsRequired } from "@/lib/legal/consent";
-import { finishHealthSync, knownConsents, readMyConsents, subscribeConsents } from "@/lib/legal/consent-store";
+import {
+  finishHealthSync,
+  heldRowsRemain,
+  isHealthSyncPending,
+  knownConsents,
+  readMyConsents,
+  subscribeConsents,
+} from "@/lib/legal/consent-store";
+import { replayParkedHealth } from "@/appwrite/documents/browser-writer";
 import { TermsStep } from "./terms-step";
 
 /**
@@ -54,18 +62,26 @@ export default function ConsentGate({ userId }: { userId: string }) {
     void readMyConsents(userId).catch(() => {});
   }, [online, state, userId]);
 
-  // B1 (docs/health-consent-gate.md): an account that does not hold the health
-  // consent may still have bodyweight, notes or video stored from before the
-  // gate. The first time it is opened online with the flag on, ask the server
-  // to take them out of the coach's view. Once per page load, and silent: the
-  // server decides from the consent table, so this can only ever hide.
+  // B1 (docs/health-consent-gate.md), once per page load, silent, and only
+  // ever in the direction the consent table says:
+  //   - not held: stored bodyweight, notes or video from before the gate (or a
+  //     withdrawal that did not finish) are taken out of the coach's view;
+  //   - held: a restore that did not finish (a time budget, a timeout) is
+  //     finished, then notes parked on this device are written.
   const reconciled = useRef(false);
   const heldNow = state ? holds(state, "health") : null;
   useEffect(() => {
-    if (!online || heldNow !== false || reconciled.current) return;
+    if (!online || heldNow === null || reconciled.current) return;
     reconciled.current = true;
-    void finishHealthSync().catch(() => {});
-  }, [online, heldNow]);
+    void (async () => {
+      if (!heldNow) {
+        await finishHealthSync(10, userId);
+        return;
+      }
+      if (isHealthSyncPending(userId) || (await heldRowsRemain(userId))) await finishHealthSync(10, userId);
+      await replayParkedHealth(userId);
+    })().catch(() => {});
+  }, [online, heldNow, userId]);
 
   const blocking = online && state !== null && needsRequired(state);
   if (!blocking) return null;

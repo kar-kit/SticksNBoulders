@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import { useSession } from "@/lib/auth/session-context";
 import { browserAppwrite } from "@/appwrite/browser-client";
+import { posterIdFor } from "@/appwrite/documents/poster";
+import { proxyIdFor } from "@/appwrite/documents/proxy";
 import type { ConsentState } from "./consent";
 import type { HealthGateStatus } from "./health-gate";
 
@@ -73,15 +75,27 @@ export function watchHealthClosed(userId: string, onClosed: () => void): () => v
 
 /**
  * Deletes a partly or fully uploaded clip that must not stay on the server,
- * with the athlete's own session (the clip's stamp lets them delete it).
- * Best effort: the validate-row Function and the orphan sweep are behind it.
+ * with its poster and its proxy (their ids are derived from the clip's), using
+ * the athlete's own session: all three are stamped so the athlete may delete
+ * them. Best effort per file: a file that is not there is fine, and the
+ * validate-row Function, the withdrawal sync's unattached-files pass and the
+ * orphan sweep are behind it.
  */
 export async function discardClipFile(fileId: string): Promise<void> {
-  try {
-    const { storage } = browserAppwrite();
-    await storage.deleteFile({ bucketId: "set_videos", fileId });
-  } catch {
-    // Not there, or offline: nothing more to do from here.
+  const { storage } = browserAppwrite();
+  const posterId = posterIdFor(fileId);
+  const proxyId = proxyIdFor(fileId);
+  const ids: Array<[string, string]> = [
+    ["set_videos", fileId],
+    ...(posterId ? ([["set_video_posters", posterId]] as Array<[string, string]>) : []),
+    ...(proxyId ? ([["set_video_proxies", proxyId]] as Array<[string, string]>) : []),
+  ];
+  for (const [bucketId, id] of ids) {
+    try {
+      await storage.deleteFile({ bucketId, fileId: id });
+    } catch {
+      // Not there, or offline: nothing more to do from here.
+    }
   }
 }
 

@@ -300,6 +300,14 @@ export function fakeNodeAppwrite<T extends object>(actual: T) {
       if (permissions) file.$permissions = permissions;
       return { ...file };
     }
+    async listFiles({ bucketId, queries }: { bucketId: string; queries?: string[] }) {
+      admin(this.client, "storage.listFiles");
+      const rows = [...appwrite.files.values()]
+        .filter((f) => f.bucketId === bucketId)
+        .map((f) => ({ ...f, $permissions: [...f.$permissions] }));
+      const files = applyQueries(rows as Row[], queries);
+      return { total: files.length, files };
+    }
     async deleteFile({ bucketId, fileId }: { bucketId: string; fileId: string }) {
       admin(this.client, "storage.deleteFile");
       appwrite.files.delete(`${bucketId}/${fileId}`);

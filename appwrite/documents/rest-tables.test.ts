@@ -112,3 +112,22 @@ describe("restTables", () => {
     expect(await denied.tables.fileCreatedAt("set_videos", "file1")).toBeNull();
   });
 });
+
+describe("restQuery ordering (B1)", () => {
+  it("adds an order before the limit, in the form the SDK sends", () => {
+    const params = new URLSearchParams(restQuery({ user_id: "a" }, 200, { orderDesc: "accepted_at" }));
+    expect(JSON.parse(params.get("queries[1]") as string)).toEqual({ method: "orderDesc", attribute: "accepted_at" });
+    expect(JSON.parse(params.get("queries[2]") as string)).toEqual({ method: "limit", values: [200] });
+  });
+
+  it("is what it was with no order", () => {
+    const params = new URLSearchParams(restQuery({ user_id: "a" }, 25));
+    expect([...params.keys()]).toEqual(["queries[0]", "queries[1]"]);
+  });
+
+  it("sends the order over the wire in listRows", async () => {
+    const { calls, tables } = withFetch(() => Response.json({ rows: [] }));
+    await tables.listRows("consents", { user_id: "a" }, 200, { orderDesc: "accepted_at" });
+    expect(decodeURIComponent(calls[0].url)).toContain('"method":"orderDesc","attribute":"accepted_at"');
+  });
+});
