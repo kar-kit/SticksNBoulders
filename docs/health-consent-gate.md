@@ -103,7 +103,8 @@ One table, `health_holds`, appended after `access_codes`, additive. The first ho
 
 - `check:sw`: 28 precached assets on both. 60 chunk files on both. The shell pages are the same size: `/me` 19,429 B, `/` 13,705 B, `/sign-in` 18,680 B, `/today` 19,717 B.
 - Total JS in `static/chunks` is 5,630 B larger (2,503,268 against 2,497,638), in route chunks the shell does not precache.
-- Flag on (`NEXT_PUBLIC_CONSENT_FLOW=on`, `NEXT_PUBLIC_LEGAL_PAGES=on`): builds, `check:sw` ok with 31 assets.
+- Re-measured on 7 Dec 2026 after the review fixes and the hold limit, against `1006a58`, both from `git archive` copies at equal-length paths: still 28 precached assets, 60 chunk files, and the same four shell pages byte for byte (`/me` 19,429, `/` 13,705, `/sign-in` 18,680, `/today` 19,717). Total JS in `static/chunks` is 6,236 B larger (2,503,874 against 2,497,638).
+- Flag on (`NEXT_PUBLIC_CONSENT_FLOW=on`, `NEXT_PUBLIC_LEGAL_PAGES=on`): builds, and `/api/consent/delete-held` is in the route table. `check:sw` is ok with `SNB_BUILD_ID=measure-id-3` (34 assets) and fails with `measure` and `m2` on the same code: the worker's URL extraction cut a chunk path in two at an RSC push boundary (`/_next/static/chunks/0hn` for `0hnofb603-zi9.js`). That is the latent bug in `assetsIn` in `public/sw.js` already recorded in docs/marketing-page.md, not something B1 does. It will surface on some build the day the flag goes on, so run `npm run check:sw` on the real flag-on production build before releasing it, and fix `assetsIn` in its own change first.
 
 Getting there took three changes worth knowing about, because the first version added two precached assets to every shell page: the browser gate is a decorator on the row writer, not code in `write.ts` (which B1 does not touch); the refusal class lives in an import-free module (`lib/legal/health-gate-error.ts`) because the offline runner imports it; and every `import()` of the gate sits inside a branch the bundler folds on the flag (`health-gate-client.ts`, `browser-writer.ts`). A future change that puts one outside will show up as a changed asset count in `check:sw`.
 
@@ -144,6 +145,7 @@ Decided on 3 Dec 2026:
 
 1. **Gate the sick-day note, the call-in and comments on a clip too?** Not decided. They stay ungated exactly as before B1, and the Privacy Policy and the Privacy switch copy say so plainly (they still reach the coach after withdrawal). Mr. Mackey's view is that the free text is arguably health data and suggests gating the text but keeping the call-in event. Joey to decide before the flag goes on.
 2. **Schedule `health:prune`** on atlas (step 3a). Until then the 90 days is not enforced.
+   **Fix `assetsIn` in `public/sw.js`** (a URL cut at an RSC push boundary fails the worker's install, flag on or off), and run `check:sw` on the real production build.
 3. **Tell Ruairi in writing** before step 4.
 4. **Run the live checks.** `npm run appwrite:probe` and `npm run e2e:health-gate` have not been run (they need Joey's approval to touch the live instance). Everything above is proven against in-memory fakes only; the permission re-stamp, the Function reading consent and file-event granularity are unverified live.
 5. **Solicitor.** The policy's health wording, the lawful basis for holding withdrawn data for 90 days, "readable only by you" for a service whose operator can reach all data, and the 30-day backup tail after deletion.
