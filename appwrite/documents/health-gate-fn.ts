@@ -54,8 +54,23 @@ export interface Standing {
    * in force (the latest health row at that instant was a grant, to any
    * wording). A creation time that is unknown or unreadable counts as lawful:
    * unknown age is never grounds to delete.
+   *
+   * Kept for the callers that ask "was it lawful"; deletion is decided by
+   * `removable`, which is narrower: lawful is not the opposite of removable,
+   * because an account with no consent row at all is neither.
    */
   lawfulAtCreation: boolean;
+  /**
+   * Whether the Function may DELETE a row or file created at `createdAt`:
+   * only when the athlete's own withdrawal was in force at that instant (the
+   * latest health row then was a `granted: false`). An account that had never
+   * answered at that instant is not removable, because that is exactly what a
+   * live account looks like while the app's flag is still off and the gate is
+   * already on (docs/health-consent-gate.md, "Turning it on"): their weigh-ins
+   * and clips are ordinary, and are withheld from the circle, never deleted.
+   * Unknown creation time is not removable either.
+   */
+  removable: boolean;
   /** `held` is null because of the wording, not because the rows could not be read. */
   unknownWording?: boolean;
 }
@@ -65,15 +80,22 @@ export async function consentStanding(port: HealthFnPort, athleteId: string, cre
   try {
     rows = (await port.listConsents(athleteId)).filter((r) => r.user_id === athleteId);
   } catch {
-    return { held: null, lawfulAtCreation: true };
+    return { held: null, lawfulAtCreation: true, removable: false };
   }
   const versions = { ...CURRENT_VERSIONS, health: port.healthVersion || CURRENT_VERSIONS.health };
   const status = healthStatus(stateFromRows(rows), versions);
   const held = status === "granted" ? true : status === "outdated" ? null : false;
   const at = typeof createdAt === "string" ? Date.parse(createdAt) : Number.NaN;
-  if (Number.isNaN(at)) return { held, lawfulAtCreation: true, ...(status === "outdated" ? { unknownWording: true } : {}) };
+  const unknown = status === "outdated" ? { unknownWording: true } : {};
+  if (Number.isNaN(at)) return { held, lawfulAtCreation: true, removable: false, ...unknown };
   const then = stateFromRows(rows.filter((r) => typeof r.accepted_at === "string" && Date.parse(r.accepted_at) <= at));
-  return { held, lawfulAtCreation: then.health?.granted === true, ...(status === "outdated" ? { unknownWording: true } : {}) };
+  return {
+    held,
+    lawfulAtCreation: then.health?.granted === true,
+    // A withdrawal, and only a withdrawal, in force at the instant.
+    removable: then.health !== null && then.health.granted === false,
+    ...unknown,
+  };
 }
 
 /** True, false, or null when consent could not be read or is for a wording the bundle does not know (never a reason to act). */
@@ -96,7 +118,7 @@ export async function enforceRow(port: HealthFnPort, tableId: string, row: Row, 
     return { action: "allow", reason: standing.unknownWording ? "consent is for a wording this deploy does not know; the app's sync decides" : "consent could not be read" };
   }
 
-  const verdict = healthVerdictFor(tableId, row, op, standing.held, standing.lawfulAtCreation);
+  const verdict = healthVerdictFor(tableId, row, op, standing.held, standing.removable);
   const rowId = String(row.$id ?? "");
   try {
     if (verdict.action === "remove-row") {
@@ -163,7 +185,7 @@ export async function enforceFile(port: HealthFnPort, bucketId: string, file: Ro
   const athleteId = gatedUploadOwner(bucketId, file);
   if (!athleteId) return { action: "allow", reason: `${bucketId} upload is not one the gate looks at` };
   const standing = await consentStanding(port, athleteId, file.$createdAt);
-  const verdict = healthFileVerdictFor(standing.held, standing.lawfulAtCreation);
+  const verdict = healthFileVerdictFor(standing.held, standing.removable);
   if (verdict.action === "allow") return { action: verdict.action, reason: verdict.reason };
   try {
     if (verdict.action === "withhold-file") {

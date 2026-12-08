@@ -14,14 +14,25 @@ const A = "athlete_a";
 const C = "coach_c";
 
 describe("a write that bypasses the UI, without the consent", () => {
-  it("a weigh-in created straight against Appwrite is removed", async () => {
+  it("a weigh-in created straight against Appwrite after the athlete withdrew is removed", async () => {
     const w = new HealthWorld(A, C);
+    w.consentAt("health", true, "2026-11-30T09:00:00.000Z");
+    w.consentAt("health", false, "2026-12-01T09:00:00.000Z");
     const row = w.addWeighIn("20261202");
     expect(w.coachSees("bodyweight_entries")).toHaveLength(1); // visible until the Function runs
     const outcome = await enforceRow(w.port, "bodyweight_entries", row, "create");
     expect(outcome).toMatchObject({ action: "remove-row", done: true });
     expect(w.coachSees("bodyweight_entries")).toEqual([]);
     expect(w.seenBy(A, "bodyweight_entries")).toEqual([]);
+  });
+
+  it("a weigh-in from an account with no consent row at all is withheld, never removed", async () => {
+    const w = new HealthWorld(A, C);
+    const row = w.addWeighIn("20261202");
+    const outcome = await enforceRow(w.port, "bodyweight_entries", row, "create");
+    expect(outcome).toMatchObject({ action: "withhold-row", done: true });
+    expect(w.coachSees("bodyweight_entries")).toEqual([]);
+    expect(w.seenBy(A, "bodyweight_entries")).toHaveLength(1);
   });
 
   it("a weigh-in edited straight against Appwrite is withheld, and the earlier one is not destroyed", async () => {
@@ -76,12 +87,24 @@ describe("a write that bypasses the UI, without the consent", () => {
     expect(w.get("health_holds", "s1")?.notes).toBe("Consented, then withdrawn");
   });
 
-  it("a clip uploaded round the browser is deleted from storage", async () => {
+  it("a clip uploaded round the browser after the athlete withdrew is deleted from storage", async () => {
     const w = new HealthWorld(A, C);
+    w.consentAt("health", true, "2026-11-30T09:00:00.000Z");
+    w.consentAt("health", false, "2026-12-01T09:00:00.000Z");
     w.addClip("clip9", false);
     const file = { $id: "clip9", $createdAt: "2026-12-02T00:00:00.000Z", $permissions: videoPermissions({ athleteId: A }) };
     expect(await enforceFile(w.port, "set_videos", file)).toMatchObject({ action: "remove-file", done: true });
     expect(w.files.has("set_videos/clip9")).toBe(false);
+  });
+
+  it("a clip from an account with no consent row at all is withheld, never deleted", async () => {
+    const w = new HealthWorld(A, C);
+    w.addClip("clip9", false);
+    const file = { $id: "clip9", $createdAt: "2026-12-02T00:00:00.000Z", $permissions: videoPermissions({ athleteId: A }) };
+    expect(await enforceFile(w.port, "set_videos", file)).toMatchObject({ action: "withhold-file", done: true });
+    expect(w.files.has("set_videos/clip9")).toBe(true);
+    expect(w.fileReadableBy("set_videos", "clip9", C)).toBe(false);
+    expect(w.fileReadableBy("set_videos", "clip9", A)).toBe(true);
   });
 
   it("leaves a set with no note and no clip alone, and reads nothing to decide that", async () => {
@@ -382,8 +405,16 @@ describe("sick-day notes and an athlete's replies", () => {
     expect(w.coachSees("health_holds")).toEqual([]);
   });
 
-  it("an athlete's reply created without consent is removed; withheld when it was created under consent", async () => {
+  it("an athlete's reply created after a withdrawal is removed; withheld when created under consent or with no consent row", async () => {
+    const none = new HealthWorld(A, C);
+    const noRow = none.addComment("c0");
+    expect(await enforceRow(none.port, "set_comments", noRow, "create")).toMatchObject({ action: "withhold-row", done: true });
+    expect(none.get("set_comments", "c0")).toBeDefined();
+    expect(none.coachSees("set_comments")).toEqual([]);
+
     const w = new HealthWorld(A, C);
+    w.consentAt("health", true, "2026-11-30T09:00:00.000Z");
+    w.consentAt("health", false, "2026-12-01T09:00:00.000Z");
     const reply = w.addComment("c1");
     expect(await enforceRow(w.port, "set_comments", reply, "create")).toMatchObject({ action: "remove-row", done: true });
     expect(w.get("set_comments", "c1")).toBeUndefined();

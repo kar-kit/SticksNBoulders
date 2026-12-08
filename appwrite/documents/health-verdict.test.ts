@@ -28,18 +28,19 @@ describe("healthVerdictFor", () => {
     expect(healthVerdictFor("sets", { athlete_id: A, notes: "x" }, "update", true).action).toBe("allow");
   });
 
-  it("removes a weigh-in CREATED without consent", () => {
-    expect(healthVerdictFor("bodyweight_entries", weighIn, "create", false).action).toBe("remove-row");
+  it("removes a weigh-in CREATED while the athlete's withdrawal was in force", () => {
+    expect(healthVerdictFor("bodyweight_entries", weighIn, "create", false, true).action).toBe("remove-row");
   });
 
-  it("withholds, and never deletes, a weigh-in created while consent was held, however late the Function runs", () => {
-    expect(healthVerdictFor("bodyweight_entries", weighIn, "create", false, true).action).toBe("withhold-row");
+  it("withholds, and never deletes, a weigh-in unless a withdrawal was in force when it was made (default), however late the Function runs", () => {
+    expect(healthVerdictFor("bodyweight_entries", weighIn, "create", false).action).toBe("withhold-row");
+    expect(healthVerdictFor("bodyweight_entries", weighIn, "create", false, false).action).toBe("withhold-row");
   });
 
   it("treats an athlete's own reply like a weigh-in, and a coach's comment as nothing", () => {
     const reply = { $id: "c1", athlete_id: A, author_id: A, body: "ok", $permissions: commentPermissions({ athleteId: A, authorId: A }) };
-    expect(healthVerdictFor("set_comments", reply, "create", false).action).toBe("remove-row");
-    expect(healthVerdictFor("set_comments", reply, "create", false, true).action).toBe("withhold-row");
+    expect(healthVerdictFor("set_comments", reply, "create", false, true).action).toBe("remove-row");
+    expect(healthVerdictFor("set_comments", reply, "create", false).action).toBe("withhold-row");
     expect(healthVerdictFor("set_comments", reply, "update", false).action).toBe("withhold-row");
     const coach = { ...reply, author_id: "coach_c" };
     expect(healthVerdictFor("set_comments", coach, "create", false).action).toBe("allow");
@@ -86,13 +87,14 @@ describe("uploads", () => {
     expect(gatedUploadOwner("avatars", clip)).toBeNull();
   });
 
-  it("removes an upload made without consent, and never one it could not judge", () => {
-    expect(healthFileVerdictFor(false).action).toBe("remove-file");
+  it("removes an upload made after a withdrawal, and never one it could not judge", () => {
+    expect(healthFileVerdictFor(false, true).action).toBe("remove-file");
     expect(healthFileVerdictFor(true).action).toBe("allow");
     expect(healthFileVerdictFor(null).action).toBe("allow");
   });
 
-  it("withholds, and never removes, one uploaded while consent was held", () => {
-    expect(healthFileVerdictFor(false, true).action).toBe("withhold-file");
+  it("withholds, and never removes, one uploaded while consent was held or before any consent row", () => {
+    expect(healthFileVerdictFor(false).action).toBe("withhold-file");
+    expect(healthFileVerdictFor(false, false).action).toBe("withhold-file");
   });
 });
