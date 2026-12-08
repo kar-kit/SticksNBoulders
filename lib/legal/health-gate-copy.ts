@@ -41,11 +41,11 @@ const line = (what: string): Record<Closed, string> => ({
 
 export const HEALTH_GATE_COPY = {
   videoOff: "Video is off",
-  bodyweight: line("New weigh-ins can't be saved, and your coach can't see the ones you have."),
-  notes: line("Notes can't be saved, and your coach can't see the ones you have."),
-  video: line("Clips can't be added, and your coach can't see the ones you have."),
-  sickNote: line("A note with a call-in can't be saved, and your coach can't see the ones you have. Calling in sick still works."),
-  replies: line("Replies on clips can't be sent, and your coach can't see the ones you have."),
+  bodyweight: /*#__PURE__*/ line("New weigh-ins can't be saved, and your coach can't see the ones you have."),
+  notes: /*#__PURE__*/ line("Notes can't be saved, and your coach can't see the ones you have."),
+  video: /*#__PURE__*/ line("Clips can't be added, and your coach can't see the ones you have."),
+  sickNote: /*#__PURE__*/ line("A note with a call-in can't be saved, and your coach can't see the ones you have. Calling in sick still works."),
+  replies: /*#__PURE__*/ line("Replies on clips can't be sent, and your coach can't see the ones you have."),
   noteFieldOff: "Notes are off",
   sickNoteFieldOff: "Sick-day note is off",
   repliesOff: "Replies are off",
