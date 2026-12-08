@@ -145,6 +145,11 @@ describe("the legal pages", () => {
     expect(text).toMatch(/your notes on sets, sessions and sick days, your replies on clips/);
     expect(text).toMatch(/The fact that you called in sick, with its dates, and your coach's own comments are not covered/);
     expect(text).toMatch(/Delete what's held now/);
+    // Round-2 finding 6: say what the app really does. The athlete still sees their
+    // own weigh-ins and replies; only the coach loses them.
+    expect(text).toMatch(/your coach cannot read any of it/);
+    expect(text).toMatch(/You can still see your own weigh-ins and replies in the app/);
+    expect(text).not.toMatch(/the app does not show them to you/);
   });
 
   it("state the backup retention exactly, for backups of an account, with the weekly copy and the video snapshots", () => {

@@ -6,6 +6,8 @@
  * as the ~GBP 100 anchor has been identified and its real price checked, which
  * is why no page quotes a competitor price.
  */
+import { HEALTH_CONSENT_VERSION, PRIVACY_VERSION, TERMS_VERSION } from "@/lib/legal/versions";
+
 export const FOUNDING_PRICE = 29;
 export const LIST_PRICE = 39;
 export const ATHLETE_CAP = 30;
@@ -71,7 +73,24 @@ export const REQUEST_ACCESS_HREF =
  * stopping an unreviewed contract going out under the product's name.
  */
 export const LEGAL_REVIEWED = false;
-export const LEGAL_UPDATED = "3 December 2026";
+/**
+ * The "Last updated" date on both legal pages: the newest of the three
+ * wording versions (`lib/legal/versions.ts`), which are ISO dates. Derived, so
+ * moving a wording version moves the date printed on the page with it
+ * (round-2 finding 6: it said 3 December 2026 while the wording had moved to
+ * 8 December). `config.test.ts` pins the derivation.
+ */
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+export function longDate(iso: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (!match) throw new Error(`longDate: ${iso} is not an ISO date`);
+  const month = MONTHS[Number(match[2]) - 1];
+  if (!month) throw new Error(`longDate: ${iso} has no month`);
+  return `${Number(match[3])} ${month} ${match[1]}`;
+}
+
+export const LEGAL_UPDATED = longDate([TERMS_VERSION, PRIVACY_VERSION, HEALTH_CONSENT_VERSION].sort().at(-1) as string);
 
 export const LEGAL = {
   /**

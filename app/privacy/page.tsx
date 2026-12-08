@@ -342,9 +342,10 @@ const SECTIONS: LegalSection[] = [
           <Strong>Health information you have turned off.</Strong> When you take back your health consent, your coach can no
           longer see your bodyweight entries, your notes on sets, sessions and sick days, your replies on clips, or your
           video clips in the app. We do not delete them at that moment. We hold them, away from your coach, for 90 days after
-          you took your consent back, and then delete them from the live service. While they are held the app does not show
-          them to you or to your coach, only you and the people who run the service can read them, and they are included if
-          you ask us for a copy of your data. If you turn health information back on within the 90 days they come back.
+          you took your consent back, and then delete them from the live service. While they are held your coach cannot read
+          any of it. You can still see your own weigh-ins and replies in the app. Your notes and clips are no longer shown on
+          your sets, sessions and sick days, but they are kept where only you and the people who run the service can read
+          them, and they are included if you ask us for a copy of your data. If you turn health information back on within the 90 days they come back.
           To delete them sooner, use Delete what&apos;s held now on Me, under Privacy (it appears while health information
           is off), or email us. Deleting is permanent.
         </P>
