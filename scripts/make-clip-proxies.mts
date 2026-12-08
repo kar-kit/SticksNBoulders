@@ -32,7 +32,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
-import { Query, Storage, TablesDB } from "node-appwrite";
+import { Functions, Query, Storage, TablesDB } from "node-appwrite";
 import { createServerClient } from "../appwrite/server-client";
 import { serverAppwriteConfig } from "../appwrite/env";
 import { dedupeSdkWarnings } from "../appwrite/dedupe-sdk-warning";
@@ -50,6 +50,7 @@ import { PRUNE_AFTER_DAYS } from "../appwrite/backup/prune";
 import { VIDEO_BUCKET } from "../lib/video/bucket";
 import { PROXY_CAP } from "../lib/video/proxy-profile";
 import { appwriteBucketSource, appwriteClipStore } from "./backup-driver";
+import { validateRowGateState, workerGateWarning } from "./function-gate";
 import {
   applyPrune,
   applyProxies,
@@ -176,6 +177,19 @@ const reconcile = healthStore
       return { complete: result.complete };
     }
   : undefined;
+
+// Round-4 (item 8): the consent question above is asked only with
+// HEALTH_CONSENT_GATE=on in THIS process's environment, a second switch beside
+// the Function's. Say so loudly when the Function's is on and this one is not.
+console.log(`  health gate in this worker: ${healthStore ? "on" : "off"}`);
+{
+  const functionGate = await validateRowGateState(new Functions(client));
+  const warning = workerGateWarning(healthStore !== null, functionGate);
+  // The timer runs this every minute: a mismatch is said every time, but "could
+  // not read it" only on a dry run, or a key without the functions scope would
+  // fill the journal.
+  if (warning && (functionGate === "on" || !confirmed)) console.error(`\n  ${warning}\n`);
+}
 
 console.log(
   `${confirmed ? "" : "Dry run: "}${pruning ? "pruning originals" : "making clip proxies"} on ${config.endpoint}`,

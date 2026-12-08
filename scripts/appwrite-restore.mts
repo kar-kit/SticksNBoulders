@@ -16,7 +16,7 @@
  * table definitions would give the two a chance to disagree.
  */
 import { resolve } from "node:path";
-import { Functions, Query, TablesDB, Teams, Users } from "node-appwrite";
+import { Functions, TablesDB, Teams, Users } from "node-appwrite";
 import { createServerClient } from "../appwrite/server-client";
 import { serverAppwriteConfig } from "../appwrite/env";
 import { dedupeSdkWarnings } from "../appwrite/dedupe-sdk-warning";
@@ -24,6 +24,7 @@ import { fileStoreFor, readBackup, verifyBlobs } from "../appwrite/backup/files"
 import { describeRestore, restoreBackup, validateBackup } from "../appwrite/backup/restore";
 import { restoreGateVerdict, type GateState } from "../appwrite/backup/restore-gate";
 import { appwriteTarget, keepDatesFrom, RESTORE_KEEP_DATES } from "./backup-driver";
+import { validateRowGateState } from "./function-gate";
 
 dedupeSdkWarnings();
 
@@ -73,19 +74,7 @@ if (problems.some((p) => p.severity === "blocking")) {
 // Round-2 finding 5: a restore fires a create event for every row and file, and
 // the validate-row Function with its health gate on can delete a withdrawn
 // athlete's weigh-ins, replies and clips on those. Refuse unless it is off.
-async function gateState(): Promise<GateState> {
-  try {
-    const { variables } = await new Functions(createServerClient(config)).listVariables({
-      functionId: "validate-row",
-      queries: [Query.limit(100)],
-    });
-    const value = variables.find((v) => v.key === "HEALTH_CONSENT_GATE")?.value;
-    return value === "on" ? "on" : value === "off" ? "off" : "unset";
-  } catch (error) {
-    // The Function is not deployed: there is no gate.
-    return (error as { code?: unknown } | null)?.code === 404 ? "unset" : "unknown";
-  }
-}
+const gateState = (): Promise<GateState> => validateRowGateState(new Functions(createServerClient(config)));
 const gate = restoreGateVerdict(await gateState(), process.env);
 console.log(`\n  health gate: ${gate.message}`);
 if (!gate.allow) {
