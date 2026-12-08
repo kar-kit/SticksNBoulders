@@ -126,6 +126,35 @@ describe("the notify Function", () => {
     expect(routes.filter((r) => r.method !== "GET")).toEqual([]);
   });
 
+  it("with the gate on it reads the consent against HEALTH_CONSENT_VERSION, so a bump deployed to the app first is not 'outdated' (round-2 L2)", async () => {
+    vi.stubEnv("HEALTH_CONSENT_GATE", "on");
+    vi.stubEnv("HEALTH_CONSENT_VERSION", "2099-01-01");
+    const base = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      if (url.includes("/tables/consents/rows?")) {
+        return Response.json({ rows: [{ $id: "c1", user_id: A, kind: "health", version: "2099-01-01", granted: true, source: "settings", accepted_at: "2026-12-01T00:00:00.000Z" }] });
+      }
+      return base(url, init);
+    });
+    const t = run(reply);
+    await main(t.ctx);
+    expect(t.result()?.body).toMatchObject({ action: "sent", kind: "reply" });
+  });
+
+  it("with the gate on and no version variable, the same grant is 'outdated' and a reply is not sent (fails closed)", async () => {
+    vi.stubEnv("HEALTH_CONSENT_GATE", "on");
+    const base = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      if (url.includes("/tables/consents/rows?")) {
+        return Response.json({ rows: [{ $id: "c1", user_id: A, kind: "health", version: "2099-01-01", granted: true, source: "settings", accepted_at: "2026-12-01T00:00:00.000Z" }] });
+      }
+      return base(url, init);
+    });
+    const t = run(reply);
+    await main(t.ctx);
+    expect(t.result()?.body).toMatchObject({ action: "skip" });
+  });
+
   it("sends nothing and says why when the VAPID keys are missing", async () => {
     vi.stubEnv("VAPID_PRIVATE_KEY", "");
     const t = run(reply);

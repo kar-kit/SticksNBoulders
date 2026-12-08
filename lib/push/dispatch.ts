@@ -28,8 +28,12 @@ export interface DispatchDeps extends DeliverDeps {
    * consent. Given only while HEALTH_CONSENT_GATE is on. A clip is health
    * data, so a clip notification for an athlete without it is not sent: the
    * coach cannot see the clip, and a lock screen must not say it exists.
-   * Null (could not be read) sends, as before: a missed notification is a
-   * shrug, but this is not the place to decide what a coach may know.
+   * Null (could not be read, or a wording this deploy does not know) is
+   * decided by what the push carries (round-2 L2). A clip push carries the
+   * athlete's name, the exercise and "ready to review": no health text, so it
+   * still sends, as before, because a missed notification is a shrug. A reply
+   * push carries the athlete's own words on the lock screen, which is health
+   * text the sync would hide from the coach, so it fails closed: not sent.
    */
   healthConsent?: (athleteId: string) => Promise<boolean | null>;
 }
@@ -51,8 +55,12 @@ export async function dispatch(deps: DispatchDeps, event: string, row: Row): Pro
 
   // A reply is the athlete's own health text too: hidden from the coach, so
   // not announced to them. A call-in is not gated (its dates are the call-in).
-  if ((classified.kind === "clip" || classified.kind === "reply") && deps.healthConsent && (await deps.healthConsent(classified.athleteId)) === false) {
-    return { action: "skip", reason: "athlete does not hold the health consent" };
+  if ((classified.kind === "clip" || classified.kind === "reply") && deps.healthConsent) {
+    const held = await deps.healthConsent(classified.athleteId);
+    if (held === false) return { action: "skip", reason: "athlete does not hold the health consent" };
+    if (held === null && classified.kind === "reply") {
+      return { action: "skip", reason: "consent could not be read, and a reply carries the athlete's own words" };
+    }
   }
 
   if (classified.kind === "clip" && classified.needsFreshFile) {

@@ -1,3 +1,4 @@
+import { HEALTH_CONSENT_VERSION } from "@/lib/legal/versions";
 import { VALIDATED_TABLES } from "../documents/provenance";
 import { DATABASE_ID } from "../schema";
 
@@ -117,7 +118,12 @@ const notifyEvents = [
 export function buildFunctions(env: Record<string, string | undefined> = process.env): readonly FunctionSpec[] {
   const gate = env.HEALTH_CONSENT_GATE;
   const on = gate === "on";
-  const gateVariable: Record<string, string> = gate === "on" || gate === "off" ? { HEALTH_CONSENT_GATE: gate } : {};
+  // With the gate named, the wording the app asks for travels with it, from
+  // lib/legal/versions.ts, so a wording bump is one redeploy and the Functions
+  // never read a valid new grant as "outdated" (round-2 L3). Unset, nothing
+  // is written: the specs are what they were before B1.
+  const gateVariable: Record<string, string> =
+    gate === "on" || gate === "off" ? { HEALTH_CONSENT_GATE: gate, HEALTH_CONSENT_VERSION } : {};
   return [
   {
     id: "validate-row",

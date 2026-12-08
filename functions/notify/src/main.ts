@@ -80,7 +80,10 @@ export default async function main({ req, res, log, error }: Context) {
         send: dryRun ? async () => ({ statusCode: 201 }) : webPushSender(vapid),
         // B1: only with HEALTH_CONSENT_GATE=on. Off, nothing is asked.
         ...(gateOn(process.env) && {
-          healthConsent: (athleteId: string) => consentHeld(restPort(tables, databaseId), athleteId),
+          // The wording the app asks for, so a wording bump deployed to the app
+          // first is not read as "outdated" (docs/health-consent-gate.md).
+          healthConsent: (athleteId: string) =>
+            consentHeld(restPort(tables, databaseId, process.env.HEALTH_CONSENT_VERSION || undefined), athleteId),
         }),
         now: () => new Date(),
         log,

@@ -319,12 +319,17 @@ describe("validate-row and the health-consent gate (B1)", () => {
     expect(spec.events.filter((e) => e.endsWith(".delete"))).toHaveLength(2);
     const notify = FUNCTIONS.find((f) => f.id === "notify")!;
     expect(notify.variables).toEqual({ NOTIFY_DRY_RUN: "false" });
+    // Unset: no wording variable either (nothing is what it was before B1).
+    expect(FUNCTIONS.find((f) => f.id === "validate-row")!.variables).not.toHaveProperty("HEALTH_CONSENT_VERSION");
     expect(notify.scopes).not.toContain("files.write");
   });
 
   it("with HEALTH_CONSENT_GATE=on at deploy time it adds uploads, held-delete cascades, file scopes and the variable", () => {
     const spec = buildFunctions({ HEALTH_CONSENT_GATE: "on" }).find((f) => f.id === "validate-row")!;
     expect(spec.variables.HEALTH_CONSENT_GATE).toBe("on");
+    // Round-2 L3: the wording is written from lib/legal/versions.ts, to both Functions.
+    expect(spec.variables.HEALTH_CONSENT_VERSION).toBe(HEALTH_CONSENT_VERSION);
+    expect(buildFunctions({ HEALTH_CONSENT_GATE: "on" }).find((f) => f.id === "notify")!.variables.HEALTH_CONSENT_VERSION).toBe(HEALTH_CONSENT_VERSION);
     expect(spec.events.filter((e) => e.startsWith("buckets."))).toEqual([
       "buckets.set_videos.files.*.create",
       "buckets.set_video_posters.files.*.create",
@@ -344,6 +349,7 @@ describe("validate-row and the health-consent gate (B1)", () => {
   it("with HEALTH_CONSENT_GATE=off it writes the variable as off and adds nothing else", () => {
     const spec = buildFunctions({ HEALTH_CONSENT_GATE: "off" }).find((f) => f.id === "validate-row")!;
     expect(spec.variables.HEALTH_CONSENT_GATE).toBe("off");
+    expect(spec.variables.HEALTH_CONSENT_VERSION).toBe(HEALTH_CONSENT_VERSION);
     expect(spec.events.some((e) => e.startsWith("buckets."))).toBe(false);
     expect(spec.scopes).not.toContain("files.write");
   });

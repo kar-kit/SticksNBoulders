@@ -305,7 +305,7 @@ describe("dispatch and the health-consent gate (B1)", () => {
     expect(db.lists.map((l) => l.tableId)).toEqual([]);
   });
 
-  it("a consent that could not be read does not stop a notification", async () => {
+  it("a consent that could not be read does not stop a clip notification, which carries no health text", async () => {
     const { deps, sent } = setup();
     await dispatch({ ...deps, healthConsent: async () => null }, CREATE, set());
     expect(sent).toHaveLength(1);
@@ -320,11 +320,16 @@ describe("dispatch and the health-consent gate (B1)", () => {
     expect(sent).toHaveLength(0);
   });
 
-  it("an athlete's reply notifies as before when the consent is held or cannot be read", async () => {
-    for (const answer of [true, null]) {
-      const { deps, sent } = setup();
-      await dispatch({ ...deps, healthConsent: async () => answer }, COMMENT, reply());
-      expect(sent).toHaveLength(1);
-    }
+  it("an athlete's reply notifies as before when the consent is held", async () => {
+    const { deps, sent } = setup();
+    await dispatch({ ...deps, healthConsent: async () => true }, COMMENT, reply());
+    expect(sent).toHaveLength(1);
+  });
+
+  it("an athlete's reply is not sent when the consent cannot be read: it carries the athlete's own words (round-2 L2)", async () => {
+    const { deps, sent } = setup();
+    const result = await dispatch({ ...deps, healthConsent: async () => null }, COMMENT, reply());
+    expect(result).toMatchObject({ action: "skip", reason: expect.stringContaining("could not be read") });
+    expect(sent).toHaveLength(0);
   });
 });
