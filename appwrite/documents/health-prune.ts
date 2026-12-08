@@ -59,7 +59,12 @@ export interface HealthPruneOptions {
   force?: boolean;
   /** Count and write nothing. */
   dryRun?: boolean;
-  /** Items touched in one call. A route has a time limit; the caller asks again while `complete` is false. */
+  /**
+   * Deletions in one call: every hold, weigh-in, reply and file counts as one
+   * (round-4 N6; a hold and its three files used to be one unit and four
+   * deletions). A route has a time limit; the caller asks again while
+   * `complete` is false. `SNB_HEALTH_PRUNE_MAX_DELETIONS` is this, summed.
+   */
   budget?: number;
   /**
    * For an athlete whose held data is kept (never agreed, or outdated), count
@@ -222,10 +227,15 @@ export async function pruneHeldHealth(store: HealthPruneStore, athleteId: string
   // A dry run deletes nothing, so what a hold's files would take is remembered
   // here and not counted again by the files pass: the plan agrees with the run.
   const planned = new Set<string>();
-  /** Deletes one file if it is the athlete's. A file that is not theirs, or not there, is left and is not a failure. */
-  const removeFile = async (bucketId: string, fileId: string): Promise<{ ok: boolean; counted: boolean }> => {
+  /**
+   * Deletes one file if it is the athlete's. A file that is not theirs, or not
+   * there, is left, costs nothing and is not a failure. `stop`: the budget ran
+   * out before this deletion, and nothing was done.
+   */
+  const removeFile = async (bucketId: string, fileId: string): Promise<{ ok: boolean; counted: boolean; stop?: boolean }> => {
     try {
       if ((await ownedFile(store, athleteId, bucketId, fileId)) !== "mine") return { ok: true, counted: false };
+      if (!spend()) return { ok: false, counted: false, stop: true };
       if (dry) {
         planned.add(`${bucketId}/${fileId}`);
         return { ok: true, counted: true };
@@ -249,13 +259,15 @@ export async function pruneHeldHealth(store: HealthPruneStore, athleteId: string
         cursor = holdId;
         continue;
       }
-      if (!spend()) return finish(false);
       let gone = true;
       for (const file of heldFileRefs(hold)) {
         const result = await removeFile(file.bucketId, file.fileId);
+        if (result.stop) return finish(false);
         gone = result.ok && gone;
         if (result.counted) out.files += 1;
       }
+      // The hold is a deletion of its own (the files above were each one).
+      if (gone && !spend()) return finish(false);
       if (gone && !dry) {
         try {
           await deleteHealthHold(store.deps, holdId);
@@ -317,8 +329,8 @@ export async function pruneHeldHealth(store: HealthPruneStore, athleteId: string
         cursor = file.$id;
         continue;
       }
-      if (!spend()) return "stop";
       const result = await removeFile(bucketId, file.$id);
+      if (result.stop) return "stop";
       if (result.counted) out.files += 1;
       if (!result.ok || dry) cursor = file.$id;
     }
