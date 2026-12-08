@@ -390,13 +390,31 @@ describe("validate-row and the health-consent gate (B1)", () => {
   it("gate on, consent not held: a weigh-in create is deleted", async () => {
     vi.stubEnv("HEALTH_CONSENT_GATE", "on");
     const calls: string[] = [];
-    const t = run(new Response(null), WEIGH_IN, headers("databases.sticksnboulders.tables.bodyweight_entries.rows.x.create"));
+    const t = run(new Response(null), { ...WEIGH_IN, $createdAt: "2026-12-02T00:00:00.000Z" }, headers("databases.sticksnboulders.tables.bodyweight_entries.rows.x.create"));
     vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
       calls.push(`${init?.method ?? "GET"} ${url.split("/tables/")[1]?.split("?")[0]}`);
       return url.includes("/tables/consents/rows?") ? Response.json({ rows: [] }) : Response.json({});
     });
     await main(t.ctx);
     expect(calls).toEqual(["GET consents/rows", `DELETE bodyweight_entries/rows/${A}_20261202`]);
+  });
+
+  it("gate on: a weigh-in created while the consent was held is withheld, not deleted, when the Function is late", async () => {
+    vi.stubEnv("HEALTH_CONSENT_GATE", "on");
+    const calls: string[] = [];
+    const t = run(new Response(null), { ...WEIGH_IN, $createdAt: "2026-12-01T10:00:00.000Z" }, headers("databases.sticksnboulders.tables.bodyweight_entries.rows.x.create"));
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      calls.push(`${init?.method ?? "GET"} ${url.split("/tables/")[1]?.split("?")[0]}`);
+      if (!url.includes("/tables/consents/rows?")) return Response.json({});
+      return Response.json({
+        rows: [
+          { $id: "c2", user_id: A, kind: "health", version: HEALTH_CONSENT_VERSION, granted: false, source: "settings", accepted_at: "2026-12-02T12:00:00.000Z" },
+          { $id: "c1", user_id: A, kind: "health", version: HEALTH_CONSENT_VERSION, granted: true, source: "settings", accepted_at: "2026-11-30T09:00:00.000Z" },
+        ],
+      });
+    });
+    await main(t.ctx);
+    expect(calls).toEqual(["GET consents/rows", `PATCH bodyweight_entries/rows/${A}_20261202`]);
   });
 
   it("gate on, consent held: no change beyond the consent read", async () => {
@@ -423,6 +441,8 @@ describe("validate-row and the health-consent gate (B1)", () => {
       if (url.includes("/tables/health_holds/rows?")) {
         return Response.json({ rows: [{ $id: "set-note", source_table: "sets", source_id: "set-note", video_file_id: "clip1", athlete_id: A }] });
       }
+      // The clip is stamped as the athlete's, so it may go (a file stamped for anybody else is left).
+      if (url.includes("/storage/buckets/") && (init?.method ?? "GET") === "GET") return Response.json({ $permissions: [`delete("user:${A}")`] });
       return Response.json({});
     });
     await main(t.ctx);

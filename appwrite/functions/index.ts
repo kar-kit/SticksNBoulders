@@ -71,7 +71,7 @@ const healthUploadEvents = ["set_videos", "set_video_posters"].map(
  * `cascadeHeldDelete`). Only with the gate on: one execution per deleted set
  * is a cost nobody should pay for a gate that is off.
  */
-const healthCascadeEvents = ["sets", "sessions"].flatMap((table) => [
+const healthCascadeEvents = ["sets", "sessions", "sick_days"].flatMap((table) => [
   `databases.${DATABASE_ID}.collections.${table}.documents.*.delete`,
   `databases.${DATABASE_ID}.tables.${table}.rows.*.delete`,
 ]);

@@ -300,6 +300,12 @@ export function fakeNodeAppwrite<T extends object>(actual: T) {
       if (permissions) file.$permissions = permissions;
       return { ...file };
     }
+    async getFile({ bucketId, fileId }: { bucketId: string; fileId: string }) {
+      admin(this.client, "storage.getFile");
+      const file = appwrite.files.get(`${bucketId}/${fileId}`);
+      if (!file) throw notFound("file");
+      return { ...file, $permissions: [...file.$permissions] };
+    }
     async listFiles({ bucketId, queries }: { bucketId: string; queries?: string[] }) {
       admin(this.client, "storage.listFiles");
       const rows = [...appwrite.files.values()]

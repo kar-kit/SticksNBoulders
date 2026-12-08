@@ -65,16 +65,16 @@ for (const id of ids) {
   try {
     if (!yes) {
       const plan = await planHealthSync(store, id);
-      if (plan.bodyweight + plan.rows + plan.orphanHolds === 0) continue;
-      console.log(`  ${id}: consent ${plan.consentHeld ? "held" : "not held"}; ${plan.bodyweight} weigh-in(s), ${plan.rows} row(s) with a note or clip, ${plan.orphanHolds} orphan hold(s)`);
+      if (plan.bodyweight + plan.comments + plan.rows + plan.orphanHolds + plan.files === 0) continue;
+      console.log(`  ${id}: consent ${plan.consentHeld ? "held" : "not held"}; ${plan.bodyweight} weigh-in(s), ${plan.comments} reply(ies), ${plan.rows} row(s) with a note or clip, ${plan.files} file(s), ${plan.orphanHolds} orphan hold(s)`);
       continue;
     }
     let result = await syncHealthVisibility(store, id, { budget: 500 });
     for (let pass = 0; pass < 20 && !result.complete && result.failures === 0; pass += 1) {
       result = await syncHealthVisibility(store, id, { budget: 500 });
     }
-    if (result.bodyweight + result.holds + result.orphans + result.kept + result.failures === 0) continue;
-    console.log(`  ${id}: ${result.direction}; ${result.bodyweight} weigh-in(s), ${result.holds} row(s), ${result.files} file(s), ${result.orphans} orphan(s), ${result.kept} kept for review, ${result.failures} failure(s)${result.complete ? "" : " (not complete)"}`);
+    if (result.bodyweight + result.comments + result.holds + result.orphans + result.kept + result.failures === 0) continue;
+    console.log(`  ${id}: ${result.direction}; ${result.bodyweight} weigh-in(s), ${result.comments} reply(ies), ${result.holds} row(s), ${result.files} file(s), ${result.orphans} orphan(s), ${result.kept} kept for review, ${result.failures} failure(s)${result.complete ? "" : " (not complete)"}`);
     if (!result.complete) failed += 1;
   } catch (error) {
     failed += 1;

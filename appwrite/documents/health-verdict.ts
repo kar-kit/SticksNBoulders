@@ -1,5 +1,5 @@
-import { HEALTH_FIELD_COLUMNS, HEALTH_ROW_TABLES, heldValuesOf, type HoldColumn } from "@/lib/legal/health-gate";
-import { circleCanRead, withheldBodyweightPermissions } from "./policy";
+import { HEALTH_FIELD_COLUMNS, heldValuesOf, isHealthRow, type HealthFieldTable, type HoldColumn } from "@/lib/legal/health-gate";
+import { circleCanRead, withheldBodyweightPermissions, withheldCommentPermissions } from "./policy";
 import type { Row } from "./provenance";
 
 /**
@@ -16,16 +16,27 @@ import type { Row } from "./provenance";
  * the event, and made safe: never visible to a coach, and where it is data
  * that was never lawfully stored, not kept as visible data at all.
  *
- * The verdicts are non-destructive on purpose, because the event carries the
- * row as it is now and not what it held before:
+ * The verdicts are non-destructive wherever the event cannot say what was
+ * there before, because it carries the row as it is now and not as it was:
  *
- *   - a weigh-in CREATED without consent is removed (nothing existed before);
- *   - a weigh-in UPDATED without consent is withheld from the circle (the row
- *     may hold an earlier, consented weigh-in, which is not ours to destroy);
- *   - a set or session carrying a note or a clip is held: the values move to
- *     `health_holds`, where only the athlete reads them, exactly as the
- *     withdrawal sync moves them. A legacy value that predates the gate and a
- *     bypassing write look the same on the row, and neither is lost.
+ *   - a weigh-in, or an athlete's own reply on a clip thread, CREATED without
+ *     consent is removed (nothing existed before), but only if it was created
+ *     while consent was not held. One created before a withdrawal was lawful
+ *     and is withheld from the circle instead, however late this runs
+ *     (`createdLawfully`; a Function that is behind, or a restore that fires
+ *     create events for old rows, must never delete lawful data);
+ *   - the same rows UPDATED without consent are withheld from the circle (the
+ *     row may hold an earlier, consented value, which is not ours to destroy);
+ *   - a set, a session or a sick day carrying a note (or a set a clip) is
+ *     held: the values move to `health_holds`, where only the athlete reads
+ *     them, exactly as the withdrawal sync moves them. A legacy value that
+ *     predates the gate and a bypassing write look the same on the row, and
+ *     neither is lost.
+ *
+ * What the Function is never asked to judge: a grant to a wording it does not
+ * know. Its bundle bakes in the wording versions at deploy time, so after a
+ * bump and before a redeploy it cannot tell a valid new grant from an old one,
+ * and it does nothing (health-gate-fn.ts `consentStanding`).
  *
  * Fail-open by construction: with no row to judge, or consent that cannot be
  * read, the Function does nothing. A bug here must never be able to destroy
@@ -36,7 +47,7 @@ export type HealthVerdict =
   | { action: "allow"; reason: string }
   | { action: "remove-row"; reason: string }
   | { action: "withhold-row"; reason: string }
-  | { action: "hold-fields"; reason: string; table: "sets" | "sessions"; columns: HoldColumn[] };
+  | { action: "hold-fields"; reason: string; table: HealthFieldTable; columns: HoldColumn[] };
 
 const str = (row: Row, key: string): string => (typeof row[key] === "string" ? (row[key] as string) : "");
 const permissionsOf = (row: Row): string[] =>
@@ -44,7 +55,7 @@ const permissionsOf = (row: Row): string[] =>
 
 /** Whether this write is one the gate looks at, decided from the row alone, so ordinary writes cost no read. */
 export function isGatedWrite(tableId: string, row: Row): boolean {
-  if ((HEALTH_ROW_TABLES as readonly string[]).includes(tableId)) return true;
+  if (isHealthRow(tableId, row)) return true;
   if (!(tableId in HEALTH_FIELD_COLUMNS)) return false;
   return Object.keys(heldValuesOf(tableId, row)).length > 0;
 }
@@ -54,24 +65,33 @@ export function healthVerdictFor(
   row: Row,
   op: "create" | "update",
   consentHeld: boolean,
+  /** The row was created while the athlete's consent was held, so it is never removed. Default: it was not. */
+  createdLawfully = false,
 ): HealthVerdict {
   if (!isGatedWrite(tableId, row)) return { action: "allow", reason: `${tableId} write carries no health data` };
   if (consentHeld) return { action: "allow", reason: "the athlete holds the health consent" };
   const athleteId = str(row, "athlete_id");
   if (!athleteId) return { action: "allow", reason: "the row names no athlete to check" };
 
-  if (tableId === "bodyweight_entries") {
-    if (op === "create") {
-      return { action: "remove-row", reason: "a weigh-in created while the athlete does not hold the health consent" };
+  if (isHealthRow(tableId, row)) {
+    const what = tableId === "bodyweight_entries" ? "a weigh-in" : "an athlete's reply on a clip";
+    if (op === "create" && !createdLawfully) {
+      return { action: "remove-row", reason: `${what} created while the athlete does not hold the health consent` };
     }
     // Already out of the circle's sight: nothing to do.
     if (!circleCanRead(athleteId, permissionsOf(row))) {
-      return { action: "allow", reason: "the weigh-in is already withheld from the circle" };
+      return { action: "allow", reason: `${what} is already withheld from the circle` };
     }
-    return { action: "withhold-row", reason: "a weigh-in changed while the athlete does not hold the health consent" };
+    return {
+      action: "withhold-row",
+      reason:
+        op === "create"
+          ? `${what} created while the athlete held the health consent, processed after it was withdrawn`
+          : `${what} changed while the athlete does not hold the health consent`,
+    };
   }
 
-  const table = tableId as "sets" | "sessions";
+  const table = tableId as HealthFieldTable;
   const columns = Object.keys(heldValuesOf(table, row)) as HoldColumn[];
   return {
     action: "hold-fields",
@@ -106,34 +126,45 @@ export function gatedUploadOwner(bucketId: string, file: Row): string | null {
   return athleteOfFile(permissionsOf(file));
 }
 
-export type FileVerdict = { action: "allow"; reason: string } | { action: "remove-file"; reason: string };
+export type FileVerdict =
+  | { action: "allow"; reason: string }
+  | { action: "remove-file"; reason: string }
+  | { action: "withhold-file"; reason: string };
 
 /**
  * A clip or poster created while its athlete does not hold the consent is
  * removed: nothing existed before it, and what was uploaded was never
- * lawfully stored. `consentHeld` null is a consent table that could not be
- * read, which is never grounds to delete a file.
+ * lawfully stored. One created while the consent WAS held (the Function ran
+ * late, after a withdrawal) is withheld from the circle instead: it was
+ * lawful, and deleting it would be the Function destroying data on its own
+ * lateness. `consentHeld` null is a consent table that could not be read, or a
+ * wording the Function does not know, which is never grounds to act.
  */
-export function healthFileVerdictFor(consentHeld: boolean | null): FileVerdict {
+export function healthFileVerdictFor(consentHeld: boolean | null, createdLawfully = false): FileVerdict {
   if (consentHeld === null) return { action: "allow", reason: "consent could not be read" };
   if (consentHeld) return { action: "allow", reason: "the athlete holds the health consent" };
+  if (createdLawfully) {
+    return { action: "withhold-file", reason: "a clip uploaded while the athlete held the health consent, processed after it was withdrawn" };
+  }
   return { action: "remove-file", reason: "a clip uploaded while the athlete does not hold the health consent" };
 }
 
 /**
  * The one other stamp a row may legitimately carry (docs/health-consent-gate.md):
- * a weigh-in whose athlete does not hold the health consent has the circle's
- * read taken off. The audit's stamp scan accepts it beside `expectedStamp`,
+ * a weigh-in, or an athlete's own reply on a clip, whose athlete does not hold
+ * the health consent has the circle's read taken off. The audit's stamp scan accepts it beside `expectedStamp`,
  * so a withheld row is not reported as drift, and nothing else is accepted:
  * a row with the circle's read missing for any other reason still is.
  * Null for every table the gate does not re-stamp.
  */
 export function withheldStamp(tableId: string, row: Row): string[] | null {
-  if (tableId !== "bodyweight_entries") return null;
   try {
-    return withheldBodyweightPermissions({ athleteId: str(row, "athlete_id") });
+    if (tableId === "bodyweight_entries") return withheldBodyweightPermissions({ athleteId: str(row, "athlete_id") });
+    if (tableId === "set_comments" && isHealthRow(tableId, row)) {
+      return withheldCommentPermissions({ athleteId: str(row, "athlete_id"), authorId: str(row, "author_id") });
+    }
+    return null;
   } catch {
     return null;
   }
 }
-

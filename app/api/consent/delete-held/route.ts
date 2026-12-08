@@ -6,6 +6,7 @@ import { createServerClient } from "@/appwrite/server-client";
 import { SYNC_BUDGET } from "@/appwrite/documents/consent-admin";
 import { adminHealthSyncStore } from "@/appwrite/documents/health-sync-admin";
 import { pruneHeldHealth } from "@/appwrite/documents/health-prune";
+import { syncHealthVisibility } from "@/appwrite/documents/health-sync";
 import { createRateLimiter } from "@/lib/auth/rate-limit";
 import { consentFlowOn } from "@/lib/legal/flag";
 import { callerFrom } from "../../push/caller";
@@ -15,10 +16,17 @@ import { callerFrom } from "../../push/caller";
  *
  *   POST  (no body)  ->  { status: "ok", complete, removed }   |   409 { error: "consent-held" }
  *
- * Permanently deletes the signed-in athlete's held bodyweight, notes and clips
- * without waiting for the 90 days. Only while they do not hold the health
- * consent: with it held nothing is held, and the route refuses rather than
- * delete live data. The user is whoever the JWT says, and nothing in a body is
+ * Permanently deletes the signed-in athlete's held bodyweight, notes, sick-day
+ * notes, replies and clips without waiting for the 90 days. Only while they do
+ * not hold the health consent: with it held nothing is held, and the route
+ * refuses rather than delete live data.
+ *
+ * The withhold pass runs first, every call, and `complete` stays false until
+ * it has finished. Deleting only what is already withheld is what makes this
+ * safe, so an account the sync has not reached (a note or weigh-in still
+ * shared with the coach) must be withheld before anything is deleted; if this
+ * answered "done" without that, the athlete would be told their data was gone
+ * while the coach could still read it. The user is whoever the JWT says, and nothing in a body is
  * read. One request deletes up to SYNC_BUDGET items; the browser calls again
  * while `complete` is false.
  *
@@ -64,11 +72,18 @@ export async function POST(request: Request) {
   const config = serverAppwriteConfig();
   try {
     const store = adminHealthSyncStore(createServerClient(config), config, { newId: () => ID.unique(), now: () => new Date() });
+    const sync = await syncHealthVisibility(store, callerId, { budget: SYNC_BUDGET });
+    if (sync.consentHeld) return NextResponse.json({ error: "consent-held" }, { status: 409, headers: NO_STORE });
+    if (!sync.complete) {
+      // Not everything is withheld yet: delete nothing, and say there is more to do.
+      console.info(`[consent] athlete asked to delete held health data; withholding first, not finished (${sync.failures} failure(s))`);
+      return NextResponse.json({ status: "ok", complete: false, removed: false }, { headers: NO_STORE });
+    }
     const result = await pruneHeldHealth(store, callerId, { now: new Date(), force: true, budget: SYNC_BUDGET });
     if (result.refused === "consent-held") return NextResponse.json({ error: "consent-held" }, { status: 409, headers: NO_STORE });
     // Counts go to the log; the browser is told only whether anything went.
-    console.info(`[consent] athlete deleted held health data: ${result.holds} hold(s), ${result.bodyweight} weigh-in(s), ${result.files} file(s)${result.complete ? "" : " (not finished)"}`);
-    const removed = result.holds + result.bodyweight + result.files > 0;
+    console.info(`[consent] athlete deleted held health data: ${result.holds} hold(s), ${result.bodyweight} weigh-in(s), ${result.comments} reply(ies), ${result.files} file(s)${result.complete ? "" : " (not finished)"}`);
+    const removed = result.holds + result.bodyweight + result.comments + result.files > 0;
     return NextResponse.json({ status: "ok", complete: result.complete, removed }, { headers: NO_STORE });
   } catch (error) {
     console.error("[consent] deleting held health data failed", error);

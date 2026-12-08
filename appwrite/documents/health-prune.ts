@@ -1,31 +1,42 @@
-import { healthAllowed, HEALTH_BUCKETS } from "@/lib/legal/health-gate";
+import { healthAllowed, HEALTH_BUCKETS, isHealthRow } from "@/lib/legal/health-gate";
 import { circleCanRead } from "./policy";
 import { athleteOfFile } from "./health-verdict";
-import { clipFilesOf, type HealthSyncStore } from "./health-sync";
+import { heldFileRefs, ownedFile, type HealthSyncStore } from "./health-sync";
 import { deleteHealthHold } from "./health-write";
 import type { Row } from "./provenance";
 
 /**
  * The hold limit (docs/health-consent-gate.md): what is held after a
- * withdrawal is deleted 90 days after it, or sooner when the athlete asks.
+ * WITHDRAWAL is deleted 90 days after it, or sooner when the athlete asks.
  *
- * Held means three things: the holds (a set's or a session's note and clip
- * pointers), the weigh-ins stamped athlete-only, and the clip, poster and
- * proxy files stamped athlete-only. This deletes all three, for one athlete.
+ * Held means four things: the holds (a set's, a session's or a sick day's
+ * note, and a set's clip pointers), the weigh-ins and the athlete's own
+ * replies on clip threads (both stamped athlete-only), and the clip, poster
+ * and proxy files stamped athlete-only. This deletes all four, for one
+ * athlete.
  *
- * Which clock. The 90 days run from the athlete's withdrawal (the latest
- * health consent row, when it is a withdrawal), the same date for every item
- * however late it was held, and once it has passed everything health-gated is
- * due. Before then (the athlete asked, or there is no withdrawal row) only an
- * item that is actually withheld from the coach is deleted. An athlete with no withdrawal row (an account that
- * predates the gate and never agreed, or one on older wording) has no such
- * date, so there each item is judged by its own stamp (`$updatedAt` of the
- * re-stamp that withheld it) and only if it is withheld. An item with no stamp
- * is never due: unknown age is not grounds to delete.
+ * Whose clock, and whose data (Joey, 8 Dec 2026):
+ *
+ *   - An athlete who WITHDREW (the latest health consent row is a withdrawal)
+ *     has a date: the withdrawal's. Once it is 90 days old everything
+ *     health-gated for them is due, however late it was held.
+ *   - An athlete who never agreed, or whose consent is outdated (a grant to
+ *     older wording), has no withdrawal row and so no date. Nothing of theirs
+ *     is auto-deleted: it stays hidden from the coach, in `health_holds` and
+ *     under athlete-only stamps, and the prune skips them and says so
+ *     ("kept, not deleted"). They can delete it themselves ("Delete what's
+ *     held now", `force`) or by a DSAR erasure, or get it back by agreeing.
+ *
+ * `force` is the athlete's own request: the age check is skipped, but only
+ * what is actually withheld goes, and never while the consent is held.
  *
  * Never deletes for an athlete who holds the consent, and stops if the consent
  * comes back part way (re-read before each kind of item), because the restore
  * sync would then be looking for what this had removed.
+ *
+ * Never deletes a file that is not stamped as the athlete's own: a hold, like
+ * a set, names its files in columns the athlete could write, so the name
+ * proves nothing (`ownedFile`).
  *
  * Order, so a crash never loses track of anything: a hold's files go before
  * the hold, and the files pass after it also catches any withheld file nothing
@@ -44,12 +55,17 @@ export interface HealthPruneStore extends HealthSyncStore {
 
 export interface HealthPruneOptions {
   now: Date;
-  /** The athlete asked: skip the age check. Still refused while the consent is held. */
+  /** The athlete asked: skip the age check. Still refused while the consent is held; deletes only what is withheld. */
   force?: boolean;
   /** Count and write nothing. */
   dryRun?: boolean;
   /** Items touched in one call. A route has a time limit; the caller asks again while `complete` is false. */
   budget?: number;
+  /**
+   * For an athlete whose held data is kept (never agreed, or outdated), count
+   * what is kept so the dry run can say so. Reads only; off for the route.
+   */
+  countKept?: boolean;
 }
 
 export interface HealthPruneResult {
@@ -60,8 +76,16 @@ export interface HealthPruneResult {
   due: boolean;
   /** When the withdrawal's 90 days end, ISO; null when there is no withdrawal row. */
   dueAt: string | null;
+  /**
+   * True for an athlete who never agreed or whose consent is outdated (no
+   * withdrawal row) and who did not ask: their held data is kept, not deleted.
+   */
+  kept: boolean;
+  /** What is kept for such an athlete, when `countKept` was asked; 0 otherwise. */
+  keptItems: number;
   holds: number;
   bodyweight: number;
+  comments: number;
   files: number;
   failures: number;
   /** Nothing left to do. False when the budget ran out, something failed, or the consent came back. */
@@ -71,42 +95,68 @@ export interface HealthPruneResult {
 const str = (row: Row, key: string): string => (typeof row[key] === "string" ? (row[key] as string) : "");
 const perms = (row: Row): string[] => (Array.isArray(row.$permissions) ? row.$permissions.filter((p): p is string => typeof p === "string") : []);
 
-/** A hold's files: its clip's derived ones, and any poster or proxy id it names itself. */
-function heldFilesOf(hold: Row): Array<{ bucketId: string; fileId: string }> {
-  const [clipBucket, posterBucket, proxyBucket] = HEALTH_BUCKETS;
-  const files: Array<{ bucketId: string; fileId: string }> = [];
-  const clipId = str(hold, "video_file_id");
-  if (clipId) files.push(...clipFilesOf(clipId));
-  for (const [bucketId, column] of [
-    [clipBucket, "video_file_id"],
-    [posterBucket, "video_poster_id"],
-    [proxyBucket, "video_proxy_id"],
-  ] as const) {
-    const fileId = str(hold, column);
-    if (fileId && !files.some((f) => f.bucketId === bucketId && f.fileId === fileId)) files.push({ bucketId, fileId });
+/** What is held for an athlete whose data is kept: holds, withheld weigh-ins and replies, withheld files. Reads only. */
+async function countKept(store: HealthPruneStore, athleteId: string): Promise<number> {
+  let n = 0;
+  for (let after: string | null = null; ; ) {
+    const page: Row[] = await store.holdsPage(athleteId, after, PAGE);
+    n += page.length;
+    if (page.length < PAGE) break;
+    after = str(page[page.length - 1], "$id");
   }
-  return files;
+  for (let after: string | null = null; ; ) {
+    const page: Row[] = await store.bodyweightPage(athleteId, after, PAGE);
+    n += page.filter((row) => !circleCanRead(athleteId, perms(row))).length;
+    if (page.length < PAGE) break;
+    after = str(page[page.length - 1], "$id");
+  }
+  for (let after: string | null = null; ; ) {
+    const page: Row[] = await store.commentsPage(athleteId, after, PAGE);
+    n += page.filter((row) => isHealthRow("set_comments", row) && !circleCanRead(athleteId, perms(row))).length;
+    if (page.length < PAGE) break;
+    after = str(page[page.length - 1], "$id");
+  }
+  for (const bucketId of HEALTH_BUCKETS) {
+    for (let after: string | null = null; ; ) {
+      const page = await store.filesPage(bucketId, after, PAGE);
+      n += page.filter((file) => athleteOfFile(file.$permissions) === athleteId && !circleCanRead(athleteId, file.$permissions)).length;
+      if (page.length < PAGE) break;
+      after = page[page.length - 1].$id;
+    }
+  }
+  return n;
 }
 
 export async function pruneHeldHealth(store: HealthPruneStore, athleteId: string, options: HealthPruneOptions): Promise<HealthPruneResult> {
   if (!athleteId) throw new Error("pruneHeldHealth: athleteId is required");
-  const out: HealthPruneResult = { athleteId, refused: null, due: false, dueAt: null, holds: 0, bodyweight: 0, files: 0, failures: 0, complete: false };
+  const out: HealthPruneResult = {
+    athleteId, refused: null, due: false, dueAt: null, kept: false, keptItems: 0,
+    holds: 0, bodyweight: 0, comments: 0, files: 0, failures: 0, complete: false,
+  };
   const state = await store.consentState(athleteId);
   if (healthAllowed(state)) return { ...out, refused: "consent-held", complete: true };
 
   const withdrawn = state.health && !state.health.granted ? Date.parse(state.health.acceptedAt) : null;
   const cutoff = options.now.getTime() - HOLD_DAYS * DAY_MS;
   out.dueAt = withdrawn === null ? null : new Date(withdrawn + HOLD_DAYS * DAY_MS).toISOString();
+  const force = Boolean(options.force);
   // The withdrawal is 90 days old: everything health-gated is due, held yet or
   // not, because the policy says 90 days from the withdrawal.
   const withdrawalDue = withdrawn !== null && withdrawn <= cutoff;
-  const athleteDue = withdrawalDue || Boolean(options.force);
-  out.due = athleteDue;
-  // With a withdrawal row, only its date counts. Without one, an item is due
-  // on its own stamp. An athlete's own request makes every held item due.
-  const itemDue = (stamp: unknown): boolean =>
-    athleteDue || (withdrawn === null && typeof stamp === "string" && !Number.isNaN(Date.parse(stamp)) && Date.parse(stamp) <= cutoff);
-  if (!athleteDue && withdrawn !== null) return { ...out, complete: true };
+  out.due = withdrawalDue || force;
+
+  // No withdrawal row (never agreed, or outdated) and the athlete did not ask:
+  // nothing is deleted. Their held data stays hidden and is counted.
+  if (withdrawn === null && !force) {
+    out.kept = true;
+    if (options.countKept) out.keptItems = await countKept(store, athleteId);
+    return { ...out, complete: true };
+  }
+  // Withdrew, but not 90 days ago, and did not ask: not yet.
+  if (!out.due) return { ...out, complete: true };
+
+  /** Everything health-gated is due, or only what is withheld (the athlete's own request). */
+  const eligible = (withheld: boolean): boolean => withdrawalDue || (force && withheld);
 
   let left = options.budget ?? 200;
   const spend = (): boolean => {
@@ -121,17 +171,19 @@ export async function pruneHeldHealth(store: HealthPruneStore, athleteId: string
   // A dry run deletes nothing, so what a hold's files would take is remembered
   // here and not counted again by the files pass: the plan agrees with the run.
   const planned = new Set<string>();
-  const removeFile = async (bucketId: string, fileId: string): Promise<boolean> => {
-    if (dry) {
-      planned.add(`${bucketId}/${fileId}`);
-      return true;
-    }
+  /** Deletes one file if it is the athlete's. A file that is not theirs, or not there, is left and is not a failure. */
+  const removeFile = async (bucketId: string, fileId: string): Promise<{ ok: boolean; counted: boolean }> => {
     try {
+      if ((await ownedFile(store, athleteId, bucketId, fileId)) !== "mine") return { ok: true, counted: false };
+      if (dry) {
+        planned.add(`${bucketId}/${fileId}`);
+        return { ok: true, counted: true };
+      }
       await store.deleteFile(bucketId, fileId);
-      return true;
+      return { ok: true, counted: true };
     } catch {
       out.failures += 1;
-      return false;
+      return { ok: false, counted: false };
     }
   };
 
@@ -142,13 +194,17 @@ export async function pruneHeldHealth(store: HealthPruneStore, athleteId: string
     const page: Row[] = await store.holdsPage(athleteId, cursor, PAGE);
     for (const hold of page) {
       const holdId = str(hold, "$id");
-      if (!itemDue(hold.held_at ?? hold.$updatedAt)) {
+      if (!eligible(true)) {
         cursor = holdId;
         continue;
       }
       if (!spend()) return finish(false);
       let gone = true;
-      for (const file of heldFilesOf(hold)) gone = (await removeFile(file.bucketId, file.fileId)) && gone;
+      for (const file of heldFileRefs(hold)) {
+        const result = await removeFile(file.bucketId, file.fileId);
+        gone = result.ok && gone;
+        if (result.counted) out.files += 1;
+      }
       if (gone && !dry) {
         try {
           await deleteHealthHold(store.deps, holdId);
@@ -164,34 +220,39 @@ export async function pruneHeldHealth(store: HealthPruneStore, athleteId: string
   }
   if (!dry && !(await stillWithdrawn())) return { ...out, refused: "consent-returned", complete: false };
 
-  // 2. Weigh-ins.
-  for (let cursor: string | null = null; ; ) {
-    const page: Row[] = await store.bodyweightPage(athleteId, cursor, PAGE);
-    for (const row of page) {
-      const rowId = str(row, "$id");
-      // Before the 90 days, only a weigh-in that was withheld is held: one
-      // still shared with the coach is not this run's to delete.
-      const eligible = withdrawalDue || (itemDue(row.$updatedAt) && !circleCanRead(athleteId, perms(row)));
-      if (!eligible) {
-        cursor = rowId;
-        continue;
-      }
-      if (!spend()) return finish(false);
-      let gone = true;
-      if (!dry) {
-        try {
-          await store.deps.writer.deleteRow({ databaseId: store.deps.databaseId, tableId: "bodyweight_entries", rowId });
-        } catch {
-          out.failures += 1;
-          gone = false;
+  // 2. Weigh-ins, then the athlete's own replies: rows that are health data in
+  // full. Before the 90 days, only one that was withheld is held: one still
+  // shared with the coach is not the athlete's own request to delete.
+  const rowPasses = [
+    { tableId: "bodyweight_entries" as const, page: store.bodyweightPage.bind(store), isHealth: () => true, count: () => (out.bodyweight += 1) },
+    { tableId: "set_comments" as const, page: store.commentsPage.bind(store), isHealth: (row: Row) => isHealthRow("set_comments", row), count: () => (out.comments += 1) },
+  ];
+  for (const pass of rowPasses) {
+    for (let cursor: string | null = null; ; ) {
+      const page: Row[] = await pass.page(athleteId, cursor, PAGE);
+      for (const row of page) {
+        const rowId = str(row, "$id");
+        if (!pass.isHealth(row) || !eligible(!circleCanRead(athleteId, perms(row)))) {
+          cursor = rowId;
+          continue;
         }
+        if (!spend()) return finish(false);
+        let gone = true;
+        if (!dry) {
+          try {
+            await store.deps.writer.deleteRow({ databaseId: store.deps.databaseId, tableId: pass.tableId, rowId });
+          } catch {
+            out.failures += 1;
+            gone = false;
+          }
+        }
+        if (gone) pass.count();
+        if (!gone || dry) cursor = rowId;
       }
-      if (gone) out.bodyweight += 1;
-      if (!gone || dry) cursor = rowId;
+      if (page.length < PAGE) break;
     }
-    if (page.length < PAGE) break;
+    if (!dry && !(await stillWithdrawn())) return { ...out, refused: "consent-returned", complete: false };
   }
-  if (!dry && !(await stillWithdrawn())) return { ...out, refused: "consent-returned", complete: false };
 
   // 3. Every file the athlete owns in a health bucket that is withheld (or any,
   // when due by the withdrawal): a clip and a poster that a hold named were
@@ -202,15 +263,14 @@ export async function pruneHeldHealth(store: HealthPruneStore, athleteId: string
       const page = await store.filesPage(bucketId, cursor, PAGE);
       for (const file of page) {
         const mine = athleteOfFile(file.$permissions) === athleteId && !planned.has(`${bucketId}/${file.$id}`);
-        const eligible = mine && (withdrawalDue || (itemDue(file.$updatedAt) && !circleCanRead(athleteId, file.$permissions)));
-        if (!eligible) {
+        if (!mine || !eligible(!circleCanRead(athleteId, file.$permissions))) {
           cursor = file.$id;
           continue;
         }
         if (!spend()) return finish(false);
-        const gone = await removeFile(bucketId, file.$id);
-        if (gone) out.files += 1;
-        if (!gone || dry) cursor = file.$id;
+        const result = await removeFile(bucketId, file.$id);
+        if (result.counted) out.files += 1;
+        if (!result.ok || dry) cursor = file.$id;
       }
       if (page.length < PAGE) break;
     }

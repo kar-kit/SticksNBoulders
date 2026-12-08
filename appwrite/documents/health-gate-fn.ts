@@ -1,9 +1,11 @@
-import { stateFromRows } from "@/lib/legal/consent";
-import { healthAllowed } from "@/lib/legal/health-gate";
+import { healthStatus, stateFromRows } from "@/lib/legal/consent";
+import { isHealthFieldTable, type HealthFieldTable } from "@/lib/legal/health-gate";
+import { CURRENT_VERSIONS } from "@/lib/legal/versions";
 import { gatedUploadOwner, healthFileVerdictFor, healthVerdictFor, isGatedWrite } from "./health-verdict";
-import { clipFilesOf, withholdOne, type HealthRowPort, type SyncCounters } from "./health-sync";
-import type { Row } from "./provenance";
-import { deleteHealthHold, removeUnconsentedBodyweight, withholdBodyweightEntry } from "./health-write";
+import { heldFileRefs, newCounters, ownedFile, withholdOne, type HealthRowPort } from "./health-sync";
+import { withheldVideoPermissions } from "./policy";
+import { isAuthentic, type Row } from "./provenance";
+import { deleteHealthHold, removeUnconsentedRow, withholdAthleteComment, withholdBodyweightEntry } from "./health-write";
 
 /**
  * The health gate as the validate-row Function runs it (docs/health-consent-gate.md).
@@ -18,25 +20,68 @@ import { deleteHealthHold, removeUnconsentedBodyweight, withholdBodyweightEntry 
 export const gateOn = (env: Record<string, string | undefined>): boolean => env.HEALTH_CONSENT_GATE === "on";
 
 export interface HealthFnPort extends HealthRowPort {
-  /** The holds that name this row, whatever their ids. */
-  listHolds(sourceId: string): Promise<Row[]>;
+  /**
+   * The holds that name this row, whatever their ids. Both columns, in the
+   * order of the composite index `idx_source` (source_table, source_id): a
+   * query on source_id alone cannot use it.
+   */
+  listHolds(tableId: string, sourceId: string): Promise<Row[]>;
   /** The athlete's consent rows. Throws when they cannot be read. */
   listConsents(athleteId: string): Promise<Row[]>;
   deleteFile(bucketId: string, fileId: string): Promise<void>;
+  /**
+   * The health wording the Function judges consent against. The deploying
+   * shell sets it (`HEALTH_CONSENT_VERSION`); absent, the bundle's own
+   * `CURRENT_VERSIONS.health` is used, which is only right until the app's
+   * wording changes (docs/health-consent-gate.md, "Deploy order").
+   */
+  healthVersion?: string;
 }
 
-/** True, false, or null when consent could not be read (never a reason to act). */
-export async function consentHeld(port: HealthFnPort, athleteId: string): Promise<boolean | null> {
+export interface Standing {
+  /**
+   * True when the athlete holds the consent, false when they do not (never
+   * agreed, or withdrew), null when the Function must not act: the rows could
+   * not be read, or the athlete has a grant to a wording this bundle does not
+   * know. The second is the version skew case: the bundle bakes in the wording
+   * at deploy time, so after a bump and before a redeploy it cannot tell a
+   * valid new grant from an outdated one, and it never deletes or withholds
+   * on that. The app's sync, which always has the current wording, decides.
+   */
+  held: boolean | null;
+  /**
+   * Whether a row or file created at `createdAt` was created while a grant was
+   * in force (the latest health row at that instant was a grant, to any
+   * wording). A creation time that is unknown or unreadable counts as lawful:
+   * unknown age is never grounds to delete.
+   */
+  lawfulAtCreation: boolean;
+  /** `held` is null because of the wording, not because the rows could not be read. */
+  unknownWording?: boolean;
+}
+
+export async function consentStanding(port: HealthFnPort, athleteId: string, createdAt: unknown): Promise<Standing> {
+  let rows: Row[];
   try {
-    return healthAllowed(stateFromRows((await port.listConsents(athleteId)).filter((r) => r.user_id === athleteId)));
+    rows = (await port.listConsents(athleteId)).filter((r) => r.user_id === athleteId);
   } catch {
-    return null;
+    return { held: null, lawfulAtCreation: true };
   }
+  const versions = { ...CURRENT_VERSIONS, health: port.healthVersion || CURRENT_VERSIONS.health };
+  const status = healthStatus(stateFromRows(rows), versions);
+  const held = status === "granted" ? true : status === "outdated" ? null : false;
+  const at = typeof createdAt === "string" ? Date.parse(createdAt) : Number.NaN;
+  if (Number.isNaN(at)) return { held, lawfulAtCreation: true, ...(status === "outdated" ? { unknownWording: true } : {}) };
+  const then = stateFromRows(rows.filter((r) => typeof r.accepted_at === "string" && Date.parse(r.accepted_at) <= at));
+  return { held, lawfulAtCreation: then.health?.granted === true, ...(status === "outdated" ? { unknownWording: true } : {}) };
+}
+
+/** True, false, or null when consent could not be read or is for a wording the bundle does not know (never a reason to act). */
+export async function consentHeld(port: HealthFnPort, athleteId: string): Promise<boolean | null> {
+  return (await consentStanding(port, athleteId, null)).held;
 }
 
 export type EnforceResult = { action: string; reason: string; done?: boolean };
-
-const counters = (): SyncCounters => ({ bodyweight: 0, holds: 0, files: 0, orphans: 0, kept: 0, failures: 0 });
 
 /** A row event in a table a session writes. `op` is the event's last segment. */
 export async function enforceRow(port: HealthFnPort, tableId: string, row: Row, op: string): Promise<EnforceResult> {
@@ -46,19 +91,23 @@ export async function enforceRow(port: HealthFnPort, tableId: string, row: Row, 
 
   const athleteId = typeof row.athlete_id === "string" ? row.athlete_id : "";
   if (!athleteId) return { action: "allow", reason: "the row names no athlete to check" };
-  const held = await consentHeld(port, athleteId);
-  if (held === null) return { action: "allow", reason: "consent could not be read" };
+  const standing = await consentStanding(port, athleteId, row.$createdAt);
+  if (standing.held === null) {
+    return { action: "allow", reason: standing.unknownWording ? "consent is for a wording this deploy does not know; the app's sync decides" : "consent could not be read" };
+  }
 
-  const verdict = healthVerdictFor(tableId, row, op, held);
+  const verdict = healthVerdictFor(tableId, row, op, standing.held, standing.lawfulAtCreation);
   const rowId = String(row.$id ?? "");
   try {
     if (verdict.action === "remove-row") {
-      await removeUnconsentedBodyweight(port.deps, rowId);
+      await removeUnconsentedRow(port.deps, tableId === "set_comments" ? "set_comments" : "bodyweight_entries", rowId);
     } else if (verdict.action === "withhold-row") {
-      await withholdBodyweightEntry(port.deps, { athleteId, rowId });
+      if (tableId === "set_comments") await withholdAthleteComment(port.deps, { athleteId, rowId });
+      else await withholdBodyweightEntry(port.deps, { athleteId, rowId });
     } else if (verdict.action === "hold-fields") {
-      const outcome = await withholdOne(port, athleteId, verdict.table, row, counters());
+      const outcome = await withholdOne(port, athleteId, verdict.table, row, newCounters());
       if (outcome === "left") return { action: verdict.action, reason: verdict.reason, done: false };
+      if (outcome === "foreign") return { action: "allow", reason: `${tableId} row does not prove it is the athlete's, so it is not held` };
     } else {
       return { action: verdict.action, reason: verdict.reason };
     }
@@ -69,25 +118,32 @@ export async function enforceRow(port: HealthFnPort, tableId: string, row: Row, 
 }
 
 /**
- * A set or a session was deleted. If its note or clip was held, the hold goes
- * with it, and so do the held files: the athlete removed the row, and what
- * they would have removed with it (the clip) is only findable through the
- * hold, because the row no longer names it. Without this a deleted set's note
- * stays in `health_holds` and its clip stays in storage, stamped to the
- * athlete, for ever.
+ * A set, a session or a sick day was deleted. If its note or clip was held,
+ * the hold goes with it, and so do the held files: the athlete removed the
+ * row, and what they would have removed with it (the clip) is only findable
+ * through the hold, because the row no longer names it. Without this a deleted
+ * set's note stays in `health_holds` and its clip stays in storage, stamped to
+ * the athlete, for ever.
+ *
+ * Acts with the API key, so it is told whose row it was (`athleteId`, from the
+ * event's row, which the caller has already shown to be authentic) and touches
+ * only that athlete's holds, and only files stamped as that athlete's. A hold
+ * names its files in columns that began as the athlete's own writes; the name
+ * alone is never enough to delete.
  */
-export async function cascadeHeldDelete(port: HealthFnPort, tableId: string, rowId: string): Promise<EnforceResult> {
-  if ((tableId !== "sets" && tableId !== "sessions") || !rowId) return { action: "allow", reason: `${tableId} has no holds` };
+export async function cascadeHeldDelete(port: HealthFnPort, tableId: string, rowId: string, athleteId: string): Promise<EnforceResult> {
+  if (!isHealthFieldTable(tableId) || !rowId) return { action: "allow", reason: `${tableId} has no holds` };
+  if (!athleteId) return { action: "allow", reason: "the row names no athlete to check" };
   try {
-    const holds = (await port.listHolds(rowId)).filter((h) => h.source_table === tableId && h.source_id === rowId);
+    const holds = (await port.listHolds(tableId, rowId)).filter(
+      (h) => h.source_table === tableId && h.source_id === rowId && h.athlete_id === athleteId,
+    );
     let files = 0;
     for (const hold of holds) {
-      const clipId = typeof hold.video_file_id === "string" ? hold.video_file_id : "";
-      if (clipId) {
-        for (const file of clipFilesOf(clipId)) {
-          await port.deleteFile(file.bucketId, file.fileId);
-          files += 1;
-        }
+      for (const file of heldFileRefs(hold)) {
+        if ((await ownedFile(port, athleteId, file.bucketId, file.fileId)) !== "mine") continue;
+        await port.deleteFile(file.bucketId, file.fileId);
+        files += 1;
       }
       await deleteHealthHold(port.deps, String(hold.$id));
     }
@@ -97,14 +153,24 @@ export async function cascadeHeldDelete(port: HealthFnPort, tableId: string, row
   }
 }
 
+/** Whether a delete event's row proves its athlete wrote it. A forged row's deletion is not an athlete deleting their data. */
+export function deletedRowIsAuthentic(tableId: string, row: Row): boolean {
+  return isHealthFieldTable(tableId) && isAuthentic(tableId as HealthFieldTable, row);
+}
+
 /** A file-created event. Clips and posters only; the athlete comes from the file's own stamp. */
 export async function enforceFile(port: HealthFnPort, bucketId: string, file: Row): Promise<EnforceResult> {
   const athleteId = gatedUploadOwner(bucketId, file);
   if (!athleteId) return { action: "allow", reason: `${bucketId} upload is not one the gate looks at` };
-  const verdict = healthFileVerdictFor(await consentHeld(port, athleteId));
-  if (verdict.action !== "remove-file") return { action: verdict.action, reason: verdict.reason };
+  const standing = await consentStanding(port, athleteId, file.$createdAt);
+  const verdict = healthFileVerdictFor(standing.held, standing.lawfulAtCreation);
+  if (verdict.action === "allow") return { action: verdict.action, reason: verdict.reason };
   try {
-    await port.deleteFile(bucketId, String(file.$id ?? ""));
+    if (verdict.action === "withhold-file") {
+      await port.setFilePermissions(bucketId, String(file.$id ?? ""), withheldVideoPermissions({ athleteId }));
+    } else {
+      await port.deleteFile(bucketId, String(file.$id ?? ""));
+    }
     return { action: verdict.action, reason: verdict.reason, done: true };
   } catch (error) {
     return { action: verdict.action, reason: `${verdict.reason}; failed: ${error instanceof Error ? error.message : String(error)}`, done: false };
@@ -118,18 +184,22 @@ export function restPort(
     listRows(t: string, w: Record<string, string>, n: number, order?: { orderDesc?: string }): Promise<Row[]>;
     getRow(t: string, id: string): Promise<Row | null>;
     setFilePermissions: HealthRowPort["setFilePermissions"];
+    getFilePermissions: HealthRowPort["getFilePermissions"];
     deleteFile(b: string, f: string): Promise<void>;
   },
   databaseId: string,
+  healthVersion?: string,
 ): HealthFnPort {
   return {
     deps: { writer: tables.writer, databaseId, newId: () => "", now: () => new Date() },
     getRow: (t, id) => tables.getRow(t, id),
     setFilePermissions: (b, f, p) => tables.setFilePermissions(b, f, p),
+    getFilePermissions: (b, f) => tables.getFilePermissions(b, f),
+    healthVersion,
     // Newest first, so the latest word is in the page however many rows there
     // are (docs/health-consent-gate.md).
     listConsents: (athleteId) => tables.listRows("consents", { user_id: athleteId }, 200, { orderDesc: "accepted_at" }),
-    listHolds: (sourceId) => tables.listRows("health_holds", { source_id: sourceId }, 25),
+    listHolds: (tableId, sourceId) => tables.listRows("health_holds", { source_table: tableId, source_id: sourceId }, 25),
     deleteFile: (b, f) => tables.deleteFile(b, f),
   };
 }

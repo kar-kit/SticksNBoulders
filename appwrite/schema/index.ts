@@ -29,7 +29,7 @@ export const DATABASE_ID = "sticksnboulders";
 export const schema: DatabaseSpec = {
   id: DATABASE_ID,
   name: "SticksNBoulders",
-  version: 30,
+  version: 31,
   tables: [
     {
       id: "profiles",
@@ -997,7 +997,14 @@ export const schema: DatabaseSpec = {
       columns: [
         { key: "athlete_id", type: "string", size: 36, required: true },
         // Which table the value came from.
-        { key: "source_table", type: "enum", elements: ["sets", "sessions"], required: true },
+        // v31 adds "sick_days": a sick-day note is held here too, the call-in
+        // itself staying on its row. NOT APPLIED. v30 is not applied either, so
+        // setup creates the table with all three at once. If v30 was ever
+        // applied from an earlier commit, this one element list differs from
+        // the live column and the planner reports a manual-column-change
+        // (Appwrite cannot widen an enum in place): widen it in the console,
+        // then re-run setup. docs/health-consent-gate.md, "Schema v31".
+        { key: "source_table", type: "enum", elements: ["sets", "sessions", "sick_days"], required: true },
         { key: "source_id", type: "string", size: 36, required: true },
         // The values held. Each is null when the source row had none, and the
         // sizes match the columns they came from (sessions.notes is the

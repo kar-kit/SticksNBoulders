@@ -400,7 +400,7 @@ export const RULES: readonly ResourceRule[] = [
     // A hold with nothing in it is a row written around the sync, and a hold
     // must name the table its values came from.
     invariant: (row) => {
-      if (row.source_table !== "sets" && row.source_table !== "sessions") return `source_table is ${JSON.stringify(row.source_table)}`;
+      if (row.source_table !== "sets" && row.source_table !== "sessions" && row.source_table !== "sick_days") return `source_table is ${JSON.stringify(row.source_table)}`;
       if (typeof row.source_id !== "string" || row.source_id === "") return "source_id is empty";
       // The first hold has its row's id; a second has a derived one (`h_` and 30 hex).
       if (row.$id !== row.source_id && !/^h_[0-9a-f]{30}$/.test(String(row.$id))) return "the row id is neither the source row's id nor a derived hold id";

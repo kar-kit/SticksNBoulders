@@ -5,9 +5,11 @@ import type { HealthFnPort } from "./health-gate-fn";
 import type { HealthPruneStore } from "./health-prune";
 import {
   bodyweightPermissions,
+  commentPermissions,
   consentPermissions,
   sessionPermissions,
   setPermissions,
+  sickDayPermissions,
   videoPermissions,
 } from "./policy";
 import type { Row } from "./provenance";
@@ -95,13 +97,31 @@ export class HealthWorld {
     this.rowsOf("sessions").push(row);
     return row;
   }
+  addSickDay(id: string, extra: Row = {}): Row {
+    const row: Row = {
+      $id: id, athlete_id: this.athleteId, starts_on: "2026-12-01", ends_on: "2026-12-03", note: null,
+      $permissions: sickDayPermissions({ athleteId: this.athleteId }), ...extra,
+    };
+    this.rowsOf("sick_days").push(row);
+    return row;
+  }
+  /** A comment on one of the athlete's sets; by default the athlete's own reply (`authorId` the athlete). */
+  addComment(id: string, extra: Row = {}): Row {
+    const authorId = typeof extra.author_id === "string" ? extra.author_id : this.athleteId;
+    const row: Row = {
+      $id: id, set_id: "s1", athlete_id: this.athleteId, author_id: authorId, body: "Felt fine", created_at: "2026-12-01T10:00:00.000Z", $createdAt: "2026-12-02T00:00:00.000Z",
+      $permissions: commentPermissions({ athleteId: this.athleteId, authorId }), ...extra,
+    };
+    this.rowsOf("set_comments").push(row);
+    return row;
+  }
   addWeighIn(day: string, kg = 90): Row {
-    const row: Row = { $id: `${this.athleteId}_${day}`, athlete_id: this.athleteId, weight_kg: kg, measured_on: day, $permissions: bodyweightPermissions({ athleteId: this.athleteId }) };
+    const row: Row = { $id: `${this.athleteId}_${day}`, athlete_id: this.athleteId, weight_kg: kg, measured_on: day, $createdAt: "2026-12-02T00:00:00.000Z", $permissions: bodyweightPermissions({ athleteId: this.athleteId }) };
     this.rowsOf("bodyweight_entries").push(row);
     return row;
   }
-  addClip(id: string, withPosterAndProxy = true) {
-    const stamp = videoPermissions({ athleteId: this.athleteId });
+  addClip(id: string, withPosterAndProxy = true, owner = this.athleteId) {
+    const stamp = videoPermissions({ athleteId: owner });
     this.files.set(`set_videos/${id}`, { bucketId: "set_videos", $id: id, $permissions: stamp });
     if (withPosterAndProxy) {
       this.files.set(`set_video_posters/${id}_poster`, { bucketId: "set_video_posters", $id: `${id}_poster`, $permissions: stamp });
@@ -171,15 +191,17 @@ export class HealthWorld {
     }
     return rows.filter(keep).slice(0, limit).map((r) => ({ ...r }));
   }
-  private has = (r: Row, cols: string[]) => cols.some((c) => typeof r[c] === "string" && (r[c] as string).trim() !== "");
+  private has = (r: Row, cols: readonly string[]) => cols.some((c) => typeof r[c] === "string" && (r[c] as string).trim() !== "");
 
   /** The sync's store, and the prune's. */
   store: HealthPruneStore = {
     deps: this.deps,
     consentState: async (athleteId) => stateFromRows(this.rowsOf("consents").filter((r) => r.user_id === athleteId)),
     bodyweightPage: async (a, after, n) => this.page("bodyweight_entries", a, after, n, () => true),
-    setsPage: async (a, after, n) => this.page("sets", a, after, n, (r) => this.has(r, ["notes", "video_file_id"])),
+    setsPage: async (a, after, n) => this.page("sets", a, after, n, (r) => this.has(r, ["notes", "video_file_id", "video_poster_id", "video_proxy_id"])),
     sessionsPage: async (a, after, n) => this.page("sessions", a, after, n, (r) => this.has(r, ["notes"])),
+    sickDaysPage: async (a, after, n) => this.page("sick_days", a, after, n, (r) => this.has(r, ["note"])),
+    commentsPage: async (a, after, n) => this.page("set_comments", a, after, n, (r) => r.author_id === a),
     holdsPage: async (a, after, n) => this.page("health_holds", a, after, n, () => true),
     filesPage: async (bucketId, after, limit) => {
       let files = [...this.files.values()].filter((f) => f.bucketId === bucketId).sort((a, b) => a.$id.localeCompare(b.$id));
@@ -194,6 +216,10 @@ export class HealthWorld {
     getRow: async (t, id) => {
       const row = this.get(t, id);
       return row ? { ...row } : null;
+    },
+    getFilePermissions: async (bucketId, fileId) => {
+      const f = this.files.get(`${bucketId}/${fileId}`);
+      return f ? [...f.$permissions] : null;
     },
     setFilePermissions: async (bucketId, fileId, permissions) => {
       this.maybeFail("setFilePermissions");
@@ -214,11 +240,13 @@ export class HealthWorld {
     deps: this.deps,
     getRow: this.store.getRow,
     setFilePermissions: this.store.setFilePermissions,
+    getFilePermissions: this.store.getFilePermissions,
     listConsents: async (athleteId) => {
       this.maybeFail("listConsents");
       return this.rowsOf("consents").filter((r) => r.user_id === athleteId).map((r) => ({ ...r }));
     },
-    listHolds: async (sourceId) => this.rowsOf("health_holds").filter((r) => r.source_id === sourceId).map((r) => ({ ...r })),
+    listHolds: async (tableId, sourceId) =>
+      this.rowsOf("health_holds").filter((r) => r.source_table === tableId && r.source_id === sourceId).map((r) => ({ ...r })),
     deleteFile: async (bucketId, fileId) => {
       this.files.delete(`${bucketId}/${fileId}`);
       this.log.push(`delete file ${bucketId}/${fileId}`);

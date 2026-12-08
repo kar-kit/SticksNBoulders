@@ -45,6 +45,9 @@ export const HEALTH_ROW_TABLES = ["bodyweight_entries"] as const;
 export const HEALTH_FIELD_COLUMNS = {
   sets: ["notes", "video_file_id", "video_poster_id", "video_proxy_id"],
   sessions: ["notes"],
+  // The call-in is not health data and stays on the row; only its free-text
+  // note is (Joey, 8 Dec 2026). The value waits in the hold's `notes` column.
+  sick_days: ["note"],
 } as const;
 export type HealthFieldTable = keyof typeof HEALTH_FIELD_COLUMNS;
 export const HEALTH_FIELD_TABLES = Object.keys(HEALTH_FIELD_COLUMNS) as HealthFieldTable[];
@@ -52,6 +55,47 @@ export const HEALTH_FIELD_TABLES = Object.keys(HEALTH_FIELD_COLUMNS) as HealthFi
 /** The columns of `hold` rows, one per held source row. Mirrors schema v30. */
 export const HOLD_COLUMNS = ["notes", "video_file_id", "video_poster_id", "video_proxy_id"] as const;
 export type HoldColumn = (typeof HOLD_COLUMNS)[number];
+
+/**
+ * Where a gated column's value waits in `health_holds`. Identity for every
+ * column but one: a sick day's `note` is held in the hold's `notes`.
+ */
+const HOLD_COLUMN_OF: Partial<Record<HealthFieldTable, Readonly<Record<string, HoldColumn>>>> = {
+  sick_days: { note: "notes" },
+};
+
+/** The hold column that carries `sourceColumn` of `tableId`. */
+export function holdColumnOf(tableId: HealthFieldTable, sourceColumn: string): HoldColumn {
+  return HOLD_COLUMN_OF[tableId]?.[sourceColumn] ?? (sourceColumn as HoldColumn);
+}
+
+/** The column of `tableId` that a hold column goes back to, or null when that table has none. */
+export function sourceColumnOf(tableId: HealthFieldTable, holdColumn: HoldColumn): string | null {
+  for (const column of HEALTH_FIELD_COLUMNS[tableId] as readonly string[]) {
+    if (holdColumnOf(tableId, column) === holdColumn) return column;
+  }
+  return null;
+}
+
+/**
+ * Tables whose rows are health data only when the athlete wrote them: the
+ * athlete's own replies on a clip thread (`set_comments`, the author is the
+ * athlete). A coach's own comment is the coach's words, not the athlete's
+ * data, and is never gated. Hidden from a coach by re-stamping, like a
+ * weigh-in, because the body is a required column and cannot be moved out.
+ */
+export const HEALTH_AUTHORED_ROW_TABLES = ["set_comments"] as const;
+
+/** Whether this row, in this table, is health data that the athlete's consent gates. */
+export function isHealthRow(tableId: string, row: Record<string, unknown>): boolean {
+  if ((HEALTH_ROW_TABLES as readonly string[]).includes(tableId)) return true;
+  if ((HEALTH_AUTHORED_ROW_TABLES as readonly string[]).includes(tableId)) {
+    return typeof row.athlete_id === "string" && row.athlete_id !== "" && row.author_id === row.athlete_id;
+  }
+  return false;
+}
+
+export const isHealthFieldTable = (tableId: string): tableId is HealthFieldTable => tableId in HEALTH_FIELD_COLUMNS;
 
 /** Storage buckets whose files are the video feature. */
 export const HEALTH_BUCKETS = ["set_videos", "set_video_posters", "set_video_proxies"] as const;
@@ -63,14 +107,14 @@ export const HEALTH_BUCKETS = ["set_videos", "set_video_posters", "set_video_pro
  */
 export const NOT_GATED: ReadonlyArray<{ what: string; where: string; why: string }> = [
   {
-    what: "sick-day note and the call-in itself",
-    where: "sick_days.note, sick_days rows",
-    why: "Not one of Joey's three features, and the call-in is how a coach learns an athlete is out. The note is the most plainly health-like free text in the product, so this is the first decision to confirm (docs/health-consent-gate.md).",
+    what: "the call-in itself",
+    where: "sick_days rows (starts_on, ends_on)",
+    why: "The fact that an athlete called in sick, and for which days, is how a coach learns they are out and what makes a prescribed session read as skipped. Only the free-text note is gated (Joey, 8 Dec 2026): it is held in health_holds and cleared from the row.",
   },
   {
-    what: "coach and athlete comments on a clip",
-    where: "set_comments.body",
-    why: "A two-way thread the coach starts, not something the athlete records about themselves. Gating it would also strand a coach's own words.",
+    what: "a coach's own comments on a clip",
+    where: "set_comments rows whose author is not the athlete",
+    why: "The coach's own words and record, not the athlete's data. Gating them would strand a coach's correction. The athlete's own replies are gated (Joey, 8 Dec 2026), by taking the circle's read off the row.",
   },
   {
     what: "sex",
@@ -137,7 +181,7 @@ export function heldValuesOf(tableId: string, row: Record<string, unknown>): Par
   if (!columns) return out;
   for (const column of columns) {
     const value = row[column];
-    if (typeof value === "string" && value.trim() !== "") out[column as HoldColumn] = value;
+    if (typeof value === "string" && value.trim() !== "") out[holdColumnOf(tableId as HealthFieldTable, column)] = value;
   }
   return out;
 }

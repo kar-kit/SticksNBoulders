@@ -1,5 +1,5 @@
 import { athleteOfFile, gatedUploadOwner, healthFileVerdictFor, healthVerdictFor, isGatedWrite } from "./health-verdict";
-import { bodyweightPermissions, videoPermissions, withheldBodyweightPermissions } from "./policy";
+import { bodyweightPermissions, commentPermissions, videoPermissions, withheldBodyweightPermissions } from "./policy";
 
 const A = "athlete_a";
 
@@ -13,8 +13,12 @@ describe("which writes the gate looks at", () => {
     expect(isGatedWrite("sets", { athlete_id: A, notes: "knee" })).toBe(true);
     expect(isGatedWrite("sets", { athlete_id: A, video_file_id: "c" })).toBe(true);
     expect(isGatedWrite("sessions", { athlete_id: A, notes: "slept badly" })).toBe(true);
-    expect(isGatedWrite("sick_days", { athlete_id: A, note: "flu" })).toBe(false);
-    expect(isGatedWrite("set_comments", { athlete_id: A, body: "x" })).toBe(false);
+    // The call-in is not gated; its note is.
+    expect(isGatedWrite("sick_days", { athlete_id: A, note: "flu" })).toBe(true);
+    expect(isGatedWrite("sick_days", { athlete_id: A, note: null })).toBe(false);
+    // The athlete's own reply is gated; a coach's comment is the coach's words.
+    expect(isGatedWrite("set_comments", { athlete_id: A, author_id: A, body: "x" })).toBe(true);
+    expect(isGatedWrite("set_comments", { athlete_id: A, author_id: "coach_c", body: "x" })).toBe(false);
   });
 });
 
@@ -26,6 +30,25 @@ describe("healthVerdictFor", () => {
 
   it("removes a weigh-in CREATED without consent", () => {
     expect(healthVerdictFor("bodyweight_entries", weighIn, "create", false).action).toBe("remove-row");
+  });
+
+  it("withholds, and never deletes, a weigh-in created while consent was held, however late the Function runs", () => {
+    expect(healthVerdictFor("bodyweight_entries", weighIn, "create", false, true).action).toBe("withhold-row");
+  });
+
+  it("treats an athlete's own reply like a weigh-in, and a coach's comment as nothing", () => {
+    const reply = { $id: "c1", athlete_id: A, author_id: A, body: "ok", $permissions: commentPermissions({ athleteId: A, authorId: A }) };
+    expect(healthVerdictFor("set_comments", reply, "create", false).action).toBe("remove-row");
+    expect(healthVerdictFor("set_comments", reply, "create", false, true).action).toBe("withhold-row");
+    expect(healthVerdictFor("set_comments", reply, "update", false).action).toBe("withhold-row");
+    const coach = { ...reply, author_id: "coach_c" };
+    expect(healthVerdictFor("set_comments", coach, "create", false).action).toBe("allow");
+  });
+
+  it("holds a sick day's note and leaves the call-in", () => {
+    expect(healthVerdictFor("sick_days", { athlete_id: A, note: "flu", starts_on: "2026-12-01" }, "create", false)).toMatchObject({
+      action: "hold-fields", table: "sick_days", columns: ["notes"],
+    });
   });
 
   it("withholds, and never deletes, a weigh-in UPDATED without consent", () => {
@@ -67,5 +90,9 @@ describe("uploads", () => {
     expect(healthFileVerdictFor(false).action).toBe("remove-file");
     expect(healthFileVerdictFor(true).action).toBe("allow");
     expect(healthFileVerdictFor(null).action).toBe("allow");
+  });
+
+  it("withholds, and never removes, one uploaded while consent was held", () => {
+    expect(healthFileVerdictFor(false, true).action).toBe("withhold-file");
   });
 });

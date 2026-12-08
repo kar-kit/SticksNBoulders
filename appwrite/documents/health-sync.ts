@@ -1,20 +1,35 @@
 import { stateFromRows, type ConsentState } from "@/lib/legal/consent";
-import { HEALTH_BUCKETS, HEALTH_FIELD_COLUMNS, HOLD_COLUMNS, healthAllowed, heldValuesOf, type HoldColumn } from "@/lib/legal/health-gate";
+import {
+  HEALTH_BUCKETS,
+  HOLD_COLUMNS,
+  healthAllowed,
+  heldValuesOf,
+  isHealthFieldTable,
+  isHealthRow,
+  sourceColumnOf,
+  type HealthFieldTable,
+  type HoldColumn,
+} from "@/lib/legal/health-gate";
 import { posterIdFor } from "./poster";
 import { circleCanRead, videoPermissions, withheldVideoPermissions } from "./policy";
 import { athleteOfFile } from "./health-verdict";
 import { proxyIdFor } from "./proxy";
-import type { Row } from "./provenance";
+import { isAuthentic, type Row } from "./provenance";
 import {
   clearHealthColumns,
   createHealthHold,
   deleteHealthHold,
   healthHoldRowId,
   restoreHealthColumns,
+  revealAthleteComment,
   revealBodyweightEntry,
+  withholdAthleteComment,
   withholdBodyweightEntry,
 } from "./health-write";
 import { SESSION_NOTES_MAX, SET_NOTES_MAX, type WriteDeps } from "./write";
+
+/** `sick_days.note`'s column size (schema). */
+export const SICK_NOTE_MAX = 200;
 
 /**
  * The withdrawal and re-grant sync (docs/health-consent-gate.md).
@@ -25,11 +40,15 @@ import { SESSION_NOTES_MAX, SET_NOTES_MAX, type WriteDeps } from "./write";
  *
  *   - a weigh-in is all health data, so it is re-stamped without the circle's
  *     read (and re-stamped back on re-grant);
- *   - a set's or a session's note and a set's clip pointers are health data
- *     inside an otherwise ordinary row, so the values are moved into
- *     `health_holds`, which only the athlete can read, and the row's columns
- *     are cleared. The clip, its poster and its proxy are files, so their own
- *     stamps lose the circle's read too;
+ *   - an athlete's own reply on a clip thread is likewise all health text, so
+ *     it is re-stamped without the circle's read (a coach's own comment is
+ *     never touched);
+ *   - a set's, a session's or a sick day's note and a set's clip pointers are
+ *     health data inside an otherwise ordinary row (the call-in itself stays
+ *     visible), so the values are moved into `health_holds`, which only the
+ *     athlete can read, and the row's columns are cleared. The clip, its
+ *     poster and its proxy are files, so their own stamps lose the circle's
+ *     read too;
  *   - on re-grant everything goes back where it was, and the hold is dropped.
  *
  * Nothing is deleted. Every step is idempotent and ordered so that a crash
@@ -40,6 +59,14 @@ import { SESSION_NOTES_MAX, SET_NOTES_MAX, type WriteDeps } from "./write";
  * Which direction to go is decided by the consent table, read at the start,
  * never by what the caller says it just did. A caller that withdrew and
  * re-granted in quick succession gets whatever the latest row says.
+ *
+ * Whose it is, checked before anything is acted on with the API key. A set,
+ * session or sick day is touched only if its stamp proves its athlete wrote it
+ * (`isAuthentic`), and a file is restamped or deleted only if its own stamp
+ * names the athlete (`ownedFile`). Both columns are the athlete's to write
+ * freely, so a pointer to somebody else's file id, or a row that claims
+ * somebody else as its athlete, must never make the key act on what is not
+ * theirs.
  *
  * No SDK here, so the Functions bundle and the tests can both use it. The
  * store port is implemented over node-appwrite in health-sync-admin.ts.
@@ -57,6 +84,25 @@ export interface HealthRowPort {
   getRow(tableId: string, rowId: string): Promise<Row | null>;
   /** Re-stamps a file. "missing" is a file that is not there, which is fine. */
   setFilePermissions(bucketId: string, fileId: string, permissions: string[]): Promise<"ok" | "missing">;
+  /** A file's stamp, or null when the file is not there. */
+  getFilePermissions(bucketId: string, fileId: string): Promise<string[] | null>;
+}
+
+/**
+ * Whose a file is, from its own stamp, which only its uploader could have
+ * written (`delete("user:<id>")`, athleteOfFile). "foreign" is a file stamped
+ * for somebody else or for nobody: never acted on, whatever a row says about
+ * it.
+ */
+export async function ownedFile(
+  port: Pick<HealthRowPort, "getFilePermissions">,
+  athleteId: string,
+  bucketId: string,
+  fileId: string,
+): Promise<"mine" | "foreign" | "missing"> {
+  const permissions = await port.getFilePermissions(bucketId, fileId);
+  if (permissions === null) return "missing";
+  return athleteOfFile(permissions) === athleteId ? "mine" : "foreign";
 }
 
 export interface HealthSyncStore extends HealthRowPort {
@@ -68,6 +114,10 @@ export interface HealthSyncStore extends HealthRowPort {
   setsPage(athleteId: string, after: string | null, limit: number): Promise<Row[]>;
   /** A page of the athlete's sessions that carry notes. */
   sessionsPage(athleteId: string, after: string | null, limit: number): Promise<Row[]>;
+  /** A page of the athlete's sick days that carry a note. */
+  sickDaysPage(athleteId: string, after: string | null, limit: number): Promise<Row[]>;
+  /** A page of the comments on the athlete's sets that the athlete wrote themselves. */
+  commentsPage(athleteId: string, after: string | null, limit: number): Promise<Row[]>;
   /** A page of the athlete's holds. */
   holdsPage(athleteId: string, after: string | null, limit: number): Promise<Row[]>;
   /**
@@ -85,6 +135,8 @@ export interface HealthSyncResult {
   /** The consent state the work followed: true when health consent is held. */
   consentHeld: boolean;
   bodyweight: number;
+  /** The athlete's own replies on clip threads re-stamped. */
+  comments: number;
   /** Rows moved into or out of `health_holds`. */
   holds: number;
   files: number;
@@ -117,6 +169,35 @@ export function clipFilesOf(clipId: string): Array<{ bucketId: (typeof HEALTH_BU
   return files;
 }
 
+/**
+ * The files a hold names: its clip's derived poster and proxy, and any poster
+ * or proxy id it names itself. Only names: whether a file is the athlete's is
+ * `ownedFile`'s question, asked before any is touched.
+ */
+export function heldFileRefs(hold: Row): Array<{ bucketId: string; fileId: string }> {
+  const [clipBucket, posterBucket, proxyBucket] = HEALTH_BUCKETS;
+  const files: Array<{ bucketId: string; fileId: string }> = [];
+  const clipId = str(hold, "video_file_id");
+  if (clipId) files.push(...clipFilesOf(clipId));
+  for (const [bucketId, column] of [
+    [clipBucket, "video_file_id"],
+    [posterBucket, "video_poster_id"],
+    [proxyBucket, "video_proxy_id"],
+  ] as const) {
+    const fileId = str(hold, column);
+    if (fileId && !files.some((f) => f.bucketId === bucketId && f.fileId === fileId)) files.push({ bucketId, fileId });
+  }
+  return files;
+}
+
+/** The tables whose values move into holds, in the order the sync visits them. */
+const HOLD_TABLES = ["sets", "sessions", "sick_days"] as const;
+
+function pagerFor(store: HealthSyncStore, tableId: HealthFieldTable) {
+  const pager = tableId === "sets" ? store.setsPage : tableId === "sessions" ? store.sessionsPage : store.sickDaysPage;
+  return pager.bind(store);
+}
+
 class Budget {
   constructor(private left: number) {}
   spend(): boolean {
@@ -129,7 +210,9 @@ class Budget {
   }
 }
 
-export type SyncCounters = Pick<HealthSyncResult, "bodyweight" | "holds" | "files" | "orphans" | "kept" | "failures">;
+export type SyncCounters = Pick<HealthSyncResult, "bodyweight" | "comments" | "holds" | "files" | "orphans" | "kept" | "failures">;
+
+export const newCounters = (): SyncCounters => ({ bodyweight: 0, comments: 0, holds: 0, files: 0, orphans: 0, kept: 0, failures: 0 });
 
 async function restampFiles(
   store: HealthRowPort,
@@ -142,6 +225,11 @@ async function restampFiles(
   let ok = true;
   for (const file of clipFilesOf(clipId)) {
     try {
+      // The pointer is the athlete's to write, so it proves nothing about the
+      // file. Only a file that is stamped as this athlete's is touched; one
+      // that is somebody else's is left exactly as it is (and the caller still
+      // clears the pointer, so the row stops naming it).
+      if ((await ownedFile(store, athleteId, file.bucketId, file.fileId)) !== "mine") continue;
       const outcome = await store.setFilePermissions(file.bucketId, file.fileId, permissions);
       if (outcome === "ok") c.files += 1;
     } catch {
@@ -169,7 +257,7 @@ function holdCovers(existing: Row | null, tableId: string, sourceId: string, val
  * retry finds the same one. A value is never left only on the row for lack of
  * a place to put it.
  */
-async function ensureHold(port: HealthRowPort, athleteId: string, tableId: "sets" | "sessions", sourceId: string, values: Values): Promise<string> {
+async function ensureHold(port: HealthRowPort, athleteId: string, tableId: HealthFieldTable, sourceId: string, values: Values): Promise<string> {
   const primary = healthHoldRowId(sourceId);
   try {
     await createHealthHold(port.deps, { athleteId, sourceTable: tableId, sourceId, values, holdId: primary });
@@ -200,13 +288,17 @@ async function ensureHold(port: HealthRowPort, athleteId: string, tableId: "sets
 export async function withholdOne(
   port: HealthRowPort,
   athleteId: string,
-  tableId: "sets" | "sessions",
+  tableId: HealthFieldTable,
   row: Row,
   c: SyncCounters,
-): Promise<"moved" | "empty" | "left"> {
+): Promise<"moved" | "empty" | "left" | "foreign"> {
   const values = heldValuesOf(tableId, row);
   const columns = Object.keys(values) as HoldColumn[];
   if (columns.length === 0) return "empty";
+  // A row that does not prove its athlete wrote it is not this athlete's data,
+  // whoever it names: a forged row naming the athlete, with a pointer at their
+  // clip, would otherwise get that clip held (and, on its deletion, removed).
+  if (str(row, "athlete_id") !== athleteId || !isAuthentic(tableId, row)) return "foreign";
   const sourceId = str(row, "$id");
   try {
     const holdId = await ensureHold(port, athleteId, tableId, sourceId, values);
@@ -243,11 +335,30 @@ async function withhold(store: HealthSyncStore, athleteId: string, budget: Budge
     after = str(page[page.length - 1], "$id");
   }
 
-  // 2. Sets and sessions: move the values out, clear the columns. The rows
-  // stay (only their columns are cleared), so a cursor over them stays valid
-  // and a page of rows that could not be moved does not stop the pass.
-  for (const tableId of ["sets", "sessions"] as const) {
-    const pageOf = tableId === "sets" ? store.setsPage.bind(store) : store.sessionsPage.bind(store);
+  // 1b. The athlete's own replies on clip threads: the row is the health text,
+  // so the stamp is what changes.
+  for (let after: string | null = null; ; ) {
+    const page: Row[] = await store.commentsPage(athleteId, after, PAGE);
+    for (const row of page) {
+      if (!isHealthRow("set_comments", row) || str(row, "athlete_id") !== athleteId || !circleCanRead(athleteId, perms(row))) continue;
+      if (!budget.spend()) return false;
+      try {
+        await withholdAthleteComment(store.deps, { athleteId, rowId: str(row, "$id") });
+        c.comments += 1;
+      } catch {
+        c.failures += 1;
+      }
+    }
+    if (page.length < PAGE) break;
+    after = str(page[page.length - 1], "$id");
+  }
+
+  // 2. Sets, sessions and sick days: move the values out, clear the columns.
+  // The rows stay (only their columns are cleared), so a cursor over them
+  // stays valid and a page of rows that could not be moved does not stop the
+  // pass.
+  for (const tableId of HOLD_TABLES) {
+    const pageOf = pagerFor(store, tableId);
     for (let after: string | null = null; ; ) {
       const page: Row[] = await pageOf(athleteId, after, PAGE);
       for (const row of page) {
@@ -283,11 +394,26 @@ async function withhold(store: HealthSyncStore, athleteId: string, budget: Budge
   return true;
 }
 
+const NOTE_MAX = { sets: SET_NOTES_MAX, sessions: SESSION_NOTES_MAX, sick_days: SICK_NOTE_MAX } as const;
+
 /** `existing` and `held` joined, when the two notes are different and both fit the column. */
-function mergedNote(tableId: "sets" | "sessions", existing: string, held: string): string | null {
-  const max = tableId === "sets" ? SET_NOTES_MAX : SESSION_NOTES_MAX;
+function mergedNote(tableId: HealthFieldTable, existing: string, held: string): string | null {
   const joined = `${existing}\n\n${held}`;
-  return joined.length <= max ? joined : null;
+  return joined.length <= NOTE_MAX[tableId] ? joined : null;
+}
+
+/**
+ * Whether `note` is already on the row, as the whole note or as one of the
+ * blank-line separated parts a join made. Exact, not a substring: a held note
+ * that only happens to be contained in a longer one ("knee" in "knee hurt
+ * badly") is a different note and must survive. Parts, so a join that was
+ * written before a crash is not joined a second time.
+ */
+export function hasNote(existing: string, note: string): boolean {
+  const have = existing.trim();
+  const want = note.trim();
+  if (!want) return true;
+  return have === want || have.split("\n\n").some((part) => part.trim() === want);
 }
 
 async function restore(store: HealthSyncStore, athleteId: string, budget: Budget, c: SyncCounters): Promise<boolean> {
@@ -300,6 +426,23 @@ async function restore(store: HealthSyncStore, athleteId: string, budget: Budget
       try {
         await revealBodyweightEntry(store.deps, { athleteId, rowId: str(row, "$id") });
         c.bodyweight += 1;
+      } catch {
+        c.failures += 1;
+      }
+    }
+    if (page.length < PAGE) break;
+    after = str(page[page.length - 1], "$id");
+  }
+
+  // 1b. The athlete's own replies get the circle's read back.
+  for (let after: string | null = null; ; ) {
+    const page: Row[] = await store.commentsPage(athleteId, after, PAGE);
+    for (const row of page) {
+      if (!isHealthRow("set_comments", row) || str(row, "athlete_id") !== athleteId || circleCanRead(athleteId, perms(row))) continue;
+      if (!budget.spend()) return false;
+      try {
+        await revealAthleteComment(store.deps, { athleteId, rowId: str(row, "$id") });
+        c.comments += 1;
       } catch {
         c.failures += 1;
       }
@@ -330,6 +473,28 @@ async function restore(store: HealthSyncStore, athleteId: string, budget: Budget
     }
     if (page.length < PAGE || fresh === 0) break;
   }
+
+  // 3. Every file the athlete owns in a health bucket that the circle cannot
+  // read, whether or not a hold names it: the mirror of the withdrawal's files
+  // pass. A clip uploaded and never attached, or a poster nothing points at,
+  // was withheld by that pass and has no hold to bring it back, so without
+  // this it stays hidden from the coach for good after a re-grant.
+  for (const bucketId of HEALTH_BUCKETS) {
+    for (let after: string | null = null; ; ) {
+      const page = await store.filesPage(bucketId, after, PAGE);
+      for (const file of page) {
+        if (athleteOfFile(file.$permissions) !== athleteId || circleCanRead(athleteId, file.$permissions)) continue;
+        if (!budget.spend()) return false;
+        try {
+          if ((await store.setFilePermissions(bucketId, file.$id, videoPermissions({ athleteId }))) === "ok") c.files += 1;
+        } catch {
+          c.failures += 1;
+        }
+      }
+      if (page.length < PAGE) break;
+      after = page[page.length - 1].$id;
+    }
+  }
   return true;
 }
 
@@ -338,7 +503,7 @@ async function restoreOne(store: HealthSyncStore, athleteId: string, hold: Row, 
   const holdId = str(hold, "$id");
   const sourceId = str(hold, "source_id");
   const tableId = str(hold, "source_table");
-  if ((tableId !== "sets" && tableId !== "sessions") || !sourceId) {
+  if (!isHealthFieldTable(tableId) || !sourceId) {
     c.failures += 1;
     return false;
   }
@@ -352,20 +517,29 @@ async function restoreOne(store: HealthSyncStore, athleteId: string, hold: Row, 
       c.orphans += 1;
       return true;
     }
+    // A hold goes back only to a row that is this athlete's and proves it. A
+    // hold that names some other row (a forged one, or an id that now belongs
+    // to somebody else) is left, and counted for a person to look at, rather
+    // than written onto what is not theirs.
+    if (str(source, "athlete_id") !== athleteId || !isAuthentic(tableId, source)) {
+      c.kept += 1;
+      return false;
+    }
     const toWrite: Values = {};
     const heldValues: Values = {};
     let differs = false;
     for (const column of HOLD_COLUMNS) {
-      if (!(HEALTH_FIELD_COLUMNS[tableId] as readonly string[]).includes(column)) continue;
+      const sourceColumn = sourceColumnOf(tableId, column);
+      if (!sourceColumn) continue;
       const value = str(hold, column);
       if (!value) continue;
       heldValues[column] = value;
-      const now = str(source, column);
+      const now = str(source, sourceColumn);
       // Never over a value the row has now: it is newer than the hold and not
       // this sync's to overwrite. Two different notes are joined when they fit;
       // anything else that differs is kept for a person to look at.
       if (!now) toWrite[column] = value;
-      else if (now === value || (column === "notes" && now.includes(value))) continue;
+      else if (now === value || (column === "notes" && hasNote(now, value))) continue;
       else if (column === "notes" && mergedNote(tableId, now, value) !== null) toWrite[column] = mergedNote(tableId, now, value) as string;
       else differs = true;
     }
@@ -381,7 +555,7 @@ async function restoreOne(store: HealthSyncStore, athleteId: string, hold: Row, 
     // cleared the row. Check the row still carries what was restored; if not,
     // the hold is made again from the values in hand.
     const after = await store.getRow(tableId, sourceId);
-    const lost = (Object.keys(heldValues) as HoldColumn[]).filter((column) => !after || !str(after, column));
+    const lost = (Object.keys(heldValues) as HoldColumn[]).filter((column) => !after || !str(after, sourceColumnOf(tableId, column) ?? column));
     if (lost.length > 0) {
       const again: Values = {};
       for (const column of lost) again[column] = heldValues[column];
@@ -410,7 +584,7 @@ export async function syncHealthVisibility(
 ): Promise<HealthSyncResult> {
   if (!athleteId) throw new Error("syncHealthVisibility: athleteId is required");
   const budget = new Budget(options.budget ?? 200);
-  const c: SyncCounters = { bodyweight: 0, holds: 0, files: 0, orphans: 0, kept: 0, failures: 0 };
+  const c: SyncCounters = newCounters();
 
   let consentHeld = healthAllowed(await store.consentState(athleteId));
   let done = consentHeld ? await restore(store, athleteId, budget, c) : await withhold(store, athleteId, budget, c);
@@ -441,10 +615,14 @@ export interface HealthSyncPlan {
   consentHeld: boolean;
   /** Weigh-ins whose stamp would change. */
   bodyweight: number;
-  /** Sets and sessions whose note or clip would be moved into (or out of) a hold. */
+  /** The athlete's own replies on clip threads whose stamp would change. */
+  comments: number;
+  /** Rows (sets, sessions, sick days) whose note or clip would be moved into (or out of) a hold. */
   rows: number;
   /** Holds that name a row that no longer exists. */
   orphanHolds: number;
+  /** Files the athlete owns whose stamp would change. */
+  files: number;
 }
 
 /**
@@ -458,6 +636,15 @@ export async function planHealthSync(store: HealthSyncStore, athleteId: string):
   for (let after: string | null = null; ; ) {
     const page: Row[] = await store.bodyweightPage(athleteId, after, PAGE);
     for (const row of page) if (circleCanRead(athleteId, perms(row)) === !consentHeld) bodyweight += 1;
+    if (page.length < PAGE) break;
+    after = str(page[page.length - 1], "$id");
+  }
+  let comments = 0;
+  for (let after: string | null = null; ; ) {
+    const page: Row[] = await store.commentsPage(athleteId, after, PAGE);
+    for (const row of page) {
+      if (isHealthRow("set_comments", row) && str(row, "athlete_id") === athleteId && circleCanRead(athleteId, perms(row)) === !consentHeld) comments += 1;
+    }
     if (page.length < PAGE) break;
     after = str(page[page.length - 1], "$id");
   }
@@ -476,15 +663,28 @@ export async function planHealthSync(store: HealthSyncStore, athleteId: string):
       after = str(page[page.length - 1], "$id");
     }
   } else {
-    for (const tableId of ["sets", "sessions"] as const) {
-      const pageOf = tableId === "sets" ? store.setsPage.bind(store) : store.sessionsPage.bind(store);
+    for (const tableId of HOLD_TABLES) {
+      const pageOf = pagerFor(store, tableId);
       for (let after: string | null = null; ; ) {
         const page: Row[] = await pageOf(athleteId, after, PAGE);
-        rows += page.filter((row) => Object.keys(heldValuesOf(tableId, row)).length > 0).length;
+        rows += page.filter(
+          (row) => Object.keys(heldValuesOf(tableId, row)).length > 0 && str(row, "athlete_id") === athleteId && isAuthentic(tableId, row),
+        ).length;
         if (page.length < PAGE) break;
         after = str(page[page.length - 1], "$id");
       }
     }
   }
-  return { athleteId, consentHeld, bodyweight, rows, orphanHolds };
+  let files = 0;
+  for (const bucketId of HEALTH_BUCKETS) {
+    for (let after: string | null = null; ; ) {
+      const page = await store.filesPage(bucketId, after, PAGE);
+      for (const file of page) {
+        if (athleteOfFile(file.$permissions) === athleteId && circleCanRead(athleteId, file.$permissions) === !consentHeld) files += 1;
+      }
+      if (page.length < PAGE) break;
+      after = page[page.length - 1].$id;
+    }
+  }
+  return { athleteId, consentHeld, bodyweight, comments, rows, orphanHolds, files };
 }

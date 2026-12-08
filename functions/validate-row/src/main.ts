@@ -1,5 +1,5 @@
 import { cascadeFor, verdictFor, type Cascade, type Row } from "../../../appwrite/documents/provenance";
-import { cascadeHeldDelete, enforceFile, enforceRow, gateOn, restPort } from "../../../appwrite/documents/health-gate-fn";
+import { cascadeHeldDelete, deletedRowIsAuthentic, enforceFile, enforceRow, gateOn, restPort } from "../../../appwrite/documents/health-gate-fn";
 import { restTables } from "../../../appwrite/documents/rest-tables";
 
 /**
@@ -93,12 +93,19 @@ export default async function main({ req, res, log, error }: Context) {
   }
 
   if (event.endsWith(".delete")) {
-    // B1: a set or session deleted while its note or clip was held. Only with
-    // HEALTH_CONSENT_GATE=on (the events are subscribed only then too).
-    if ((tableId === "sets" || tableId === "sessions") && gateOn(process.env)) {
+    // B1: a set, session or sick day deleted while its note or clip was held.
+    // Only with HEALTH_CONSENT_GATE=on (the events are subscribed only then too).
+    if ((tableId === "sets" || tableId === "sessions" || tableId === "sick_days") && gateOn(process.env)) {
+      // The Function acts with the API key, so only on a row that proves its
+      // athlete wrote it: a forged row, deleted by the check above or by its
+      // author, must never take anybody's hold or clip with it.
+      if (!deletedRowIsAuthentic(tableId, row)) {
+        log(`health gate ${tableId}/${rowId} deleted: not stamped by the athlete it names; nothing cascades`);
+        return res.json({ action: "skip", reason: "the deleted row does not prove its athlete wrote it", tableId, rowId });
+      }
       const health = await healthPort(req, row, log, error);
       if (!health) return res.json({ action: "skip", reason: "health gate: not configured" });
-      const outcome = await cascadeHeldDelete(health, tableId, rowId);
+      const outcome = await cascadeHeldDelete(health, tableId, rowId, str(row.athlete_id));
       log(`health gate ${tableId}/${rowId} deleted: ${outcome.reason}`);
       return res.json({ ...outcome, tableId, rowId }, outcome.done === false ? 500 : 200);
     }
@@ -172,7 +179,9 @@ function healthPort(req: Context["req"], row: Row, log: Context["log"], error: C
     log("health gate: DRY RUN, nothing will be changed");
     return null;
   }
-  return restPort(restTables({ endpoint, project, key, databaseId }), databaseId);
+  // The wording the app asks for, when the deploying shell names it, so a
+  // version bump needs no code change here (docs/health-consent-gate.md).
+  return restPort(restTables({ endpoint, project, key, databaseId }), databaseId, process.env.HEALTH_CONSENT_VERSION || undefined);
 }
 
 /** Most reactions one comment can carry: one per person in the circle. A page is plenty. */

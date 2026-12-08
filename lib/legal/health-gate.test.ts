@@ -7,6 +7,10 @@ import {
   HEALTH_ROW_TABLES,
   HOLD_COLUMNS,
   HealthConsentRequiredError,
+  holdColumnOf,
+  isHealthRow,
+  sourceColumnOf,
+  type HealthFieldTable,
   NOT_GATED,
   healthAllowed,
   healthGateStatus,
@@ -37,16 +41,33 @@ describe("what the gate covers", () => {
   });
 
   it("holds every gated column, and the hold table has a column for each and for nothing else", () => {
-    const gated = new Set(Object.values(HEALTH_FIELD_COLUMNS).flat());
+    const gated = new Set(Object.entries(HEALTH_FIELD_COLUMNS).flatMap(([t, cols]) => cols.map((c) => holdColumnOf(t as HealthFieldTable, c))));
     expect([...gated].sort()).toEqual([...HOLD_COLUMNS].sort());
     const holdColumns = columns("health_holds");
     for (const col of HOLD_COLUMNS) expect(holdColumns).toContain(col);
     expect(holdColumns.filter((c) => !HOLD_COLUMNS.includes(c as never)).sort()).toEqual(["athlete_id", "held_at", "source_id", "source_table"]);
   });
 
+  it("holds a sick day's note in the hold's notes, and every gated table is one a hold can come from", () => {
+    expect(holdColumnOf("sick_days", "note")).toBe("notes");
+    expect(sourceColumnOf("sick_days", "notes")).toBe("note");
+    expect(sourceColumnOf("sick_days", "video_file_id")).toBeNull();
+    expect(sourceColumnOf("sets", "video_proxy_id")).toBe("video_proxy_id");
+    const elements = (table("health_holds").columns.find((c) => c.key === "source_table") as unknown as { elements: string[] }).elements;
+    expect([...elements].sort()).toEqual(Object.keys(HEALTH_FIELD_COLUMNS).sort());
+  });
+
+  it("tells an athlete's own reply from a coach's comment", () => {
+    expect(isHealthRow("set_comments", { athlete_id: "a", author_id: "a" })).toBe(true);
+    expect(isHealthRow("set_comments", { athlete_id: "a", author_id: "c" })).toBe(false);
+    expect(isHealthRow("set_comments", { author_id: "a" })).toBe(false);
+    expect(isHealthRow("bodyweight_entries", { athlete_id: "a" })).toBe(true);
+    expect(isHealthRow("sets", { athlete_id: "a", author_id: "a" })).toBe(false);
+  });
+
   it("sizes each hold column to hold what it came from", () => {
     const size = (t: string, c: string) => (table(t).columns.find((x) => x.key === c) as { size: number }).size;
-    expect(size("health_holds", "notes")).toBeGreaterThanOrEqual(Math.max(size("sets", "notes"), size("sessions", "notes")));
+    expect(size("health_holds", "notes")).toBeGreaterThanOrEqual(Math.max(size("sets", "notes"), size("sessions", "notes"), size("sick_days", "note")));
     for (const c of ["video_file_id", "video_poster_id", "video_proxy_id"]) {
       expect(size("health_holds", c)).toBeGreaterThanOrEqual(size("sets", c));
     }
@@ -56,11 +77,11 @@ describe("what the gate covers", () => {
     const gated = new Set([
       ...Object.entries(HEALTH_FIELD_COLUMNS).flatMap(([t, cols]) => cols.map((c) => `${t}.${c}`)),
       ...HEALTH_ROW_TABLES.flatMap((t) => columns(t).map((c) => `${t}.${c}`)),
+      // The athlete's own replies: gated by re-stamping the row (HEALTH_AUTHORED_ROW_TABLES).
+      "set_comments.body",
     ]);
     const looksHealthy = /(^|_)(notes?|body|weight|video|injury|pain)(_|$)/;
     const decided = new Set([
-      "sick_days.note", // NOT_GATED: sick-day note
-      "set_comments.body", // NOT_GATED: comments
       "reference_maxes.value_kg", // a training max, not a body weight
       "programs.notes", "program_blocks.notes", "program_weeks.notes", "program_days.notes", "prescriptions.notes", // the coach's
       "exercises.is_bodyweight", // an exercise's load flag

@@ -51,7 +51,7 @@ describe("the 90 days", () => {
   it("deletes the holds, the weigh-ins and the clip, poster and proxy once it is 90 days old", async () => {
     const w = await heldWorld(90);
     const result = await pruneHeldHealth(w.store, A, { now: NOW });
-    expect(result).toMatchObject({ due: true, holds: 3, bodyweight: 2, files: 0, failures: 0, complete: true });
+    expect(result).toMatchObject({ due: true, holds: 3, bodyweight: 2, files: 3, failures: 0, complete: true, kept: false });
     expect(w.seenBy(A, "health_holds")).toEqual([]);
     expect(w.seenBy(A, "bodyweight_entries")).toEqual([]);
     for (const key of ["set_videos/clip1", "set_video_posters/clip1_poster", "set_video_proxies/clip1_proxy"]) expect(w.files.has(key), key).toBe(false);
@@ -178,45 +178,92 @@ describe("a dry run", () => {
   });
 });
 
-describe("an account with no withdrawal row (it predates the gate)", () => {
+describe("an account with no withdrawal row (never agreed, or outdated consent): kept, not deleted", () => {
   async function neverAgreed() {
     const w = new HealthWorld(A, C);
     w.addSet("s1", { notes: "Old note", video_file_id: "clip1" });
+    w.addSickDay("sick1", { note: "Flu" });
+    w.addComment("c1");
     w.addWeighIn("20260801", 91);
     w.addWeighIn("20261201", 90);
     w.addClip("clip1");
     await syncHealthVisibility(w.store, A);
     return w;
   }
+  const snapshot = (w: HealthWorld) => JSON.stringify([w.tables, [...w.files.values()]]);
 
-  it("judges each held item by its own stamp", async () => {
+  it("deletes nothing however old the stamps are, and says it kept them", async () => {
     const w = await neverAgreed();
-    w.get("bodyweight_entries", `${A}_20260801`)!.$updatedAt = daysAgo(120);
-    w.get("bodyweight_entries", `${A}_20261201`)!.$updatedAt = daysAgo(4);
-    w.get("health_holds", "s1")!.held_at = daysAgo(120);
-    for (const f of w.files.values()) f.$updatedAt = daysAgo(120);
+    for (const row of w.tables.bodyweight_entries) row.$updatedAt = daysAgo(400);
+    for (const row of w.tables.health_holds) row.held_at = daysAgo(400);
+    for (const f of w.files.values()) f.$updatedAt = daysAgo(400);
+    const before = snapshot(w);
     const result = await pruneHeldHealth(w.store, A, { now: NOW });
-    expect(result).toMatchObject({ due: false, dueAt: null, holds: 1, bodyweight: 1, files: 0, complete: true });
-    expect(w.get("bodyweight_entries", `${A}_20261201`)).toBeDefined();
-    expect(w.get("bodyweight_entries", `${A}_20260801`)).toBeUndefined();
-    expect(w.files.size).toBe(0);
+    expect(result).toMatchObject({ kept: true, due: false, dueAt: null, holds: 0, bodyweight: 0, comments: 0, files: 0, complete: true });
+    expect(snapshot(w)).toBe(before);
+    expect(w.log.some((l) => l.startsWith("delete"))).toBe(false);
   });
 
-  it("never deletes an item with no stamp: unknown age is not grounds", async () => {
+  it("counts what it kept, for the dry run: holds, withheld weigh-ins and replies, withheld files", async () => {
     const w = await neverAgreed();
-    for (const row of w.tables.health_holds) delete row.held_at;
-    const result = await pruneHeldHealth(w.store, A, { now: NOW });
-    expect(result).toMatchObject({ holds: 0, bodyweight: 0, files: 0 });
+    // Two holds (set note and clip, sick note), two weigh-ins, one reply, one clip with its poster and proxy.
+    const result = await pruneHeldHealth(w.store, A, { now: NOW, dryRun: true, countKept: true });
+    expect(result).toMatchObject({ kept: true, keptItems: 2 + 2 + 1 + 3 });
+    const quiet = await pruneHeldHealth(w.store, A, { now: NOW, dryRun: true });
+    expect(quiet.keptItems).toBe(0);
+  });
+
+  it("treats a grant to older wording the same: no withdrawal row, so kept", async () => {
+    const w = await neverAgreed();
+    w.consent("health", true, "2020-01-01");
+    const result = await pruneHeldHealth(w.store, A, { now: NOW, countKept: true });
+    expect(result).toMatchObject({ kept: true, holds: 0, bodyweight: 0 });
     expect(w.seenBy(A, "bodyweight_entries")).toHaveLength(2);
   });
 
-  it("never deletes a weigh-in that is still shared with the coach", async () => {
+  it("a withdrawal after an earlier grant is a withdrawal, and is due 90 days on", async () => {
+    const w = await neverAgreed();
+    w.consentAt("health", true, daysAgo(200));
+    w.consentAt("health", false, daysAgo(91));
+    const result = await pruneHeldHealth(w.store, A, { now: NOW });
+    expect(result).toMatchObject({ kept: false, due: true, bodyweight: 2, comments: 1, complete: true });
+    expect(w.seenBy(A, "bodyweight_entries")).toEqual([]);
+    expect(w.seenBy(A, "set_comments")).toEqual([]);
+    expect(w.seenBy(A, "health_holds")).toEqual([]);
+  });
+
+  it("the athlete's own request still deletes what is withheld", async () => {
+    const w = await neverAgreed();
+    const result = await pruneHeldHealth(w.store, A, { now: NOW, force: true });
+    expect(result).toMatchObject({ kept: false, due: true, bodyweight: 2, comments: 1, complete: true });
+    expect(w.seenBy(A, "health_holds")).toEqual([]);
+    expect(w.files.size).toBe(0);
+  });
+
+  it("never deletes a weigh-in that is still shared with the coach, even on request", async () => {
     const w = new HealthWorld(A, C);
     w.addWeighIn("20260801", 91).$updatedAt = daysAgo(400);
-    // The sync has not run: the row is circle-readable. Old, but not held.
-    const result = await pruneHeldHealth(w.store, A, { now: NOW });
+    const result = await pruneHeldHealth(w.store, A, { now: NOW, force: true });
     expect(result.bodyweight).toBe(0);
     expect(w.coachSees("bodyweight_entries")).toHaveLength(1);
+  });
+});
+
+describe("a hold that names somebody else's file", () => {
+  it("deletes the hold and none of the other athlete's files, on a real run and a dry run", async () => {
+    const w = new HealthWorld(A, C);
+    w.consentAt("health", false, daysAgo(100));
+    w.addClip("bclip", true, "athlete_b");
+    w.tables.health_holds = [
+      { $id: "evil", athlete_id: A, source_table: "sets", source_id: "evil", video_file_id: "bclip", video_poster_id: "bclip_poster", video_proxy_id: "bclip_proxy", notes: "x", $permissions: [`read("user:${A}")`] },
+    ];
+    const stamps = JSON.stringify([...w.files.values()]);
+    const dry = await pruneHeldHealth(w.store, A, { now: NOW, dryRun: true });
+    expect(dry).toMatchObject({ holds: 1, files: 0 });
+    const real = await pruneHeldHealth(w.store, A, { now: NOW });
+    expect(real).toMatchObject({ holds: 1, files: 0, complete: true });
+    expect(JSON.stringify([...w.files.values()])).toBe(stamps);
+    expect(w.get("health_holds", "evil")).toBeUndefined();
   });
 });
 

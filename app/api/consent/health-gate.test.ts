@@ -198,11 +198,34 @@ describe("delete what's held now (B1)", () => {
     expect(appwrite.tables.bodyweight_entries).toHaveLength(1);
   });
 
-  it("deletes only what is withheld for an account that never agreed and was never synced: rows still shared are not held", async () => {
+  it("withholds first, for an account that never agreed and was never synced, then deletes: the coach cannot read anything in between or after", async () => {
+    // Nothing is withheld yet: the coach reads the lot.
+    expect(await coachReads("bodyweight_entries")).toHaveLength(1);
     const res = await post();
-    expect(await res.json()).toMatchObject({ status: "ok", removed: false });
+    expect(await res.json()).toMatchObject({ status: "ok", complete: true, removed: true });
+    expect(appwrite.tables.bodyweight_entries).toHaveLength(0);
+    expect(appwrite.files.has("set_videos/clip1")).toBe(false);
+    expect((await coachReads("sets"))[0].notes ?? null).toBeNull();
+    expect((await coachReads("sessions"))[0].notes ?? null).toBeNull();
+    expect(appwrite.tables.health_holds ?? []).toHaveLength(0);
+  });
+
+  it("answers incomplete and deletes nothing while the withhold pass has not finished", async () => {
+    const clip = appwrite.files.get("set_videos/clip1")!;
+    const stamp = clip.$permissions;
+    // The re-stamp of the clip fails, so the coach could still read it.
+    Object.defineProperty(clip, "$permissions", {
+      get: () => stamp,
+      set: () => {
+        throw new Error("storage down");
+      },
+      enumerable: true,
+    });
+    const res = await post();
+    expect(await res.json()).toEqual({ status: "ok", complete: false, removed: false });
     expect(appwrite.tables.bodyweight_entries).toHaveLength(1);
     expect(appwrite.files.has("set_videos/clip1")).toBe(true);
+    expect(stamp).toEqual(videoPermissions({ athleteId: ME }));
   });
 
   it("is refused without a session, and answers every other method with a bare 404", async () => {

@@ -1,4 +1,5 @@
 import { Client, Query, Storage, TablesDB } from "node-appwrite";
+import { HEALTH_FIELD_COLUMNS, isHealthRow } from "@/lib/legal/health-gate";
 import { consentStateFor, adminConsentTables } from "./consent-admin";
 import type { HealthPruneStore } from "./health-prune";
 import type { Row } from "./provenance";
@@ -77,10 +78,16 @@ export function adminHealthSyncStore(
   return {
     consentState: (athleteId) => consentStateFor(consentTables, databaseId, athleteId),
     bodyweightPage: (athleteId, after, limit) => scan("bodyweight_entries", athleteId, after, limit, () => true),
+    // Every gated column, not just the first two: a row left with only a poster
+    // or proxy pointer (a detach that did not clear them) is still held data.
     setsPage: (athleteId, after, limit) =>
-      scan("sets", athleteId, after, limit, (row) => hasValue(row, ["notes", "video_file_id"])),
+      scan("sets", athleteId, after, limit, (row) => hasValue(row, HEALTH_FIELD_COLUMNS.sets)),
     sessionsPage: (athleteId, after, limit) =>
-      scan("sessions", athleteId, after, limit, (row) => hasValue(row, ["notes"])),
+      scan("sessions", athleteId, after, limit, (row) => hasValue(row, HEALTH_FIELD_COLUMNS.sessions)),
+    sickDaysPage: (athleteId, after, limit) =>
+      scan("sick_days", athleteId, after, limit, (row) => hasValue(row, HEALTH_FIELD_COLUMNS.sick_days)),
+    commentsPage: (athleteId, after, limit) =>
+      scan("set_comments", athleteId, after, limit, (row) => isHealthRow("set_comments", row)),
     holdsPage: (athleteId, after, limit) => scan("health_holds", athleteId, after, limit, () => true),
     async filesPage(bucketId, after, limit) {
       const out: Array<{ $id: string; $permissions: string[]; $updatedAt?: string }> = [];
@@ -118,6 +125,15 @@ export function adminHealthSyncStore(
       } catch (error) {
         // Already gone (a poster or proxy never made, or an earlier run): fine.
         if (!isMissing(error)) throw error;
+      }
+    },
+    async getFilePermissions(bucketId, fileId) {
+      try {
+        const file = await storage.getFile({ bucketId, fileId });
+        return Array.isArray(file.$permissions) ? file.$permissions : [];
+      } catch (error) {
+        if (isMissing(error)) return null;
+        throw error;
       }
     },
     async setFilePermissions(bucketId, fileId, permissions) {

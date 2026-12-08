@@ -7,19 +7,23 @@
  *   npm run health:prune -- --user <userId>    # one athlete (dry run unless --yes)
  *
  * What goes: for each athlete whose latest health consent row is a withdrawal
- * 90 or more days old, their holds (a set's or a session's note and clip
- * pointers), their weigh-ins, and their clip, poster and proxy files. For an
- * athlete with no withdrawal row (an account that predates the gate), only
- * what the sync withheld, once its own stamp is 90 days old. An athlete who
- * holds the consent is never touched. The athlete can do the same sooner with
- * "Delete what's held now" on Me, under Privacy.
+ * 90 or more days old, their holds (a set's, a session's or a sick day's note
+ * and a set's clip pointers), their weigh-ins, their own replies on clip
+ * threads, and their clip, poster and proxy files.
+ *
+ * What stays (Joey, 8 Dec 2026): an athlete with no withdrawal row (never
+ * agreed, or agreed to older wording) is never auto-deleted. Their health data
+ * stays hidden from the coach and the prune skips them, printing a "kept, not
+ * deleted" line per athlete and a total. An athlete who holds the consent is
+ * never touched. Any athlete can delete what is held sooner with "Delete
+ * what's held now" on Me, under Privacy.
  *
  * DELETES FROM THE LIVE INSTANCE WITH --yes, for good. Run it through the ops
  * wrapper (the admin-access log) and take a fresh backup first
  * (`npm run appwrite:backup`). A missing health_holds table (schema v30 not
- * applied) is no holds, not an error. Not scheduled by this repo: put it in
- * cron beside the backup (docs/backups.md) before the flag goes on, or nothing
- * is ever deleted at 90 days.
+ * applied) is no holds, not an error. Scheduled on forge by the systemd units
+ * in deploy/systemd (docs/health-consent-gate.md, "Scheduling the prune"): a
+ * dry run daily unless deleting is explicitly enabled there.
  */
 import { Query, Users } from "node-appwrite";
 import { ID } from "node-appwrite";
@@ -73,16 +77,26 @@ async function allUserIds(): Promise<string[]> {
 console.log(`${yes ? "Pruning" : "Dry run:"} health data held ${HOLD_DAYS} days or more on ${config.endpoint}`);
 const ids = only ? [only] : await allUserIds();
 let failed = 0;
+let keptAthletes = 0;
+let keptItems = 0;
 for (const id of ids) {
   try {
-    let result = await pruneHeldHealth(store, id, { now: new Date(), dryRun: !yes, budget: 500 });
+    let result = await pruneHeldHealth(store, id, { now: new Date(), dryRun: !yes, budget: 500, countKept: true });
     for (let pass = 0; yes && pass < 20 && !result.complete && !result.refused && result.failures === 0; pass += 1) {
       result = await pruneHeldHealth(store, id, { now: new Date(), budget: 500 });
     }
-    if (result.holds + result.bodyweight + result.files + result.failures === 0) continue;
+    if (result.kept) {
+      if (result.keptItems > 0) {
+        keptAthletes += 1;
+        keptItems += result.keptItems;
+        console.log(`  ${id}: kept, not deleted: ${result.keptItems} item(s) (no withdrawal row: never agreed or outdated consent)`);
+      }
+      continue;
+    }
+    if (result.holds + result.bodyweight + result.comments + result.files + result.failures === 0) continue;
     const verb = yes ? "deleted" : "would delete";
     console.log(
-      `  ${id}: ${verb} ${result.holds} hold(s), ${result.bodyweight} weigh-in(s), ${result.files} file(s); ` +
+      `  ${id}: ${verb} ${result.holds} hold(s), ${result.bodyweight} weigh-in(s), ${result.comments} reply(ies), ${result.files} file(s); ` +
         `${result.dueAt ? `withdrawal's ${HOLD_DAYS} days end ${result.dueAt}` : "no withdrawal row"}` +
         `${result.failures > 0 ? `; ${result.failures} failure(s)` : ""}${result.complete || !yes ? "" : " (not complete)"}`,
     );
@@ -92,5 +106,8 @@ for (const id of ids) {
     console.error(`  ${id}: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
+console.log(
+  `\nkept, not deleted: ${keptAthletes} athlete(s), ${keptItems} item(s) (never agreed or outdated consent: hidden from the coach, not auto-deleted)`,
+);
 console.log(yes ? `\nDone. ${failed} athlete(s) need another run or a look.` : "\nNothing deleted. Re-run with --yes to apply.");
 process.exit(failed > 0 ? 1 : 0);

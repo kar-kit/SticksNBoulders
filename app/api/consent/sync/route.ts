@@ -79,6 +79,10 @@ export async function POST(request: Request) {
   try {
     const store = adminHealthSyncStore(createServerClient(config), config, { newId: () => ID.unique(), now: () => new Date() });
     const result = await syncHealthVisibility(store, callerId, { budget: SYNC_BUDGET });
+    // Holds left because their row now carries a different value, or is not the
+    // athlete's: nothing is overwritten, so a person has to look. Logged, and
+    // listed by `npm run health:sync`.
+    if (result.kept > 0) console.warn(`[consent] health sync left ${result.kept} hold(s) for review`);
     return NextResponse.json({ status: "ok", sync: summaryOf(result) }, { headers: NO_STORE });
   } catch (error) {
     console.error("[consent] health sync failed", error);

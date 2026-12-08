@@ -214,7 +214,7 @@ describe("planHealthSync, the dry run", () => {
     // Tables a read happens to create empty are not a change.
     const snapshot = () => JSON.stringify([Object.entries(w.tables).filter(([, rows]) => rows.length > 0), [...w.files.values()]]);
     const before = snapshot();
-    expect(await planHealthSync(w.store, A)).toEqual({ athleteId: A, consentHeld: false, bodyweight: 2, rows: 3, orphanHolds: 0 });
+    expect(await planHealthSync(w.store, A)).toEqual({ athleteId: A, consentHeld: false, bodyweight: 2, comments: 0, rows: 3, orphanHolds: 0, files: 3 });
     expect(snapshot()).toBe(before);
     expect(w.log).toEqual([]);
   });
@@ -224,11 +224,11 @@ describe("planHealthSync, the dry run", () => {
     const w = world();
     const plan = await planHealthSync(w.store, A);
     const run = await syncHealthVisibility(w.store, A);
-    expect([plan.bodyweight, plan.rows]).toEqual([run.bodyweight, run.holds]);
+    expect([plan.bodyweight, plan.rows, plan.files]).toEqual([run.bodyweight, run.holds, run.files]);
     w.consent("health", true);
     const back = await planHealthSync(w.store, A);
     const restored = await syncHealthVisibility(w.store, A);
-    expect([back.bodyweight, back.rows]).toEqual([restored.bodyweight, restored.holds]);
+    expect([back.bodyweight, back.rows, back.files]).toEqual([restored.bodyweight, restored.holds, restored.files]);
   });
 });
 
@@ -391,5 +391,136 @@ describe("files nothing points at", () => {
     w.files.set("set_videos/bclip", { bucketId: "set_videos", $id: "bclip", $permissions: videoPermissions({ athleteId: "athlete_b" }) });
     await syncHealthVisibility(w.store, A);
     expect(w.files.get("set_videos/bclip")?.$permissions).toEqual(videoPermissions({ athleteId: "athlete_b" }));
+  });
+});
+
+
+describe("sick-day notes and the athlete's own replies", () => {
+  function sickWorld() {
+    const w = new HealthWorld(A, C);
+    w.addSickDay("sick1", { note: "Flu, back Thursday" });
+    w.addSickDay("sick2"); // a call-in with no note: nothing to hold
+    w.addComment("reply1", { body: "Knee felt fine" });
+    w.addComment("coach1", { author_id: C, body: "Drive the knee out" });
+    return w;
+  }
+
+  it("withdrawing holds the note and leaves the call-in visible; hides the athlete's reply and leaves the coach's comment", async () => {
+    const w = sickWorld();
+    const result = await syncHealthVisibility(w.store, A);
+    expect(result).toMatchObject({ complete: true, failures: 0, comments: 1, holds: 1 });
+    const seen = w.coachSees("sick_days").map((r) => r.$id).sort();
+    expect(seen).toEqual(["sick1", "sick2"]); // the call-in stays
+    expect(w.coachSees("sick_days").find((r) => r.$id === "sick1")?.note ?? null).toBeNull();
+    expect(w.get("health_holds", "sick1")).toMatchObject({ source_table: "sick_days", notes: "Flu, back Thursday" });
+    expect(w.coachSees("set_comments").map((r) => r.$id)).toEqual(["coach1"]);
+    expect(w.seenBy(A, "set_comments").map((r) => r.$id).sort()).toEqual(["coach1", "reply1"]);
+    expect(w.log.some((l) => l.startsWith("delete"))).toBe(false);
+  });
+
+  it("re-granting puts the note and the reply back exactly as they were", async () => {
+    const w = sickWorld();
+    const stamp = JSON.stringify(w.get("set_comments", "reply1")!.$permissions);
+    await syncHealthVisibility(w.store, A);
+    w.consent("health", true);
+    const result = await syncHealthVisibility(w.store, A);
+    expect(result).toMatchObject({ direction: "restore", complete: true, failures: 0, comments: 1 });
+    expect(w.get("sick_days", "sick1")?.note).toBe("Flu, back Thursday");
+    expect(w.tables.health_holds ?? []).toEqual([]);
+    expect(JSON.stringify(w.get("set_comments", "reply1")!.$permissions)).toBe(stamp);
+    expect(w.coachSees("set_comments")).toHaveLength(2);
+  });
+
+  it("joins a different sick note typed meanwhile when both fit, and keeps the hold when they do not", async () => {
+    const w = sickWorld();
+    await syncHealthVisibility(w.store, A);
+    w.get("sick_days", "sick1")!.note = "Better now";
+    w.consent("health", true);
+    await syncHealthVisibility(w.store, A);
+    expect(w.get("sick_days", "sick1")?.note).toBe("Better now\n\nFlu, back Thursday");
+
+    const w2 = sickWorld();
+    await syncHealthVisibility(w2.store, A);
+    w2.get("sick_days", "sick1")!.note = "x".repeat(190);
+    w2.consent("health", true);
+    const result = await syncHealthVisibility(w2.store, A);
+    expect(result.kept).toBe(1);
+    expect(w2.get("health_holds", "sick1")).toBeDefined();
+  });
+});
+
+describe("re-granting restores files nothing points at (the mirror of the withdrawal's files pass)", () => {
+  it("a clip uploaded and never attached, and a stray poster, are readable by the coach again", async () => {
+    const w = new HealthWorld(A, C);
+    w.addClip("orphanclip");
+    w.files.set("set_video_posters/lateposter", { bucketId: "set_video_posters", $id: "lateposter", $permissions: videoPermissions({ athleteId: A }) });
+    await syncHealthVisibility(w.store, A);
+    expect(w.fileReadableBy("set_videos", "orphanclip", C)).toBe(false);
+    w.consent("health", true);
+    const result = await syncHealthVisibility(w.store, A);
+    expect(result).toMatchObject({ complete: true, failures: 0 });
+    for (const [b, id] of [["set_videos", "orphanclip"], ["set_video_posters", "lateposter"], ["set_video_posters", "orphanclip_poster"], ["set_video_proxies", "orphanclip_proxy"]] as const) {
+      expect(w.fileReadableBy(b, id, C), `${b}/${id}`).toBe(true);
+      expect(w.files.get(`${b}/${id}`)?.$permissions).toEqual(videoPermissions({ athleteId: A }));
+    }
+  });
+
+  it("leaves another athlete's withheld file alone", async () => {
+    const w = new HealthWorld(A, C);
+    w.consent("health", true);
+    w.files.set("set_videos/bclip", { bucketId: "set_videos", $id: "bclip", $permissions: ['read("user:athlete_b")', 'delete("user:athlete_b")'] });
+    await syncHealthVisibility(w.store, A);
+    expect(w.files.get("set_videos/bclip")?.$permissions).toEqual(['read("user:athlete_b")', 'delete("user:athlete_b")']);
+  });
+});
+
+describe("a held note is never dropped for being part of a longer one", () => {
+  it("joins instead of treating a substring as a duplicate", async () => {
+    const w = new HealthWorld(A, C);
+    w.addSet("s1", { notes: "knee" });
+    await syncHealthVisibility(w.store, A);
+    w.get("sets", "s1")!.notes = "knee hurt badly on the last set";
+    w.consent("health", true);
+    await syncHealthVisibility(w.store, A);
+    expect(w.get("sets", "s1")?.notes).toBe("knee hurt badly on the last set\n\nknee");
+  });
+
+  it("still treats the very same note, or an already joined one, as done, so a retry does not join twice", async () => {
+    const { hasNote } = await import("./health-sync");
+    expect(hasNote("knee", "knee")).toBe(true);
+    expect(hasNote("later\n\nknee", "knee")).toBe(true);
+    expect(hasNote("knee hurt", "knee")).toBe(false);
+  });
+});
+
+describe("a row that only carries a stale pointer", () => {
+  it("a poster or proxy id left after the clip was detached is held and cleared too", async () => {
+    const w = new HealthWorld(A, C);
+    w.addSet("s1", { video_file_id: null, video_poster_id: "gone_poster", video_proxy_id: "gone_proxy" });
+    const result = await syncHealthVisibility(w.store, A);
+    expect(result).toMatchObject({ complete: true, holds: 1 });
+    expect(w.coachSees("sets")[0].video_poster_id ?? null).toBeNull();
+    expect(w.coachSees("sets")[0].video_proxy_id ?? null).toBeNull();
+    expect(w.get("health_holds", "s1")).toMatchObject({ video_poster_id: "gone_poster", video_proxy_id: "gone_proxy" });
+  });
+});
+
+describe("rows that do not prove their athlete wrote them", () => {
+  it("a hold is not written for a forged row, and a restore does not write onto one", async () => {
+    const w = new HealthWorld(A, C);
+    w.addSet("forged", { notes: "B's words", $permissions: [`read("team:circle_${A}")`, `update("user:athlete_b")`, `delete("user:athlete_b")`] });
+    await syncHealthVisibility(w.store, A);
+    expect(w.get("health_holds", "forged")).toBeUndefined();
+    expect(w.get("sets", "forged")?.notes).toBe("B's words");
+
+    // A hold that names a row now owned by somebody else is kept, not restored.
+    const w2 = new HealthWorld(A, C);
+    w2.consent("health", true);
+    w2.addSet("x1", { athlete_id: "athlete_b", $permissions: [`update("user:athlete_b")`] });
+    w2.tables.health_holds = [{ $id: "x1", athlete_id: A, source_table: "sets", source_id: "x1", notes: "A's", held_at: "2026-12-01T00:00:00.000Z", $permissions: [`read("user:${A}")`] }];
+    const result = await syncHealthVisibility(w2.store, A);
+    expect(result.kept).toBe(1);
+    expect(w2.get("sets", "x1")?.notes ?? null).toBeNull();
+    expect(w2.get("health_holds", "x1")).toBeDefined();
   });
 });

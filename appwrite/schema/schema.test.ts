@@ -197,7 +197,7 @@ describe("access codes (v29)", () => {
   const column = (key: string) => table("access_codes").columns.find((c) => c.key === key);
 
   it("is the table v29 appended, directly before v30's, so applying it rewrites no existing row", () => {
-    expect(schema.version).toBe(30);
+    expect(schema.version).toBeGreaterThanOrEqual(30);
     expect(schema.tables.at(-2)?.id).toBe("access_codes");
   });
 
@@ -962,9 +962,14 @@ describe("consents (v28, GDPR)", () => {
 describe("health holds (v30, B1)", () => {
   const holds = () => table("health_holds");
 
-  it("is schema version 30 and the last table appended, so applying it rewrites no existing row", () => {
-    expect(schema.version).toBe(30);
+  it("is schema version 31 (v30's table, with sick days added to its source enum) and the last table appended, so applying it rewrites no existing row", () => {
+    expect(schema.version).toBe(31);
     expect(schema.tables.at(-1)?.id).toBe("health_holds");
+  });
+
+  it("names the three tables a hold can come from", () => {
+    const column = holds().columns.find((c) => c.key === "source_table") as unknown as { elements: string[] };
+    expect(column.elements).toEqual(["sets", "sessions", "sick_days"]);
   });
 
   it("is server-only with row security, like consents", () => {

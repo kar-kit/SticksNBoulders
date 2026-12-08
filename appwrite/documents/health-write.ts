@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { HOLD_COLUMNS, type HoldColumn } from "@/lib/legal/health-gate";
-import { bodyweightPermissions, healthHoldPermissions, withheldBodyweightPermissions } from "./policy";
+import { HOLD_COLUMNS, sourceColumnOf, type HealthFieldTable, type HoldColumn } from "@/lib/legal/health-gate";
+import { bodyweightPermissions, commentPermissions, healthHoldPermissions, withheldBodyweightPermissions, withheldCommentPermissions } from "./policy";
 import type { WriteDeps } from "./write";
 
 const iso = (date: Date) => date.toISOString();
@@ -38,7 +38,7 @@ export const healthHoldRowId = (sourceId: string, values?: Partial<Record<HoldCo
 
 export interface HealthHoldInput {
   athleteId: string;
-  sourceTable: "sets" | "sessions";
+  sourceTable: HealthFieldTable;
   sourceId: string;
   /** Only the columns that hold a value. At least one. */
   values: Partial<Record<HoldColumn, string>>;
@@ -83,30 +83,40 @@ export async function deleteHealthHold(deps: WriteDeps, holdId: string) {
   return deps.writer.deleteRow({ databaseId: deps.databaseId, tableId: "health_holds", rowId: holdId });
 }
 
+/** The source row's own column for a hold column, which differs only for a sick day's note. */
+function sourceData(tableId: HealthFieldTable, columns: readonly HoldColumn[], valueOf: (column: HoldColumn) => unknown): Record<string, unknown> {
+  const data: Record<string, unknown> = {};
+  for (const column of columns) {
+    const source = sourceColumnOf(tableId, column);
+    if (source) data[source] = valueOf(column);
+  }
+  return data;
+}
+
 /**
  * Clears health columns on a shared row. Permissions are left as they are
  * (the row stays readable by the circle: its load and reps are not health
- * data). Null rather than undefined, so the old value does not survive.
+ * data, and a sick day's dates are the call-in). Null rather than undefined,
+ * so the old value does not survive. `columns` are hold columns; each goes to
+ * the row's own column for it.
  */
 export async function clearHealthColumns(
   deps: WriteDeps,
-  input: { tableId: "sets" | "sessions"; rowId: string; columns: readonly HoldColumn[] },
+  input: { tableId: HealthFieldTable; rowId: string; columns: readonly HoldColumn[] },
 ) {
   if (input.columns.length === 0) throw new Error("clearHealthColumns: no columns");
-  return deps.writer.updateRow({
-    databaseId: deps.databaseId,
-    tableId: input.tableId,
-    rowId: input.rowId,
-    data: Object.fromEntries(input.columns.map((column) => [column, null])),
-  });
+  const data = sourceData(input.tableId, input.columns, () => null);
+  if (Object.keys(data).length === 0) throw new Error("clearHealthColumns: no column of the row for these");
+  return deps.writer.updateRow({ databaseId: deps.databaseId, tableId: input.tableId, rowId: input.rowId, data });
 }
 
 /** Puts held values back on their row. Only the columns given are written. */
 export async function restoreHealthColumns(
   deps: WriteDeps,
-  input: { tableId: "sets" | "sessions"; rowId: string; values: Partial<Record<HoldColumn, string>> },
+  input: { tableId: HealthFieldTable; rowId: string; values: Partial<Record<HoldColumn, string>> },
 ) {
-  const data = Object.fromEntries(Object.entries(input.values).filter(([, value]) => typeof value === "string" && value !== ""));
+  const present = (Object.keys(input.values) as HoldColumn[]).filter((column) => typeof input.values[column] === "string" && input.values[column] !== "");
+  const data = sourceData(input.tableId, present, (column) => input.values[column]);
   if (Object.keys(data).length === 0) throw new Error("restoreHealthColumns: nothing to restore");
   return deps.writer.updateRow({ databaseId: deps.databaseId, tableId: input.tableId, rowId: input.rowId, data });
 }
@@ -142,4 +152,29 @@ export async function revealBodyweightEntry(deps: WriteDeps, input: { athleteId:
  */
 export async function removeUnconsentedBodyweight(deps: WriteDeps, rowId: string) {
   return deps.writer.deleteRow({ databaseId: deps.databaseId, tableId: "bodyweight_entries", rowId });
+}
+
+/** Takes the circle's read off an athlete's own reply on a clip thread. The words are untouched. */
+export async function withholdAthleteComment(deps: WriteDeps, input: { athleteId: string; rowId: string }) {
+  return deps.writer.updateRow({
+    databaseId: deps.databaseId,
+    tableId: "set_comments",
+    rowId: input.rowId,
+    permissions: withheldCommentPermissions({ athleteId: input.athleteId, authorId: input.athleteId }),
+  });
+}
+
+/** Gives the circle its read back, as `commentPermissions` stamps it. */
+export async function revealAthleteComment(deps: WriteDeps, input: { athleteId: string; rowId: string }) {
+  return deps.writer.updateRow({
+    databaseId: deps.databaseId,
+    tableId: "set_comments",
+    rowId: input.rowId,
+    permissions: commentPermissions({ athleteId: input.athleteId, authorId: input.athleteId }),
+  });
+}
+
+/** `removeUnconsentedBodyweight` for the other row kind the gate may remove: an athlete's reply created without consent. */
+export async function removeUnconsentedRow(deps: WriteDeps, tableId: "bodyweight_entries" | "set_comments", rowId: string) {
+  return deps.writer.deleteRow({ databaseId: deps.databaseId, tableId, rowId });
 }

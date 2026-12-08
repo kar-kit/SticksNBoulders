@@ -629,6 +629,20 @@ export function withheldBodyweightPermissions({ athleteId }: RowOwner): string[]
 }
 
 /**
+ * An athlete's own reply on a clip thread while the athlete does not hold the
+ * health consent (docs/health-consent-gate.md): the comment's stamp with the
+ * circle's read taken off. `update` and `delete` stay with the author (the
+ * athlete), because `update("user:<author_id>")` is the proof of authorship
+ * (provenance.ts). Only ever applied to a comment whose author is the athlete;
+ * a coach's own comment is never withheld.
+ */
+export function withheldCommentPermissions({ athleteId, authorId }: CommentAuthor): string[] {
+  const id = requireId(athleteId, "athleteId");
+  const author = requireId(authorId, "authorId");
+  return [read(user(id)), update(user(author)), del(user(author))];
+}
+
+/**
  * A clip, poster or proxy while its athlete does not hold the health
  * consent: the athlete's read and delete, no circle. Storage checks this
  * stamp on every read, so the coach's player gets a 404 for the file even

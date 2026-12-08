@@ -136,6 +136,19 @@ export function restTables(config: RestConfig) {
       if (response.ok || (await isNotFound(response))) return;
       throw await fail(`delete ${bucketId}/${fileId}`, response);
     },
+    /** A file's stamp, or null when the file is not there. */
+    async getFilePermissions(bucketId: string, fileId: string): Promise<string[] | null> {
+      const response = await f(`${config.endpoint}/storage/buckets/${enc(bucketId)}/files/${enc(fileId)}`, {
+        method: "GET",
+        headers,
+      });
+      if (response.ok) {
+        const file = (await response.json()) as { $permissions?: unknown };
+        return Array.isArray(file.$permissions) ? file.$permissions.filter((p): p is string => typeof p === "string") : [];
+      }
+      if (await isNotFound(response)) return null;
+      throw await fail(`get ${bucketId}/${fileId}`, response);
+    },
     async fileCreatedAt(bucketId: string, fileId: string): Promise<string | null> {
       const response = await f(`${config.endpoint}/storage/buckets/${enc(bucketId)}/files/${enc(fileId)}`, {
         method: "GET",
