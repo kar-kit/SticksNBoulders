@@ -22,6 +22,12 @@ import { videoPermissions } from "./policy";
  *       athlete's; the call-ins and the coach's own comments are still there;
  *   P4  with the consent held and the sync finished, the coach reads every
  *       weigh-in and athlete reply again and every athlete-owned file;
+ *   P6  (round 3) while the account has no health consent row at all, the
+ *       Function deletes nothing, whatever the app's flag-off client wrote and
+ *       whenever the event is judged: no weigh-in, reply, row or file goes,
+ *       they are withheld; and a set that names only a proxy or a poster has
+ *       that file withheld with its pointer (P3 checks the coach cannot read
+ *       it);
  *   P5  the prune never deletes for an athlete with no withdrawal row unless
  *       asked, never a call-in, a set, a coach's comment, a consent row, or
  *       another athlete's file or row.
@@ -61,6 +67,9 @@ describe("the gate, fuzzed", () => {
       const foreign = () => JSON.stringify([...w.files.values()].filter((f) => f.$id.startsWith("bclip")));
       const foreignBefore = foreign();
       let withdrawnAt: string | null = null;
+      // P6: no health consent row of any kind has been written yet.
+      let anyHealthRow = false;
+      const heldCount = () => ["bodyweight_entries", "set_comments", "sets", "sessions", "sick_days"].reduce((n, t) => n + (w.tables[t] ?? []).length, 0) + w.files.size;
       let ids = 0;
       const next = (p: string) => `${p}${(ids += 1)}`;
 
@@ -69,6 +78,7 @@ describe("the gate, fuzzed", () => {
         const op = pick([
           "set", "set", "session", "sick", "reply", "coach", "weigh", "clip", "evil", "forged",
           "grant", "withdraw", "old", "sync", "sync", "fail", "enforce", "late", "delete",
+          "proxyonly", "flagoff",
         ] as const);
         trace.push(op);
         try {
@@ -99,12 +109,45 @@ describe("the gate, fuzzed", () => {
               video_file_id: clip,
               $permissions: [`read("team:circle_${A}")`, `update("user:${B}")`, `delete("user:${B}")`],
             });
-          } else if (op === "grant") w.consent("health", true);
-          else if (op === "withdraw") {
+          } else if (op === "proxyonly") {
+            // A set that names only a proxy or only a poster (no clip pointer), and the Function's update event for it.
+            const clip = next("pclip");
+            w.addClip(clip, true);
+            const viaProxy = chance(0.5);
+            const row = w.addSet(next("ponly"), viaProxy ? { video_proxy_id: `${clip}_proxy` } : { video_poster_id: `${clip}_poster` });
+            const before = heldCount();
+            if (chance(0.7)) {
+              const out = await enforceRow(w.port, "sets", row, "update");
+              // A held pointer takes its file with it, at once, not only at the next sync.
+              if (out.action === "hold-fields" && out.done === true) {
+                const [bucket, id] = viaProxy ? ["set_video_proxies", `${clip}_proxy`] : ["set_video_posters", `${clip}_poster`];
+                if (w.fileReadableBy(bucket, id, C)) throw new Error(label(`the coach still reads ${bucket}/${id} after its pointer was held`));
+              }
+            }
+            if (!anyHealthRow && heldCount() !== before) throw new Error(label("the Function deleted something for a proxy-only set with no consent row"));
+          } else if (op === "flagoff") {
+            // The flag-off app writes a weigh-in, a reply and a clip; the gate-on Function hears each, at any time.
+            const weigh = w.addWeighIn(next("2027"), 70 + ids);
+            weigh.$createdAt = chance(0.5) ? daysAgo(Math.floor(rand() * 30)) : NOW.toISOString();
+            const reply = w.addComment(next("frep"), { $createdAt: weigh.$createdAt });
+            const clip = next("fclip");
+            w.addClip(clip, false);
+            const before = heldCount();
+            await enforceRow(w.port, "bodyweight_entries", weigh, "create");
+            await enforceRow(w.port, "set_comments", reply, "create");
+            await enforceFile(w.port, "set_videos", { $id: clip, $createdAt: weigh.$createdAt, $permissions: videoPermissions({ athleteId: A }) });
+            if (!anyHealthRow && heldCount() !== before) throw new Error(label("the Function deleted flag-off data of an account with no consent row"));
+          } else if (op === "grant") {
+            anyHealthRow = true;
+            w.consent("health", true);
+          } else if (op === "withdraw") {
+            anyHealthRow = true;
             w.consent("health", false);
             withdrawnAt = new Date().toISOString();
-          } else if (op === "old") w.consent("health", true, "2020-01-01");
-          else if (op === "sync") await syncHealthVisibility(w.store, A, { budget: 1 + Math.floor(rand() * 40) });
+          } else if (op === "old") {
+            anyHealthRow = true;
+            w.consent("health", true, "2020-01-01");
+          } else if (op === "sync") await syncHealthVisibility(w.store, A, { budget: 1 + Math.floor(rand() * 40) });
           else if (op === "fail") w.failNext.add(pick(["createRow", "updateRow", "setFilePermissions", "listConsents", "deleteRow"] as const));
           else if (op === "enforce") {
             const rows = [...(w.tables.sets ?? []), ...(w.tables.bodyweight_entries ?? []), ...(w.tables.sick_days ?? []), ...(w.tables.set_comments ?? [])];
@@ -112,7 +155,9 @@ describe("the gate, fuzzed", () => {
               const row = pick(rows);
               const table = (["sets", "bodyweight_entries", "sick_days", "set_comments"] as const).find((t) => (w.tables[t] ?? []).includes(row))!;
               const before = (w.tables[table] ?? []).length;
+              const beforeAll = heldCount();
               await enforceRow(w.port, table, row, chance(0.5) ? "create" : "update");
+              if (!anyHealthRow && heldCount() !== beforeAll) throw new Error(label(`the Function deleted ${table}/${row.$id} for an account with no consent row`));
               // P2: a row the Function removes must have been created after the consent was last withdrawn.
               if ((w.tables[table] ?? []).length < before && row.$createdAt && withdrawnAt === null && table !== "bodyweight_entries") {
                 // No withdrawal ever happened: removal is only for never-agreed accounts, which this is.
@@ -123,7 +168,9 @@ describe("the gate, fuzzed", () => {
             const files = [...w.files.values()].filter((f) => f.$id.startsWith("orphan") && f.bucketId === "set_videos");
             if (files.length) {
               const f = pick(files);
+              const beforeAll = heldCount();
               await enforceFile(w.port, "set_videos", { $id: f.$id, $createdAt: chance(0.5) ? daysAgo(5) : NOW.toISOString(), $permissions: videoPermissions({ athleteId: A }) });
+              if (!anyHealthRow && heldCount() !== beforeAll) throw new Error(label(`the Function deleted clip ${f.$id} for an account with no consent row`));
             }
           } else if (op === "delete") {
             const sets = w.tables.sets ?? [];
