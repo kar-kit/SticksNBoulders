@@ -23,7 +23,11 @@ describe("health switch copy", () => {
     // Built from the one backup-window constant, never a hard-coded figure (round 3, item 8).
     expect(HEALTH_SWITCH_COPY.doneOff).toContain(`${BACKUPS_GONE_SENTENCE} of deletion.`);
     expect(HEALTH_SWITCH_COPY.doneOff).not.toMatch(/30 days|14 days/);
-    expect(HEALTH_SWITCH_COPY.doneOff).toMatch(/won't see them there either/);
+    // Round-4 N3: what the athlete is told they can still see is what the product does
+    // (the privacy page, docs/health-consent-gate.md and the bodyweight screen agree).
+    expect(HEALTH_SWITCH_COPY.doneOff).not.toMatch(/won't see them there either/);
+    expect(HEALTH_SWITCH_COPY.doneOff).toMatch(/You can still see your own weigh-ins and replies/);
+    expect(HEALTH_SWITCH_COPY.doneOff).toMatch(/Held notes and clips are no longer shown on your sets, sessions and sick days/);
     expect(HEALTH_SWITCH_COPY.doneOff).toMatch(/may still have what they saw before/);
   });
 

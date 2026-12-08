@@ -62,7 +62,7 @@ export const HEALTH_SWITCH_COPY = {
     "While this is off you can't add bodyweight, notes, sick-day notes, replies on clips or video, and your coach can't see any you added before. Your coach may still have what they saw earlier. Nothing is deleted: what you have stays hidden from your coach until you turn this on, or choose to delete it below.",
   working: "Updating what your coach can see…",
   doneOff:
-    `Done. Your coach can't see your bodyweight, notes, sick-day notes, replies or video in the app, and you won't see them there either while they are held. Your coach may still have what they saw before. They are kept for 90 days, then deleted, and you can ask us for them in your data export. ${BACKUPS_GONE_SENTENCE} of deletion.`,
+    `Done. Your coach can't see your bodyweight, notes, sick-day notes, replies or video in the app. You can still see your own weigh-ins and replies there. Held notes and clips are no longer shown on your sets, sessions and sick days, but you can ask us for them in your data export. Your coach may still have what they saw before. Everything held is kept for 90 days, then deleted. ${BACKUPS_GONE_SENTENCE} of deletion.`,
   doneOn: "Done. Your coach can see your bodyweight, notes, sick-day notes, replies and video again.",
   incomplete: "Saved, but we haven't finished updating what your coach can see. We'll keep trying.",
   syncFailed: "Saved, but we couldn't update what your coach can see yet. Check your connection and open this page again.",
