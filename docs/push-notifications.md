@@ -92,7 +92,7 @@ the file. Limits, all [Inference]:
   network. An open list would be a request-forgery primitive.
 - One device is one row: the row id is derived from sha256 of the endpoint,
   and `endpoint_hash` is unique-indexed (a 1024-character unique index is past
-  what MariaDB keys in full). A device another account registered is handed
+  what Appwrite's MariaDB adapter keys in full; forge itself runs MongoDB, and the schema is written to work on both). A device another account registered is handed
   over to whoever subscribes on it next.
 - 404/410 from a push service deletes the row (`outcomeFor`); other failures
   keep it and leave `last_success_at` stale.

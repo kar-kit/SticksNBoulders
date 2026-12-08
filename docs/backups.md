@@ -8,7 +8,7 @@ neither:
 
 | | What it protects against | Who owns it |
 | --- | --- | --- |
-| **Host-level backup** — Docker volumes and the MariaDB data directory | the machine dying, the disk failing, a bad `docker compose down -v` | the person who runs the box |
+| **Host-level backup**: Docker volumes and the MongoDB data directory (`appwrite-mongodb`, `mongo:8.2.5` [Fact: `docker ps` on forge, 8 Dec 2026]) | the machine dying, the disk failing, a bad `docker compose down -v` | the person who runs the box |
 | **`npm run appwrite:backup`** — this document | a bad migration, a wrong `appwrite:reset`, a schema change that eats data, and moving to Cloud in January | this repo |
 
 **The API-level dump is not a substitute for the host-level one.** It cannot
@@ -241,6 +241,49 @@ pointing the variable at the mount; this script only speaks rsync.
 
 ---
 
+## 3a. Every copy of an account's data, and how long each lives
+
+This is the list the privacy policy, the Terms and the erasure runbook rest on. A
+copy that is not on it is a copy nobody has promised anything about.
+
+| Copy | Where | Kept | Basis |
+| --- | --- | --- | --- |
+| Nightly dumps (`appwrite:backup -- --keep 14`) | forge, `SNB_BACKUP_DIR` | 14 days | `snb-backup.service`, 03:15 [Fact: `systemctl cat snb-backup.service` on forge, 8 Dec 2026] |
+| Second copy of the dumps | atlas, another virtual disk of the same physical server | 30 days | `/etc/cron.d/snb-offsite-prune` on atlas (section 3) |
+| Weekly whole-server backup of forge | atlas (Proxmox backup job) | the last 2, so each copy is gone about 14 days after the next run | Sunday 02:30, snapshot mode, keep-last 2 [Fact: set up by Joey's orchestrator on atlas, 8 Dec 2026; not in this repo] |
+| ZFS snapshots of the clip dataset | vault | 2 weeks | vault's snapshot task [Fact: stated by Joey, 8 Dec 2026; not checked from this repo] |
+| One-off archives | vault, `/mnt/Main/Server/VM-Backups/dump` | none: see the next paragraph | |
+
+So data erased from the service leaves every backup of an account within 30 days: 14
+days on the server, 30 days on the second copy, two weeks for the weekly copy and the
+snapshots. That is true while the nightly prune, the atlas prune, the weekly job's
+keep-last and vault's snapshot expiry all run, and while no one-off archive made after
+the first account was created is still there.
+
+**One-off archives.** Two whole-server archives of forge, from 20 and 25 September
+2026, sit on vault (protected, so the weekly job's prune cannot touch them). They
+predate every live account: the live accounts were all created on 16 October 2026 or
+later [Fact: read-only check of the Appwrite users, 8 Dec 2026], so neither holds any
+account's data and the 30-day claim stands for every current account. That is a fact
+about those two files, not a rule. **Any one-off archive, copy or snapshot of the
+server or its data made after the first account existed must be given an end date when
+it is made (write it in the file's notes and in this table), or be excluded from the
+held-data scope, or it breaks the 30-day claim for everyone whose data it holds.**
+Before an archive is made, ask whether it needs to outlive 30 days; if it does, the
+policy copy has to say so first.
+
+Checklist (run it before the consent flag goes on, and when a erasure is confirmed to a
+requester):
+
+- [ ] No archive made on or after 16 Oct 2026 is older than 30 days, and none has no end
+  date. Read-only: `ssh vault 'ls -la --time-style=long-iso /mnt/Main/Server/VM-Backups/dump | grep qemu-100'`
+  lists every forge archive with its date; anything newer than 16 Oct 2026 must appear in
+  the table above with an end date.
+- [ ] The weekly job on atlas keeps 2 (`ssh atlas 'cat /etc/pve/jobs.cfg'`, read-only).
+- [ ] `/etc/cron.d/snb-offsite-prune` is still on atlas (section 3).
+
+---
+
 ## 4. Restore
 
 The dump holds rows, not the schema. The schema is code, and lives in
@@ -280,6 +323,26 @@ backups and restores off-peak, when nobody is uploading sets.
 Restoring from the second copy works the same way: pass the dump directory
 there, with `files/` beside it.
 
+**Before any restore, switch the health gate off in the Functions; after it, switch it back on.**
+`appwrite:restore` creates every row again, so the validate-row Function hears a create
+event for each one, and the restored rows get a new `$createdAt` (the restore does not
+carry the original). With `HEALTH_CONSENT_GATE=on` it would judge every restored
+weigh-in and athlete reply as created today, for an account that has withdrawn or never
+agreed, and delete it. The Function's creation-time rule protects a row that arrives
+late, not one the restore stamps as new. So:
+
+```bash
+HEALTH_CONSENT_GATE=off npm run appwrite:functions     # before the restore: the gate does nothing
+npm run appwrite:restore -- .appwrite-backup/<timestamp> --yes
+npm run health:sync -- --yes                           # hides what must be hidden (below)
+HEALTH_CONSENT_GATE=on npm run appwrite:functions      # only after the sync has finished
+```
+
+Skipping the first line is the one way a restore deletes health data on its own. [Fact:
+`appwrite/documents/health-gate-fn.ts`, `enforceRow`; unit-tested in
+`health-gate-fn.test.ts` ("an account restored while the gate is on").] Skip the first and
+last lines when the gate was never on.
+
 **After any restore, run `npm run health:sync -- --yes`.** A restore puts back
 rows exactly as the dump held them. If an athlete withdrew their health consent
 after that dump was taken, the restored rows carry their bodyweight, notes and clip
@@ -288,14 +351,15 @@ dump may even pre-date the withdrawal. The sync reads the consent table and hide
 again whatever it says must be hidden (hold, re-stamp, clear). Run it before anyone
 is told the restore is done, and run `npm run health:prune` (dry run, then `--yes`)
 beside it so held data past its 90 days goes again, since a restore also brings back
-what the prune or the athlete's "Delete what's held now" had already deleted.
+what the prune or the athlete's "Delete what's held now" had already deleted (the prune
+only deletes for athletes who withdrew; athletes who never agreed are kept, not deleted).
 Both are in docs/health-consent-gate.md.
 
 **What the dump holds of the health gate.** `health_holds` is a table in the schema,
 so `appwrite:backup` enumerates it and dumps its rows with their permissions (an
 athlete-only read), and held clips are ordinary files in `set_videos` and so are
 dumped too. A dump therefore holds held data until the dump itself is pruned (14 days
-on the server, 30 days on the second copy). Before schema v30 is applied the table
+on the server, 30 days on the second copy; section 3a lists every copy). Before schema v30 is applied the table
 does not exist on the instance: the backup, the DSAR export and erase, the e2e purge
 and the orphan sweep read a missing `health_holds` as no rows and carry on
 (`scripts/optional-tables.ts`, which lists it and nothing else). Remove that entry

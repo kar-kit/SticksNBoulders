@@ -58,7 +58,9 @@ export async function deleteClipIfUnused(setId: string, fileId: string): Promise
       const held = await tables.listRows({
         databaseId,
         tableId: "health_holds",
-        queries: [Query.equal("source_id", setId), Query.limit(25)],
+        // Both columns, in the order of the composite index `idx_source`
+        // (source_table, source_id): a query on source_id alone cannot use it.
+        queries: [Query.equal("source_table", "sets"), Query.equal("source_id", setId), Query.limit(25)],
         ttl: 0,
       });
       if ((held.rows as unknown as Array<{ video_file_id?: unknown }>).some((hold) => hold.video_file_id === fileId)) return;

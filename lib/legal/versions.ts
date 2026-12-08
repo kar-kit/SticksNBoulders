@@ -12,9 +12,9 @@
  * screen offers and the version the server accepts cannot drift apart.
  */
 
-export const TERMS_VERSION = "2026-11-28";
-export const PRIVACY_VERSION = "2026-12-03";
-export const HEALTH_CONSENT_VERSION = "2026-12-03";
+export const TERMS_VERSION = "2026-12-08";
+export const PRIVACY_VERSION = "2026-12-08";
+export const HEALTH_CONSENT_VERSION = "2026-12-08";
 
 /**
  * The four things recorded.

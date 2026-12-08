@@ -53,7 +53,7 @@ All lazy-loaded, behind an inline `process.env.NEXT_PUBLIC_CONSENT_FLOW === "on"
 **`/welcome`, new accounts** (`components/consent/welcome-consent.tsx`), before coach or athlete:
 
 1. "I am 18 or over" and "I accept the Terms and have read the Privacy Policy", both unticked, both required. Links open in a new tab so the screen survives reading them. One request, `source: welcome`.
-2. Health information, on its own screen, unticked: *"Bodyweight, training notes, injury or pain you write, and video can reveal health information."* / *"I agree to SNB storing and showing it to my linked coach."* Skip, or Continue with the box empty, records nothing. Only a tick writes a row.
+2. Health information, on its own screen, unticked: *"Bodyweight, training notes, sick-day notes, your replies on clips, injury or pain you write, and video can reveal health information."* / *"I agree to SNB storing and showing it to my linked coach."* Skip, or Continue with the box empty, records nothing. Only a tick writes a row.
 3. *"SNB is in private alpha. Nothing is guaranteed, including backups: export your log if you need your own copy. Your coach sees what you log."* Notice only, nothing recorded.
 
 A reload halfway reads what is recorded and does not ask for it again.
@@ -68,7 +68,7 @@ A reload halfway reads what is recorded and does not ask for it again.
 
 **Me, Privacy** (`components/consent/privacy-settings.tsx`): when the Terms and Privacy Policy were accepted, whether 18+ is confirmed, and a switch for health. Withdrawing is one tap with no confirm (Art. 7(3): as easy as giving it), written as a new row with `source: settings`. A grant to older wording shows the switch off with a line saying so.
 
-**The health switch gates bodyweight, notes and video (B1).** Off, they cannot be added and the coach cannot see any already stored; nothing is deleted at that moment, it is held for 90 days and then deleted, or sooner if the athlete chooses "Delete what's held now". Sick-day notes and comments on a clip are not part of the switch. The design, what is and is not gated, and the runbook are in `docs/health-consent-gate.md`. It needs schema v30 and `HEALTH_CONSENT_GATE=on` on the Functions as well as this flag; without them the switch records evidence and does nothing else, as it did before.
+**The health switch gates bodyweight, notes (including sick-day notes), the athlete's own replies on clips and video (B1).** Off, they cannot be added and the coach cannot see any already stored; the call-in itself (that the athlete called in sick, and the dates) and a coach's own comments are not part of the switch. Nothing is deleted at that moment: after a withdrawal it is held for 90 days and then deleted, or sooner if the athlete chooses "Delete what's held now". For someone who never agreed, or whose consent is outdated, nothing is auto-deleted: it stays hidden from the coach. The design, what is and is not gated, and the runbook are in `docs/health-consent-gate.md`. It needs schema v30 and `HEALTH_CONSENT_GATE=on` on the Functions as well as this flag; without them the switch records evidence and does nothing else, as it did before.
 
 ## Turning it on (runbook)
 

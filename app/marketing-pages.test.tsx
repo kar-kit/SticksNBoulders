@@ -129,15 +129,37 @@ describe("the legal pages", () => {
     expect(text).toMatch(/shown to your linked coach/);
   });
 
-  it("describe the health hold as built: hidden from the coach, held 90 days, in backups and the export, and sick-day notes not covered", () => {
+  it("describe the health hold as built: hidden from the coach, held 90 days after a withdrawal only, in backups and the export, sick-day notes and replies covered, the call-in not", () => {
     const { container } = render(PAGES.privacy());
     const text = (container.textContent ?? "").replace(/\s+/g, " ");
     expect(text).not.toMatch(/only records the withdrawal|does not yet stop using the data/i);
-    expect(text).toMatch(/We hold them, away from your coach, for 90 days, and then delete them from the live service/);
-    expect(text).toMatch(/Backups taken before the deletion still hold the data until they expire/);
+    expect(text).toMatch(/We hold them, away from your coach, for 90 days after you took your consent back, and then delete them from the live service/);
+    // Only a withdrawal starts the clock; never-agreed or outdated data is not deleted on a timetable.
+    expect(text).toMatch(/The 90 days start only when you take your consent back/);
+    expect(text).toMatch(/stay hidden from your coach and are not deleted by us on any timetable/);
+    expect(text).toMatch(/Backups of your account taken before the deletion still hold the data until they expire/);
     expect(text).toMatch(/included if you ask us for a copy of your data/);
-    expect(text).toMatch(/Sick-day notes and comments on clips are not covered by that agreement/);
+    // Joey, 8 Dec 2026: sick-day notes and replies are covered; the call-in and a coach's comments are not.
+    expect(text).not.toMatch(/Sick-day notes and comments on clips are not covered/);
+    expect(text).not.toMatch(/sick-day notes and comments on clips do not/);
+    expect(text).toMatch(/your notes on sets, sessions and sick days, your replies on clips/);
+    expect(text).toMatch(/The fact that you called in sick, with its dates, and your coach's own comments are not covered/);
     expect(text).toMatch(/Delete what's held now/);
+  });
+
+  it("state the backup retention exactly, for backups of an account, with the weekly copy and the video snapshots", () => {
+    for (const page of [PAGES.privacy, PAGES.terms]) {
+      const { container, unmount } = render(page());
+      const text = (container.textContent ?? "").replace(/\s+/g, " ");
+      expect(text).toMatch(/14 days on our server/);
+      expect(text).toMatch(/another virtual disk of the same physical server, is kept for 30 days/);
+      expect(text).toMatch(/weekly copy of the whole server is kept for two weeks/);
+      expect(text).toMatch(/snapshots of our video storage (are|is) kept for 2 weeks/);
+      expect(text).toMatch(/backups of your account within 30 days/);
+      // Never an unqualified promise about every backup.
+      expect(text).not.toMatch(/all (of )?(our )?backups|leaves our backups within 30 days/i);
+      unmount();
+    }
   });
 
   it("do not promise billing, a cap or a backup that does not exist", () => {

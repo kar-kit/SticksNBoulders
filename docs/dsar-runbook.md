@@ -276,13 +276,25 @@ until their retention runs out:
   leaves the second copy within 30 days of the erasure. If the prune ever stops
   running, run it by hand 30 days after each erasure and note it in the register.
   Do not call this copy offsite when talking to a requester.
-- **Host-level backups** of the Appwrite VM (Docker volumes, MariaDB).
-  [Unverified] retention: whoever runs the box decides. Find out and state it
-  in the privacy policy.
+- **Other copies of the server** (docs/backups.md, section 3a): a weekly whole-server
+  backup of forge on atlas (the last 2 kept, so each is gone about 14 days after the
+  next run), ZFS snapshots of the clip dataset on vault (2 weeks), and the Appwrite
+  VM's Docker volumes (the database is MongoDB, `appwrite-mongodb`). Two
+  whole-server archives of forge from 20 and 25 September 2026 stay on vault; they
+  predate every live account (the first account was created on 16 Oct 2026 or later),
+  so they hold no account's data. Any one-off archive made after the first account must
+  have an end date or be excluded, or the 30-day claim fails (docs/backups.md, section 3a).
 - **Held health data.** An athlete who withdrew their health consent has bodyweight,
   notes and clips held in `health_holds` and athlete-only files (docs/health-consent-gate.md).
-  `dsar:export` includes them and `dsar:delete` erases them with the rest. Left alone,
-  `health:prune` deletes them 90 days after the withdrawal (not scheduled yet, so check
+  `dsar:export` includes them (and the sick-day notes and the athlete's own replies, which
+  are held or withheld the same way) and `dsar:delete` erases them with the rest. Left
+  alone, `health:prune` deletes them 90 days after a WITHDRAWAL, and only a withdrawal: an
+  athlete who never agreed, or whose consent is outdated, has no withdrawal row, so their
+  held data is kept, hidden from the coach, and is not auto-deleted. `health:prune`'s dry
+  run prints `kept, not deleted: <A> athlete(s), <N> item(s) (never agreed or outdated
+  consent: hidden from the coach, not auto-deleted)`. It runs daily on forge once the
+  systemd timer is installed (docs/health-consent-gate.md, "Scheduling the prune"; not
+  installed by the repo, so check `systemctl list-timers snb-health-prune.timer` on forge
   before telling a requester so). A dump taken during the hold carries them until it
   expires, which is the same 14 and 30 day windows as everything else.
 - **The export folder** you made before erasing, and anything you emailed.
@@ -334,14 +346,17 @@ Match the formality of their message. Plain text, no legal boilerplate.
 
 > Your account and everything linked to it has been deleted from Sticks N
 > Boulders today: your profile, training, clips, comments and settings. Your
-> coach can no longer see any of it. Copies in our backups will be gone within
+> coach can no longer see any of it. Backups of your account will be gone within
 > 30 days; they are only kept in case the system needs restoring, and nobody
 > uses them otherwise. If you want to come back later you are welcome to sign
 > up again, but nothing from before will be there.
 
 30 days is the longest window (the second copy, section 4), and holds only
-while the daily prune on atlas runs and the host-level backup retention is no
-longer than that [Unverified].
+while the daily prune on atlas runs, the weekly whole-server backup keeps its last 2,
+vault's snapshots expire after 2 weeks, and no one-off archive made after the account
+was created is still there (docs/backups.md, section 3a, which has the checklist).
+The two September 2026 archives on vault predate every live account, so they hold
+nothing of an account created since.
 
 **To each athlete of an erased coach:**
 
@@ -414,5 +429,7 @@ that would.
 
 - **Rectification** (Art. 16) has no script: today it is an edit in the
   console or the athlete fixing it in the app.
-- **Host-level backup retention** [Unverified]: if it is longer than 30 days,
-  it, not the second copy, sets the window the requester is told.
+- **Host-level backup retention** (the Appwrite VM's Docker volumes) [Unverified]:
+  if it is ever longer than 30 days, it, not the second copy, sets the window the
+  requester is told. The weekly whole-server backup, vault's snapshots and the one-off
+  archives are listed in docs/backups.md, section 3a.

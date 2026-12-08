@@ -50,6 +50,18 @@ export const viewport = publicViewport;
  * promises nothing about the future. The version moves to 2026-12-03
  * (PRIVACY_VERSION, HEALTH_CONSENT_VERSION): nobody holds a live consent yet.
  *
+ * 2026-12-08: B1 round 2 (Joey's decisions of 8 Dec 2026). Sick-day notes and
+ * your replies on a clip are now covered by the health agreement, like notes;
+ * the call-in itself (that you called in sick, and the dates) and a coach's own
+ * comments are not. Only a withdrawal starts the 90 days: someone who never
+ * agreed, or whose agreement is to older wording, has nothing auto-deleted;
+ * their health data stays hidden from the coach. The backup paragraph states
+ * the retention exactly (14 days and 30 days for the nightly backup, two weeks
+ * for the weekly whole-server copy and for snapshots of video storage) and says
+ * "backups of your account": two whole-server archives from September 2026
+ * predate every account and are not backups of anyone's account
+ * (docs/backups.md). The version moves to 2026-12-08.
+ *
  * [SME to confirm] the health wording as a whole: that explicit consent is the
  * right basis for bodyweight, notes and video; that holding withdrawn data for
  * 90 days (rather than deleting it at once) has a lawful basis once consent is
@@ -143,10 +155,11 @@ const SECTIONS: LegalSection[] = [
           the people listed in section 4 and never use it for advertising.
         </P>
         <P>
-          We treat your bodyweight, your notes on sets and sessions, and your video as health information. You can only use
-          them once you have agreed to that separately, and you can take your agreement back at any time on Me, under
-          Privacy. Sick-day notes and comments on clips are not covered by that agreement: at the moment they carry on
-          reaching your coach after you take it back.
+          We treat your bodyweight, your notes on sets, sessions and sick days, your replies on clips, and your video as
+          health information. You can only use them once you have agreed to that separately, and you can take your
+          agreement back at any time on Me, under Privacy. The fact that you called in sick, with its dates, and your
+          coach&apos;s own comments are not covered by that agreement: they carry on reaching you and your coach after you
+          take it back.
         </P>
       </>
     ),
@@ -174,9 +187,10 @@ const SECTIONS: LegalSection[] = [
             <Strong>To answer your messages.</Strong> Basis: legitimate interest, or contract if you are a customer.
           </LI>
           <LI>
-            <Strong>Health information you choose to record</Strong>: your bodyweight, notes and video. Basis: your explicit
-            consent, which is separate from the Terms and optional. If you take it back, your coach stops seeing that
-            information, you cannot add more, and what is already stored is held and then deleted, as set out under How long we keep it.
+            <Strong>Health information you choose to record</Strong>: your bodyweight, notes (including sick-day notes), replies
+            on clips and video. Basis: your explicit consent, which is separate from the Terms and optional. If you take it
+            back, your coach stops seeing that information, you cannot add more, and what is already stored is held and
+            then deleted, as set out under How long we keep it.
           </LI>
         </UL>
         <P>
@@ -198,8 +212,8 @@ const SECTIONS: LegalSection[] = [
           <LI>
             <Strong>Your coach</Strong>, once you have entered their invite code and confirmed. They can see {COACH_SEES}, and
             the replies and reactions you leave on their comments. They can also {COACH_CAN_SET}. The confirmation screen
-            shows you the same list before you link. If you turn health information off, your bodyweight, notes and videos stop
-            being shown to them; sick-day notes and comments on clips do not.{" "}
+            shows you the same list before you link. If you turn health information off, your bodyweight, notes (including sick-day
+            notes), replies on clips and videos stop being shown to them; that you called in sick, and their own comments, do not.{" "}
             {/* appwrite/documents/policy.ts stamps custom exercises for the coach's circle, but
                 docs/permission-audit.md does not check that read, so COACH_SEES does not claim it yet. */}
             <Gap>whether your coach can also see your custom exercises</Gap>
@@ -326,26 +340,35 @@ const SECTIONS: LegalSection[] = [
             the DSAR export (scripts/dsar/scope.ts, health_holds) and in the nightly dump (it is a schema table). */}
         <P>
           <Strong>Health information you have turned off.</Strong> When you take back your health consent, your coach can no
-          longer see your bodyweight entries, your notes on sets and sessions, or your video clips in the app. We do not
-          delete them at that moment. We hold them, away from your coach, for 90 days, and then delete them from the live
-          service. While they are held the app does not show them to you or to your coach, only you and the people who run
-          the service can read them, and they are included if you ask us for a copy of your data. If you turn health
-          information back on within the 90 days they come back. To delete them sooner, use Delete what&apos;s held now on Me,
-          under Privacy (it appears while health information is off), or email us. Deleting is permanent.
+          longer see your bodyweight entries, your notes on sets, sessions and sick days, your replies on clips, or your
+          video clips in the app. We do not delete them at that moment. We hold them, away from your coach, for 90 days after
+          you took your consent back, and then delete them from the live service. While they are held the app does not show
+          them to you or to your coach, only you and the people who run the service can read them, and they are included if
+          you ask us for a copy of your data. If you turn health information back on within the 90 days they come back.
+          To delete them sooner, use Delete what&apos;s held now on Me, under Privacy (it appears while health information
+          is off), or email us. Deleting is permanent.
         </P>
         <P>
-          Two things deletion does not reach. Backups taken before the deletion still hold the data until they expire, which
-          is within 30 days (see below), so held data that you leave alone is gone from the live service after 90 days and
-          from our backups within a further 30. And we cannot delete what your coach has already seen and kept, such as a
-          screenshot or a note of their own.
+          <Strong>If you never agreed, or the wording changed since you did.</Strong> The 90 days start only when you take
+          your consent back. If you have not agreed to the current wording, any bodyweight, notes, sick-day notes, replies
+          or video you added earlier stay hidden from your coach and are not deleted by us on any timetable. You can delete
+          them yourself with Delete what&apos;s held now, or ask us to, and if you agree they come back.{" "}
+          <Gap>solicitor to confirm the basis for keeping health information that is hidden from the coach but not deleted when someone never agreed</Gap>
+        </P>
+        <P>
+          Two things deletion does not reach. Backups of your account taken before the deletion still hold the data until
+          they expire, which is within 30 days (see below), so held data that you leave alone after taking your consent back
+          is gone from the live service after 90 days and from backups of your account within a further 30. And we cannot
+          delete what your coach has already seen and kept, such as a screenshot or a note of their own.
         </P>
         {/* docs/backups.md section 2 (nightly, --keep 14), section 3 (the second copy, on atlas, pruned to 30 days by
             /etc/cron.d/snb-offsite-prune at 04:45) and the Appwrite VM, which runs on the same physical server. */}
         <P>
           <Strong>Backups.</Strong> We take a backup of the service every night so that we can restore it if something goes
           wrong. It is kept for 14 days on our server, and a second copy, on another virtual disk of the same physical
-          server, is kept for 30 days. Then they are deleted, so data we erase leaves our backups within 30 days. Nobody
-          uses them except to restore the service. Both copies are on servers we control, with access limited by network and
+          server, is kept for 30 days. A weekly copy of the whole server is kept for two weeks, and snapshots of our video
+          storage are kept for 2 weeks. Then they are deleted, so data we erase leaves the backups of your account within 30
+          days. Nobody uses them except to restore the service. Both copies are on servers we control, with access limited by network and
           account permissions, and the copy between them travels over encrypted SSH. Because both are on the same physical
           server, they would not survive losing it, which is why we promise no backup (see Security below).{" "}
           <Gap>whether any host-level backup of the server is kept longer than 30 days</Gap>
