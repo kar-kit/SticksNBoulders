@@ -75,6 +75,43 @@ export const SICK_NOTE_MAX = 200;
 const PAGE = 50;
 
 /**
+ * Files per list call in the bucket scans. The store asks Appwrite for 100 at
+ * a time (its ceiling), so a page of 50 read the same 100 twice: this is one
+ * call per 100 files instead of about two.
+ */
+export const FILE_PAGE = 100;
+
+/**
+ * A ceiling on the bucket scans of one call (round-2 finding 4). Storage
+ * cannot filter on a stamp, an owner or a name that carries one (file ids are
+ * random, the name is the athlete's own file name), so finding the files an
+ * athlete owns means walking the whole bucket, three times per call. For the
+ * operator scripts that is right and unbounded (`maxFilePages` unset). For a
+ * request the athlete can repeat, it is a cost they set, so the routes pass
+ * `REQUEST_FILE_PAGES`: when the scan stops at the cap the result says so
+ * (`filesLimited`) and the route logs it, and `npm run health:sync`, which has
+ * no cap, is what covers the rest.
+ */
+export const REQUEST_FILE_PAGES = 30;
+
+export class FileScanCap {
+  limited = false;
+  private left: number;
+  constructor(max?: number) {
+    this.left = max === undefined ? Number.POSITIVE_INFINITY : Math.max(0, max);
+  }
+  /** Spends one list call. False, once, when the ceiling is reached; the scan stops there. */
+  take(): boolean {
+    if (this.left <= 0) {
+      this.limited = true;
+      return false;
+    }
+    this.left -= 1;
+    return true;
+  }
+}
+
+/**
  * What moving one row needs: the write helper's deps, a point read and a file
  * re-stamp. The validate-row Function implements this over fetch
  * (rest-tables.ts); the sync implements the larger store below over the SDK.
@@ -151,6 +188,12 @@ export interface HealthSyncResult {
   failures: number;
   /** Nothing left to do. False when the budget ran out or something failed. */
   complete: boolean;
+  /**
+   * The bucket scan stopped at its ceiling (`maxFilePages`), so files beyond it
+   * were not looked at. Rows, holds and the files they name were. Only a
+   * request sets a ceiling; `npm run health:sync` covers the rest.
+   */
+  filesLimited: boolean;
 }
 
 const str = (row: Row, key: string): string => (typeof row[key] === "string" ? (row[key] as string) : "");
@@ -337,7 +380,7 @@ export async function withholdOne(
   }
 }
 
-async function withhold(store: HealthSyncStore, athleteId: string, budget: Budget, c: SyncCounters): Promise<boolean> {
+async function withhold(store: HealthSyncStore, athleteId: string, budget: Budget, c: SyncCounters, cap: FileScanCap): Promise<boolean> {
   // 1. Weigh-ins: the whole row is health data, so the stamp is what changes.
   for (let after: string | null = null; ; ) {
     const page: Row[] = await store.bodyweightPage(athleteId, after, PAGE);
@@ -397,7 +440,8 @@ async function withhold(store: HealthSyncStore, athleteId: string, budget: Budge
   // athlete alone is already withheld.
   for (const bucketId of HEALTH_BUCKETS) {
     for (let after: string | null = null; ; ) {
-      const page = await store.filesPage(bucketId, after, PAGE);
+      if (!cap.take()) return true;
+      const page = await store.filesPage(bucketId, after, FILE_PAGE);
       for (const file of page) {
         if (athleteOfFile(file.$permissions) !== athleteId || !circleCanRead(athleteId, file.$permissions)) continue;
         if (!budget.spend()) return false;
@@ -407,7 +451,7 @@ async function withhold(store: HealthSyncStore, athleteId: string, budget: Budge
           c.failures += 1;
         }
       }
-      if (page.length < PAGE) break;
+      if (page.length < FILE_PAGE) break;
       after = page[page.length - 1].$id;
     }
   }
@@ -436,7 +480,7 @@ export function hasNote(existing: string, note: string): boolean {
   return have === want || have.split("\n\n").some((part) => part.trim() === want);
 }
 
-async function restore(store: HealthSyncStore, athleteId: string, budget: Budget, c: SyncCounters): Promise<boolean> {
+async function restore(store: HealthSyncStore, athleteId: string, budget: Budget, c: SyncCounters, cap: FileScanCap): Promise<boolean> {
   // 1. Weigh-ins get the circle's read back.
   for (let after: string | null = null; ; ) {
     const page: Row[] = await store.bodyweightPage(athleteId, after, PAGE);
@@ -501,7 +545,8 @@ async function restore(store: HealthSyncStore, athleteId: string, budget: Budget
   // this it stays hidden from the coach for good after a re-grant.
   for (const bucketId of HEALTH_BUCKETS) {
     for (let after: string | null = null; ; ) {
-      const page = await store.filesPage(bucketId, after, PAGE);
+      if (!cap.take()) return true;
+      const page = await store.filesPage(bucketId, after, FILE_PAGE);
       for (const file of page) {
         if (athleteOfFile(file.$permissions) !== athleteId || circleCanRead(athleteId, file.$permissions)) continue;
         if (!budget.spend()) return false;
@@ -511,7 +556,7 @@ async function restore(store: HealthSyncStore, athleteId: string, budget: Budget
           c.failures += 1;
         }
       }
-      if (page.length < PAGE) break;
+      if (page.length < FILE_PAGE) break;
       after = page[page.length - 1].$id;
     }
   }
@@ -600,21 +645,23 @@ async function restoreOne(store: HealthSyncStore, athleteId: string, hold: Row, 
 export async function syncHealthVisibility(
   store: HealthSyncStore,
   athleteId: string,
-  options: { budget?: number } = {},
+  options: { budget?: number; maxFilePages?: number } = {},
 ): Promise<HealthSyncResult> {
   if (!athleteId) throw new Error("syncHealthVisibility: athleteId is required");
   const budget = new Budget(options.budget ?? 200);
   const c: SyncCounters = newCounters();
+  // One ceiling for the whole call, the second direction included.
+  const cap = new FileScanCap(options.maxFilePages);
 
   let consentHeld = healthAllowed(await store.consentState(athleteId));
-  let done = consentHeld ? await restore(store, athleteId, budget, c) : await withhold(store, athleteId, budget, c);
+  let done = consentHeld ? await restore(store, athleteId, budget, c, cap) : await withhold(store, athleteId, budget, c, cap);
 
   // Consent may have moved while this ran (withdraw then re-grant within the
   // work). Follow the latest word once, rather than leave the opposite state.
   const after = healthAllowed(await store.consentState(athleteId));
   if (after !== consentHeld) {
     consentHeld = after;
-    done = consentHeld ? await restore(store, athleteId, budget, c) : await withhold(store, athleteId, budget, c);
+    done = consentHeld ? await restore(store, athleteId, budget, c, cap) : await withhold(store, athleteId, budget, c, cap);
   }
 
   return {
@@ -623,6 +670,7 @@ export async function syncHealthVisibility(
     consentHeld,
     ...c,
     complete: done && c.failures === 0 && !budget.spent,
+    filesLimited: cap.limited,
   };
 }
 
@@ -698,11 +746,11 @@ export async function planHealthSync(store: HealthSyncStore, athleteId: string):
   let files = 0;
   for (const bucketId of HEALTH_BUCKETS) {
     for (let after: string | null = null; ; ) {
-      const page = await store.filesPage(bucketId, after, PAGE);
+      const page = await store.filesPage(bucketId, after, FILE_PAGE);
       for (const file of page) {
         if (athleteOfFile(file.$permissions) === athleteId && circleCanRead(athleteId, file.$permissions) === !consentHeld) files += 1;
       }
-      if (page.length < PAGE) break;
+      if (page.length < FILE_PAGE) break;
       after = page[page.length - 1].$id;
     }
   }

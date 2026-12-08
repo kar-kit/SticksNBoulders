@@ -387,7 +387,22 @@ describe("validate-row and the health-consent gate (B1)", () => {
     expect(t.result()?.body).toMatchObject({ action: "keep", health: { action: "hold-fields", done: true } });
   });
 
-  it("gate on, consent not held: a weigh-in create is deleted", async () => {
+  it("gate on, athlete withdrew before the weigh-in was made: the weigh-in create is deleted", async () => {
+    vi.stubEnv("HEALTH_CONSENT_GATE", "on");
+    const calls: string[] = [];
+    const t = run(new Response(null), { ...WEIGH_IN, $createdAt: "2026-12-02T00:00:00.000Z" }, headers("databases.sticksnboulders.tables.bodyweight_entries.rows.x.create"));
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      calls.push(`${init?.method ?? "GET"} ${url.split("/tables/")[1]?.split("?")[0]}`);
+      if (!url.includes("/tables/consents/rows?")) return Response.json({});
+      return Response.json({
+        rows: [{ $id: "c2", user_id: A, kind: "health", version: HEALTH_CONSENT_VERSION, granted: false, source: "settings", accepted_at: "2026-12-01T12:00:00.000Z" }],
+      });
+    });
+    await main(t.ctx);
+    expect(calls).toEqual(["GET consents/rows", `DELETE bodyweight_entries/rows/${A}_20261202`]);
+  });
+
+  it("gate on, no consent row at all (the runbook window): the weigh-in is withheld, never deleted", async () => {
     vi.stubEnv("HEALTH_CONSENT_GATE", "on");
     const calls: string[] = [];
     const t = run(new Response(null), { ...WEIGH_IN, $createdAt: "2026-12-02T00:00:00.000Z" }, headers("databases.sticksnboulders.tables.bodyweight_entries.rows.x.create"));
@@ -396,7 +411,8 @@ describe("validate-row and the health-consent gate (B1)", () => {
       return url.includes("/tables/consents/rows?") ? Response.json({ rows: [] }) : Response.json({});
     });
     await main(t.ctx);
-    expect(calls).toEqual(["GET consents/rows", `DELETE bodyweight_entries/rows/${A}_20261202`]);
+    expect(calls).toEqual(["GET consents/rows", `PATCH bodyweight_entries/rows/${A}_20261202`]);
+    expect(calls.some((c) => c.startsWith("DELETE"))).toBe(false);
   });
 
   it("gate on: a weigh-in created while the consent was held is withheld, not deleted, when the Function is late", async () => {

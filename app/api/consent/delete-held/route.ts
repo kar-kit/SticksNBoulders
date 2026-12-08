@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { serverAppwriteConfig } from "@/appwrite/env";
 import { createServerClient } from "@/appwrite/server-client";
 // By path, not through the barrel: these modules construct the server SDK.
-import { SYNC_BUDGET } from "@/appwrite/documents/consent-admin";
+import { REQUEST_SYNC, noteFilesLimited } from "@/appwrite/documents/consent-admin";
 import { adminHealthSyncStore } from "@/appwrite/documents/health-sync-admin";
 import { pruneHeldHealth } from "@/appwrite/documents/health-prune";
 import { syncHealthVisibility } from "@/appwrite/documents/health-sync";
@@ -27,7 +27,7 @@ import { callerFrom } from "../../push/caller";
  * shared with the coach) must be withheld before anything is deleted; if this
  * answered "done" without that, the athlete would be told their data was gone
  * while the coach could still read it. The user is whoever the JWT says, and nothing in a body is
- * read. One request deletes up to SYNC_BUDGET items; the browser calls again
+ * read. One request deletes up to REQUEST_SYNC.budget items; the browser calls again
  * while `complete` is false.
  *
  * 404 while NEXT_PUBLIC_CONSENT_FLOW is off, every method, as the sync route.
@@ -72,14 +72,16 @@ export async function POST(request: Request) {
   const config = serverAppwriteConfig();
   try {
     const store = adminHealthSyncStore(createServerClient(config), config, { newId: () => ID.unique(), now: () => new Date() });
-    const sync = await syncHealthVisibility(store, callerId, { budget: SYNC_BUDGET });
+    const sync = await syncHealthVisibility(store, callerId, REQUEST_SYNC);
+    noteFilesLimited("delete-held sync", sync);
     if (sync.consentHeld) return NextResponse.json({ error: "consent-held" }, { status: 409, headers: NO_STORE });
     if (!sync.complete) {
       // Not everything is withheld yet: delete nothing, and say there is more to do.
       console.info(`[consent] athlete asked to delete held health data; withholding first, not finished (${sync.failures} failure(s))`);
       return NextResponse.json({ status: "ok", complete: false, removed: false }, { headers: NO_STORE });
     }
-    const result = await pruneHeldHealth(store, callerId, { now: new Date(), force: true, budget: SYNC_BUDGET });
+    const result = await pruneHeldHealth(store, callerId, { now: new Date(), force: true, budget: REQUEST_SYNC.budget, maxFilePages: REQUEST_SYNC.maxFilePages });
+    noteFilesLimited("delete-held", result);
     if (result.refused === "consent-held") return NextResponse.json({ error: "consent-held" }, { status: 409, headers: NO_STORE });
     // Counts go to the log; the browser is told only whether anything went.
     console.info(`[consent] athlete deleted held health data: ${result.holds} hold(s), ${result.bodyweight} weigh-in(s), ${result.comments} reply(ies), ${result.files} file(s)${result.complete ? "" : " (not finished)"}`);

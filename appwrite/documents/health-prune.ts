@@ -1,7 +1,7 @@
 import { healthAllowed, HEALTH_BUCKETS, isHealthRow } from "@/lib/legal/health-gate";
 import { circleCanRead } from "./policy";
 import { athleteOfFile } from "./health-verdict";
-import { heldFileRefs, ownedFile, type HealthSyncStore } from "./health-sync";
+import { FILE_PAGE, FileScanCap, heldFileRefs, ownedFile, type HealthSyncStore } from "./health-sync";
 import { deleteHealthHold } from "./health-write";
 import type { Row } from "./provenance";
 
@@ -66,6 +66,13 @@ export interface HealthPruneOptions {
    * what is kept so the dry run can say so. Reads only; off for the route.
    */
   countKept?: boolean;
+  /**
+   * List calls the bucket scans may spend in this call (`REQUEST_FILE_PAGES`
+   * for the athlete's own request). Unset, which is the operator's run, the
+   * scan walks every bucket. Past the ceiling the scan stops and the result
+   * says `filesLimited`; the timer's run covers the rest.
+   */
+  maxFilePages?: number;
 }
 
 export interface HealthPruneResult {
@@ -90,6 +97,8 @@ export interface HealthPruneResult {
   failures: number;
   /** Nothing left to do. False when the budget ran out, something failed, or the consent came back. */
   complete: boolean;
+  /** The bucket scan stopped at `maxFilePages`: files beyond it were not looked at. */
+  filesLimited: boolean;
 }
 
 const str = (row: Row, key: string): string => (typeof row[key] === "string" ? (row[key] as string) : "");
@@ -118,9 +127,9 @@ async function countKept(store: HealthPruneStore, athleteId: string): Promise<nu
   }
   for (const bucketId of HEALTH_BUCKETS) {
     for (let after: string | null = null; ; ) {
-      const page = await store.filesPage(bucketId, after, PAGE);
+      const page = await store.filesPage(bucketId, after, FILE_PAGE);
       n += page.filter((file) => athleteOfFile(file.$permissions) === athleteId && !circleCanRead(athleteId, file.$permissions)).length;
-      if (page.length < PAGE) break;
+      if (page.length < FILE_PAGE) break;
       after = page[page.length - 1].$id;
     }
   }
@@ -131,7 +140,7 @@ export async function pruneHeldHealth(store: HealthPruneStore, athleteId: string
   if (!athleteId) throw new Error("pruneHeldHealth: athleteId is required");
   const out: HealthPruneResult = {
     athleteId, refused: null, due: false, dueAt: null, kept: false, keptItems: 0,
-    holds: 0, bodyweight: 0, comments: 0, files: 0, failures: 0, complete: false,
+    holds: 0, bodyweight: 0, comments: 0, files: 0, failures: 0, complete: false, filesLimited: false,
   };
   const state = await store.consentState(athleteId);
   if (healthAllowed(state)) return { ...out, refused: "consent-held", complete: true };
@@ -166,7 +175,8 @@ export async function pruneHeldHealth(store: HealthPruneStore, athleteId: string
   };
   const dry = Boolean(options.dryRun);
   const stillWithdrawn = async () => !healthAllowed(await store.consentState(athleteId));
-  const finish = (complete: boolean): HealthPruneResult => ({ ...out, complete: complete && out.failures === 0 });
+  const cap = new FileScanCap(options.maxFilePages);
+  const finish = (complete: boolean): HealthPruneResult => ({ ...out, filesLimited: cap.limited, complete: complete && out.failures === 0 });
 
   // A dry run deletes nothing, so what a hold's files would take is remembered
   // here and not counted again by the files pass: the plan agrees with the run.
@@ -260,7 +270,8 @@ export async function pruneHeldHealth(store: HealthPruneStore, athleteId: string
   // that is still there, owned or not.
   for (const bucketId of HEALTH_BUCKETS) {
     for (let cursor: string | null = null; ; ) {
-      const page = await store.filesPage(bucketId, cursor, PAGE);
+      if (!cap.take()) return finish(true);
+      const page = await store.filesPage(bucketId, cursor, FILE_PAGE);
       for (const file of page) {
         const mine = athleteOfFile(file.$permissions) === athleteId && !planned.has(`${bucketId}/${file.$id}`);
         if (!mine || !eligible(!circleCanRead(athleteId, file.$permissions))) {
@@ -272,7 +283,7 @@ export async function pruneHeldHealth(store: HealthPruneStore, athleteId: string
         if (result.counted) out.files += 1;
         if (!result.ok || dry) cursor = file.$id;
       }
-      if (page.length < PAGE) break;
+      if (page.length < FILE_PAGE) break;
     }
   }
   return finish(true);

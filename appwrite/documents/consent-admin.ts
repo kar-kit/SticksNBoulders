@@ -10,7 +10,7 @@ import {
   type ConsentSource,
 } from "@/lib/legal/versions";
 import { CONSENT_PAGE, CONSENT_TABLE } from "./consent";
-import { syncHealthVisibility, type HealthSyncResult, type HealthSyncStore } from "./health-sync";
+import { REQUEST_FILE_PAGES, syncHealthVisibility, type HealthSyncResult, type HealthSyncStore } from "./health-sync";
 import type { RowWriter } from "./row-writer";
 import { recordConsent, type WriteDeps } from "./write";
 
@@ -88,6 +88,18 @@ export const summaryOf = (result: HealthSyncResult): HealthSyncSummary => ({
 
 /** Rows one request may move. A route has a time limit; the browser asks again while `complete` is false. */
 export const SYNC_BUDGET = 60;
+
+/**
+ * What a request may spend: the rows, and a ceiling on the bucket scans
+ * (`REQUEST_FILE_PAGES`, round-2 finding 4). Past the ceiling the result says
+ * `filesLimited`, and `noteFilesLimited` logs it so an operator knows to run
+ * `npm run health:sync`, which has no ceiling.
+ */
+export const REQUEST_SYNC = { budget: SYNC_BUDGET, maxFilePages: REQUEST_FILE_PAGES } as const;
+
+export function noteFilesLimited(where: string, result: { filesLimited: boolean }): void {
+  if (result.filesLimited) console.warn(`[consent] ${where}: the file scan hit its ceiling (${REQUEST_FILE_PAGES} list calls); run npm run health:sync for the rest`);
+}
 
 export type SaveConsentResult =
   | { status: "invalid"; reason: ConsentReason }
@@ -177,7 +189,8 @@ export async function saveConsents(ctx: Ctx, body: unknown): Promise<SaveConsent
   // here never undoes the consent row (that is the athlete's word, and the
   // evidence of it): it answers "not complete" and the browser asks again.
   try {
-    const result = await syncHealthVisibility(ctx.health, ctx.callerId, { budget: SYNC_BUDGET });
+    const result = await syncHealthVisibility(ctx.health, ctx.callerId, REQUEST_SYNC);
+    noteFilesLimited("consent change", result);
     return { status: "saved", written, state, sync: summaryOf(result) };
   } catch (error) {
     console.error("[consent] health sync failed", error);

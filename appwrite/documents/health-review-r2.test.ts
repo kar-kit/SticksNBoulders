@@ -185,3 +185,54 @@ describe("finding 3: a proxy or poster named on its own is withheld with its poi
     expect(JSON.stringify(w.files.get("set_video_proxies/victim_proxy"))).toBe(before);
   });
 });
+
+describe("finding 4: the bucket scans are bounded and cheaper", () => {
+  function bigBuckets(w: HealthWorld, n: number) {
+    // n clips for other athletes, then one of A's own at the end of the id order.
+    for (let i = 0; i < n; i += 1) {
+      const id = `a${String(i).padStart(5, "0")}`;
+      w.files.set(`set_videos/${id}`, { bucketId: "set_videos", $id: id, $permissions: videoPermissions({ athleteId: `other_${i}` }) });
+    }
+    w.files.set("set_videos/zz_mine", { bucketId: "set_videos", $id: "zz_mine", $permissions: videoPermissions({ athleteId: A }) });
+  }
+  const countingStore = (w: HealthWorld) => {
+    let calls = 0;
+    const inner = w.store.filesPage;
+    return { store: { ...w.store, filesPage: async (...a: Parameters<typeof inner>) => ((calls += 1), inner(...a)) }, calls: () => calls };
+  };
+
+  it("reads 100 files per list call, not 50", async () => {
+    const w = new HealthWorld(A, C);
+    bigBuckets(w, 500);
+    const { store, calls } = countingStore(w);
+    await syncHealthVisibility(store, A); // never agreed: withhold
+    // 501 files in one bucket = 6 calls (the last, partial page ends it); two empty buckets = 1 call each.
+    expect(calls()).toBe(6 + 2);
+    expect(w.fileReadableBy("set_videos", "zz_mine", C)).toBe(false);
+  });
+  it("a request stops at its ceiling, says so, and the operator's unbounded run finishes the job", async () => {
+    const w = new HealthWorld(A, C);
+    bigBuckets(w, 500);
+    const { store, calls } = countingStore(w);
+    const limited = await syncHealthVisibility(store, A, { maxFilePages: 3 });
+    expect(calls()).toBe(3);
+    expect(limited.filesLimited).toBe(true);
+    expect(w.fileReadableBy("set_videos", "zz_mine", C)).toBe(true); // beyond the ceiling: not reached
+    const full = await syncHealthVisibility(w.store, A);
+    expect(full.filesLimited).toBe(false);
+    expect(w.fileReadableBy("set_videos", "zz_mine", C)).toBe(false);
+  });
+  it("the prune's file scan has the same ceiling, and never claims the files it did not reach", async () => {
+    const w = new HealthWorld(A, C);
+    bigBuckets(w, 500);
+    w.consentAt("health", true, "2026-01-01T00:00:00.000Z");
+    w.consentAt("health", false, "2026-02-01T00:00:00.000Z");
+    w.files.get("set_videos/zz_mine")!.$permissions = ['read("user:' + A + '")', 'delete("user:' + A + '")'];
+    const limited = await pruneHeldHealth(w.store, A, { now: new Date("2026-12-08T00:00:00Z"), maxFilePages: 2 });
+    expect(limited).toMatchObject({ filesLimited: true, files: 0 });
+    expect(w.files.has("set_videos/zz_mine")).toBe(true);
+    const full = await pruneHeldHealth(w.store, A, { now: new Date("2026-12-08T00:00:00Z") });
+    expect(full).toMatchObject({ filesLimited: false, files: 1 });
+    expect(w.files.has("set_videos/zz_mine")).toBe(false);
+  });
+});

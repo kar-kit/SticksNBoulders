@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { serverAppwriteConfig } from "@/appwrite/env";
 import { createServerClient } from "@/appwrite/server-client";
 // By path, not through the barrel: these modules construct the server SDK.
-import { SYNC_BUDGET, summaryOf } from "@/appwrite/documents/consent-admin";
+import { REQUEST_SYNC, noteFilesLimited, summaryOf } from "@/appwrite/documents/consent-admin";
 import { adminHealthSyncStore } from "@/appwrite/documents/health-sync-admin";
 import { syncHealthVisibility } from "@/appwrite/documents/health-sync";
 import { createRateLimiter } from "@/lib/auth/rate-limit";
@@ -78,7 +78,8 @@ export async function POST(request: Request) {
   const config = serverAppwriteConfig();
   try {
     const store = adminHealthSyncStore(createServerClient(config), config, { newId: () => ID.unique(), now: () => new Date() });
-    const result = await syncHealthVisibility(store, callerId, { budget: SYNC_BUDGET });
+    const result = await syncHealthVisibility(store, callerId, REQUEST_SYNC);
+    noteFilesLimited("sync", result);
     // Holds left because their row now carries a different value, or is not the
     // athlete's: nothing is overwritten, so a person has to look. Logged, and
     // listed by `npm run health:sync`.
