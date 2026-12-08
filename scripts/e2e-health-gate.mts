@@ -242,9 +242,13 @@ try {
   const clip2 = `e2ehgclipb${stamp}`;
   await upload(athleteJwt, clip2, A);
 
+  // Round 3: the Function deletes only what was created while the athlete's
+  // withdrawal had been in force for more than the 5-minute clock margin
+  // (CLOCK_SKEW_MS). This one is seconds after it, so it is withheld, not removed.
   check(
-    "the new weigh-in is removed by the validate-row Function (HEALTH_CONSENT_GATE on?)",
-    await eventually(async () => (await adminDb.getRow({ databaseId: D, tableId: "bodyweight_entries", rowId: weigh2 }).then(() => true, () => false)) === false),
+    "the new weigh-in is withheld from the coach by the validate-row Function and kept (HEALTH_CONSENT_GATE on?)",
+    await eventually(async () => !(await coachSees("bodyweight_entries")).some((r) => r.$id === weigh2)) &&
+      (await adminDb.getRow({ databaseId: D, tableId: "bodyweight_entries", rowId: weigh2 }).then(() => true, () => false)),
   );
   check(
     "the new set's note never reaches the coach",
@@ -255,8 +259,9 @@ try {
     (await coachSees("sets")).some((r) => r.$id === set2 && r.load_kg === 105),
   );
   check(
-    "the new clip is removed from storage (or its upload event does not fire, which this line settles)",
-    await eventually(async () => (await adminStorage.getFile({ bucketId: "set_videos", fileId: clip2 }).then(() => true, () => false)) === false),
+    "the new clip is withheld from the coach and kept (or its upload event does not fire, which this line settles)",
+    await eventually(async () => !(await coachCanReadFile(clip2))) &&
+      (await adminStorage.getFile({ bucketId: "set_videos", fileId: clip2 }).then(() => true, () => false)),
   );
 
   // --- the sync route, as the app calls it -----------------------------------
