@@ -16,6 +16,12 @@ import type { RowWriter } from "./row-writer";
  * written, because the worker re-reads the row right before this and rewriting
  * the clip id from a stale read is how a replaced clip would come back.
  *
+ * Consent (B1): this writes the pointer into the shared row, so the caller
+ * must have asked whether the athlete holds the health consent immediately
+ * before. `applyProxies` (scripts/clip-proxies.ts) does, through
+ * `mayShare`, and runs the athlete's withdrawal sync again if the answer
+ * changed afterwards. With HEALTH_CONSENT_GATE unset there is no question.
+ *
  * Stamped with `setPermissions` for the athlete, so the row's audience and its
  * authorship proof (appwrite/documents/provenance.ts) are unchanged.
  */

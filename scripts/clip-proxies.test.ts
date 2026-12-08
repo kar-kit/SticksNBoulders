@@ -127,6 +127,56 @@ describe("planProxies", () => {
   });
 });
 
+describe("applyProxies with the health consent gate (round-2 finding 3)", () => {
+  it("makes no proxy at all for an athlete who does not hold the consent", async () => {
+    const { deps, writes } = instance([filmed("s1", "c1")]);
+    const asked: string[] = [];
+    deps.mayShare = async (athleteId) => (asked.push(athleteId), false);
+    const result = await applyProxies(await planProxies(deps), deps);
+    expect(result).toMatchObject({ made: 0, pointed: 0, skipped: 1 });
+    expect(writes).toEqual([]);
+    expect(deps.makeProxy).not.toHaveBeenCalled();
+    expect(asked).toContain("joey");
+  });
+
+  it("a transcode that straddles a withdrawal uploads nothing and points nothing", async () => {
+    const { deps, writes } = instance([filmed("s1", "c1")]);
+    let held = true;
+    deps.mayShare = async () => held;
+    const original = deps.makeProxy;
+    deps.makeProxy = vi.fn(async (clip: string) => {
+      const made = await original(clip);
+      held = false; // the athlete withdraws while ffmpeg runs
+      return made;
+    });
+    const reconcile = vi.fn(async () => {});
+    deps.reconcile = reconcile;
+    const result = await applyProxies(await planProxies(deps), deps);
+    expect(result).toMatchObject({ made: 0, pointed: 0, changed: 1 });
+    expect(writes).toEqual([]);
+    expect(reconcile).not.toHaveBeenCalled(); // nothing was placed, so nothing to finish
+  });
+
+  it("a withdrawal that lands after the upload runs the athlete's sync again", async () => {
+    const { deps, writes } = instance([filmed("s1", "c1")]);
+    let calls = 0;
+    // Held for the entry check, the pre-upload check and the pre-point check; gone at the end.
+    deps.mayShare = async () => (calls += 1) <= 3;
+    const reconcile = vi.fn(async () => {});
+    deps.reconcile = reconcile;
+    await applyProxies(await planProxies(deps), deps);
+    expect(writes).toEqual(["upload c1_proxy", "point s1"]);
+    expect(reconcile).toHaveBeenCalledWith("joey");
+  });
+
+  it("is the worker it was with no gate: no consent question is asked", async () => {
+    const { deps, writes } = instance([filmed("s1", "c1")]);
+    const result = await applyProxies(await planProxies(deps), deps);
+    expect(result).toMatchObject({ made: 1, pointed: 1 });
+    expect(writes).toEqual(["upload c1_proxy", "point s1"]);
+  });
+});
+
 describe("applyProxies", () => {
   it("makes, uploads with the athlete's stamp, points, cleans up the local file, and a second run has nothing to do", async () => {
     const { deps, bucket, rows, writes, discarded } = instance([filmed("s1", "c1")]);

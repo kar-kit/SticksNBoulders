@@ -40,6 +40,10 @@ import { isAuthentic } from "../appwrite/documents/provenance";
 import { PROXY_BUCKET } from "../appwrite/documents/proxy";
 import { proxyPermissions } from "../appwrite/documents/policy";
 import { setProxyOnSet } from "../appwrite/documents/proxy-admin";
+import { gateOn } from "../appwrite/documents/health-gate-fn";
+import { adminHealthSyncStore } from "../appwrite/documents/health-sync-admin";
+import { syncHealthVisibility } from "../appwrite/documents/health-sync";
+import { healthAllowed } from "../lib/legal/health-gate";
 import { deletePrunedOriginal, deleteWorkerProxy } from "../appwrite/documents/clip-admin";
 import type { RowWriter } from "../appwrite/documents/row-writer";
 import { PRUNE_AFTER_DAYS } from "../appwrite/backup/prune";
@@ -156,6 +160,19 @@ async function proxyFile(proxyId: string) {
 }
 
 const permissionsFor = (athleteId: string) => proxyPermissions({ athleteId });
+
+// B1 (docs/health-consent-gate.md): with HEALTH_CONSENT_GATE=on in this
+// worker's environment, an athlete who does not hold the health consent gets
+// no proxy, and a withdrawal that lands mid-transcode runs their withdrawal
+// sync again. Unset or off, which is the deployed default, there is no
+// consent question and the worker is what it was.
+const healthStore = gateOn(process.env) ? adminHealthSyncStore(client, config) : null;
+const mayShare = healthStore ? async (athleteId: string) => healthAllowed(await healthStore.consentState(athleteId)) : undefined;
+const reconcile = healthStore
+  ? async (athleteId: string) => {
+      await syncHealthVisibility(healthStore, athleteId);
+    }
+  : undefined;
 
 console.log(
   `${confirmed ? "" : "Dry run: "}${pruning ? "pruning originals" : "making clip proxies"} on ${config.endpoint}`,
@@ -388,6 +405,8 @@ const deps: ProxyWorkerDeps = {
     await setProxyOnSet(writer, config.databaseId, input);
   },
   permissionsFor,
+  mayShare,
+  reconcile,
   heldBack: (clipFileId) => !retryFailed && Date.now() - (ledger[clipFileId]?.at ?? 0) < RETRY_AFTER_MS,
   noteFailure: (clipFileId, reason) => {
     ledger[clipFileId] = { at: Date.now(), reason };

@@ -354,6 +354,12 @@ IOSchedulingClass=idle
 # A long backlog run is fine; the timer waits for it.
 TimeoutStartSec=6h
 # Environment=SNB_FFMPEG=/usr/local/bin/ffmpeg
+# B1: set this on the same day as the Function's gate (docs/health-consent-gate.md,
+# "Turning it on", step 6). With it on, the worker makes no proxy for an athlete
+# who does not hold the health consent, and a withdrawal that lands during a
+# transcode runs their withdrawal sync again, so the proxy cannot be left
+# readable by their coach. Unset, which is the default, nothing changes.
+# Environment=HEALTH_CONSENT_GATE=on
 ```
 
 `/etc/systemd/system/snb-clip-proxies.timer`:

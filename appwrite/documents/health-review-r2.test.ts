@@ -150,3 +150,38 @@ describe("finding 2: the sync does not launder forged rows", () => {
     expect(run).toMatchObject({ bodyweight: plan.bodyweight, comments: plan.comments });
   });
 });
+
+describe("finding 3: a proxy or poster named on its own is withheld with its pointer", () => {
+  it("the Function: a set update carrying only video_proxy_id withholds the proxy file", async () => {
+    const w = new HealthWorld(A, C);
+    w.addClip("c9");
+    const row = w.addSet("s9", { video_proxy_id: "c9_proxy" });
+    expect(w.fileReadableBy("set_video_proxies", "c9_proxy", C)).toBe(true);
+    const out = await enforceRow(w.port, "sets", row, "update");
+    expect(out).toMatchObject({ action: "hold-fields", done: true });
+    expect(w.coachSees("sets")[0].video_proxy_id ?? null).toBeNull();
+    expect(w.fileReadableBy("set_video_proxies", "c9_proxy", C)).toBe(false);
+    expect(w.fileReadableBy("set_video_proxies", "c9_proxy", A)).toBe(true);
+    // The clip and the poster were not named, so they are not this row's to touch.
+    expect(w.fileReadableBy("set_videos", "c9", C)).toBe(true);
+  });
+  it("the sync: a set with only video_poster_id has the poster withheld, and a re-grant brings it back", async () => {
+    const w = new HealthWorld(A, C);
+    w.addClip("c8");
+    w.addSet("s8", { video_poster_id: "c8_poster" });
+    await syncHealthVisibility(w.store, A);
+    expect(w.fileReadableBy("set_video_posters", "c8_poster", C)).toBe(false);
+    w.consent("health", true);
+    expect(await syncHealthVisibility(w.store, A)).toMatchObject({ complete: true, failures: 0 });
+    expect(w.fileReadableBy("set_video_posters", "c8_poster", C)).toBe(true);
+    expect(w.get("sets", "s8")!.video_poster_id).toBe("c8_poster");
+  });
+  it("a pointer at somebody else's proxy file leaves that file alone", async () => {
+    const w = new HealthWorld(A, C);
+    w.addClip("victim", true, "victim_v");
+    w.addSet("evil", { video_proxy_id: "victim_proxy" });
+    const before = JSON.stringify(w.files.get("set_video_proxies/victim_proxy"));
+    await syncHealthVisibility(w.store, A);
+    expect(JSON.stringify(w.files.get("set_video_proxies/victim_proxy"))).toBe(before);
+  });
+});

@@ -231,13 +231,13 @@ export const newCounters = (): SyncCounters => ({ bodyweight: 0, comments: 0, ho
 async function restampFiles(
   store: HealthRowPort,
   athleteId: string,
-  clipId: string,
+  refs: ReadonlyArray<{ bucketId: string; fileId: string }>,
   to: "withheld" | "shared",
   c: SyncCounters,
 ): Promise<boolean> {
   const permissions = to === "withheld" ? withheldVideoPermissions({ athleteId }) : videoPermissions({ athleteId });
   let ok = true;
-  for (const file of clipFilesOf(clipId)) {
+  for (const file of refs) {
     try {
       // The pointer is the athlete's to write, so it proves nothing about the
       // file. Only a file that is stamped as this athlete's is touched; one
@@ -316,8 +316,14 @@ export async function withholdOne(
   const sourceId = str(row, "$id");
   try {
     const holdId = await ensureHold(port, athleteId, tableId, sourceId, values);
-    if (values.video_file_id && !(await restampFiles(port, athleteId, values.video_file_id, "withheld", c))) {
-      // The clip is still readable by the coach. Do not clear the pointer and
+    // Every file the row names: the clip with its derived poster and proxy, and
+    // a poster or proxy named on its own (an update that carried only
+    // `video_proxy_id` or `video_poster_id`, which the browser never writes but
+    // a modified client can). A pointer held without its file withheld leaves
+    // the footage readable by the coach through the file's own id.
+    const refs = heldFileRefs(values as Row);
+    if (refs.length > 0 && !(await restampFiles(port, athleteId, refs, "withheld", c))) {
+      // A file is still readable by the coach. Do not clear the pointer and
       // call it done: the next run retries this row.
       return "left";
     }
@@ -561,8 +567,8 @@ async function restoreOne(store: HealthSyncStore, athleteId: string, hold: Row, 
       c.kept += 1;
       return false;
     }
-    const clipId = str(hold, "video_file_id");
-    if (clipId && !(await restampFiles(store, athleteId, clipId, "shared", c))) return false;
+    const refs = heldFileRefs(hold);
+    if (refs.length > 0 && !(await restampFiles(store, athleteId, refs, "shared", c))) return false;
     if (Object.keys(toWrite).length > 0) await restoreHealthColumns(store.deps, { tableId, rowId: sourceId, values: toWrite });
     await deleteHealthHold(store.deps, holdId);
     // A withhold running at the same moment may have reused this hold and then
