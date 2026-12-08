@@ -76,17 +76,33 @@ export interface Standing {
 }
 
 /**
- * `accepted_at` is stamped by the app's host and `$createdAt` by Appwrite, two
- * clocks (round-2 L6). A weigh-in made a moment before a withdrawal, or after a
- * grant, can carry a `$createdAt` on the wrong side of the consent row by the
- * difference between them. So a row or file is removable only if the
- * athlete's withdrawal was in force at its creation time moved either way by
- * this margin: a creation inside it is withheld, never deleted. The margin
- * leans toward the athlete by construction (the cost of being wrong is a
- * withheld item, not a deleted one). 5 minutes is well past any NTP-managed
- * skew; [Unverified] that forge's and Vercel's clocks are in fact within it.
+ * `accepted_at` is stamped by the app's host and a judged row's `$createdAt` by
+ * Appwrite, two clocks (round-2 L6). A weigh-in made a moment before a
+ * withdrawal, or after a grant, can carry a `$createdAt` on the wrong side of
+ * the consent row by the difference between them. So a row or file is
+ * removable only if the athlete's withdrawal was in force at its creation time
+ * moved either way by this margin: a creation inside it is withheld, never
+ * deleted. The margin leans toward the athlete by construction (the cost of
+ * being wrong is a withheld item, not a deleted one).
+ *
+ * Round-4 N5: the instant a consent row counts from is its own `$createdAt`,
+ * Appwrite's clock like the row being judged, not the app-stamped
+ * `accepted_at`, so forge's and the app host's clocks no longer have to agree
+ * to within the margin (an app host 10 minutes slow used to delete a lawful
+ * row made 5 minutes before the real withdrawal). `accepted_at` still orders
+ * the consent rows (the latest word per kind, as everywhere else), and stands
+ * in only for a row that carries no `$createdAt`. The margin is what is left
+ * for Appwrite's own two writes (the consent row, the judged row) landing in
+ * a different order from their timestamps; 5 minutes is far past that.
  */
 export const CLOCK_SKEW_MS = 5 * 60_000;
+
+/** When a consent row counts from: Appwrite's own stamp, else the app's (a row with no `$createdAt`). */
+const countedFrom = (row: Row): number => {
+  const created = typeof row.$createdAt === "string" ? Date.parse(row.$createdAt) : Number.NaN;
+  if (!Number.isNaN(created)) return created;
+  return typeof row.accepted_at === "string" ? Date.parse(row.accepted_at) : Number.NaN;
+};
 
 export async function consentStanding(port: HealthFnPort, athleteId: string, createdAt: unknown): Promise<Standing> {
   let rows: Row[];
@@ -101,11 +117,12 @@ export async function consentStanding(port: HealthFnPort, athleteId: string, cre
   const at = typeof createdAt === "string" ? Date.parse(createdAt) : Number.NaN;
   const unknown = status === "outdated" ? { unknownWording: true } : {};
   if (Number.isNaN(at)) return { held, lawfulAtCreation: true, removable: false, ...unknown };
+  const inForceAt = (instant: number) => stateFromRows(rows.filter((r) => countedFrom(r) <= instant));
   const withdrawnAt = (instant: number): boolean => {
-    const then = stateFromRows(rows.filter((r) => typeof r.accepted_at === "string" && Date.parse(r.accepted_at) <= instant));
+    const then = inForceAt(instant);
     return then.health !== null && then.health.granted === false;
   };
-  const atCreation = stateFromRows(rows.filter((r) => typeof r.accepted_at === "string" && Date.parse(r.accepted_at) <= at));
+  const atCreation = inForceAt(at);
   return {
     held,
     lawfulAtCreation: atCreation.health?.granted === true,

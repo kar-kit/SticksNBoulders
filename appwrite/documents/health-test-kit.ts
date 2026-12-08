@@ -138,10 +138,12 @@ export class HealthWorld {
     });
   }
   /** A consent row dated `at` (ISO), for the hold limit's clock. */
-  consentAt(kind: "terms" | "privacy" | "age18" | "health", granted: boolean, at: string): void {
+  consentAt(kind: "terms" | "privacy" | "age18" | "health", granted: boolean, at: string, appwriteCreatedAt?: string): void {
     this.tick += 1000;
     this.rowsOf("consents").push({
       $id: `con${this.tick}`, user_id: this.athleteId, kind, version: CURRENT_VERSIONS[kind], granted, source: "settings", accepted_at: at,
+      // Appwrite's own stamp on the consent row, which the app's `at` can disagree with by its host's clock skew (round-4 N5).
+      ...(appwriteCreatedAt ? { $createdAt: appwriteCreatedAt } : {}),
       $permissions: consentPermissions({ userId: this.athleteId }),
     });
   }
