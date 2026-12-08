@@ -30,7 +30,15 @@
  *     and make it safe, and on a chunked upload's file event (which of the
  *     two events Appwrite sends for a chunked upload is [Unverified]; this is
  *     the check that settles it);
- *   - a withdrawal followed by a re-grant puts every value back.
+ *   - a withdrawal followed by a re-grant puts every value back;
+ *   - the delete path (round-4 N8): a weigh-in and a clip created well after
+ *     an athlete's withdrawal are REMOVED (`remove-row`, `remove-file`), not
+ *     just withheld. The other sections write inside the 5-minute clock margin
+ *     (CLOCK_SKEW_MS), where the Function only ever withholds, so without this
+ *     one nothing live exercises deletion. It needs a withdrawal row dated
+ *     before the margin, which only a server-side create with a chosen
+ *     `$createdAt` can make. [Unverified] that Appwrite honours one: the
+ *     section checks, and prints NOT RUN (never PASS) if it does not.
  *
  * Every assertion about what a coach sees uses the coach's own session and
  * the browser SDK, the way a client that skips the UI would.
@@ -46,7 +54,7 @@ import { serverAppwriteConfig } from "../appwrite/env";
 import { dedupeSdkWarnings } from "../appwrite/dedupe-sdk-warning";
 import { addCoachToCircle, ensureCircle } from "../appwrite/documents/circle-admin";
 import { circleTeamId } from "../appwrite/documents/circle";
-import { bodyweightPermissions, sessionPermissions, setPermissions, videoPermissions } from "../appwrite/documents/policy";
+import { bodyweightPermissions, consentPermissions, sessionPermissions, setPermissions, videoPermissions } from "../appwrite/documents/policy";
 import { HEALTH_CONSENT_VERSION, PRIVACY_VERSION, TERMS_VERSION } from "../lib/legal/versions";
 import { HEALTH_SWITCH_COPY } from "../lib/legal/health-gate-copy";
 
@@ -66,6 +74,12 @@ const results: boolean[] = [];
 const check = (label: string, ok: boolean, detail = "") => {
   results.push(ok);
   console.log(`  ${ok ? "PASS" : "FAIL"}  ${label}${detail ? ` (${detail})` : ""}`);
+};
+/** A check that could not be made. Never counted as a pass, and reported in the summary. */
+const notRun: string[] = [];
+const skipped = (label: string, why: string) => {
+  notRun.push(label);
+  console.log(`  NOT RUN  ${label} (${why})`);
 };
 
 /** A browser-shaped client carrying one person's session, like the app's. */
@@ -108,6 +122,8 @@ const coach = await mkUser("c", "Gate Coach");
 const created: { table: string; id: string }[] = [];
 const files: Array<{ bucketId: string; id: string }> = [];
 let failure: unknown = null;
+/** The third account, made only for the delete path. */
+let withdrawnAthlete: Awaited<ReturnType<typeof mkUser>> | null = null;
 
 const post = async (path: string, jwt: string, body?: unknown) => {
   const response = await fetch(`${BASE}${path}`, {
@@ -285,6 +301,68 @@ try {
   // --- the screens (copy only; the layout is covered by the unit tests) -------
   console.log("\nThe words on Me");
   check("withdrawal copy says nothing is deleted", /Nothing is deleted/.test(HEALTH_SWITCH_COPY.offEffect));
+
+  // --- the delete path (round-4 N8) ------------------------------------------
+  // The sections above all write within seconds of the withdrawal, inside the
+  // 5-minute margin, so the Function only ever withholds. Here the withdrawal
+  // row is written by the admin client with a `$createdAt` and `accepted_at`
+  // an hour and two hours in the past, so what the athlete then writes is
+  // outside the margin and must be removed. The Function compares the judged
+  // row with the consent row's own `$createdAt` (round-4 N5), which is why the
+  // backdate has to be on `$createdAt`, not only on `accepted_at`.
+  console.log("\nThe delete path: a write well after a withdrawal is removed, not just withheld");
+  const hourAgo = new Date(Date.now() - 3_600_000).toISOString();
+  const twoHoursAgo = new Date(Date.now() - 2 * 3_600_000).toISOString();
+  const lone = await mkUser("w", "Gate Withdrawn");
+  withdrawnAthlete = lone;
+  const W = lone.$id;
+  const consentRow = (granted: boolean, at: string) =>
+    adminDb.createRow({
+      databaseId: D,
+      tableId: "consents",
+      rowId: ID.unique(),
+      // `$createdAt` in `data` is how the restore sends it too; [Unverified] that 1.9.6 honours it.
+      data: { user_id: W, kind: "health", version: HEALTH_CONSENT_VERSION, granted, source: "settings", accepted_at: at, $createdAt: at },
+      permissions: consentPermissions({ userId: W }),
+    });
+  let backdated = false;
+  let why = "";
+  try {
+    await consentRow(true, twoHoursAgo);
+    const withdrawal = await consentRow(false, hourAgo);
+    backdated = Date.parse(String(withdrawal.$createdAt)) <= Date.now() - 30 * 60_000;
+    why = backdated ? "" : `the server stamped the withdrawal row ${String(withdrawal.$createdAt)}, not ${hourAgo}`;
+  } catch (error) {
+    why = `the server refused a consents row with a chosen $createdAt: ${error instanceof Error ? error.message : String(error)}`;
+  }
+  if (!backdated) {
+    skipped("a weigh-in created after a backdated withdrawal is removed (remove-row)", why);
+    skipped("a clip uploaded after a backdated withdrawal is removed (remove-file)", why);
+    console.log("        The delete path could not be tested here. The Function's unit tests cover it; nothing live does.");
+  } else {
+    await ensureCircle(teams, W);
+    const lonerSecret = (await users.createSession({ userId: W })).secret;
+    const lonerJwt = (await users.createJWT({ userId: W })).jwt;
+    const lonerDb = dbOf(lonerSecret);
+    const wDay = new Date().toISOString().slice(0, 10);
+    const wWeigh = `${W}_${wDay.replace(/-/g, "")}`.slice(0, 36);
+    await lonerDb.createRow({
+      databaseId: D, tableId: "bodyweight_entries", rowId: wWeigh,
+      data: { athlete_id: W, weight_kg: 77, measured_on: wDay, recorded_at: new Date().toISOString() },
+      permissions: bodyweightPermissions({ athleteId: W }),
+    });
+    created.push({ table: "bodyweight_entries", id: wWeigh });
+    const wClip = `e2ehgclipw${stamp}`;
+    await upload(lonerJwt, wClip, W);
+    check(
+      "the weigh-in written an hour after the withdrawal is removed by the Function (remove-row), not just withheld",
+      await eventually(async () => !(await adminDb.getRow({ databaseId: D, tableId: "bodyweight_entries", rowId: wWeigh }).then(() => true, () => false))),
+    );
+    check(
+      "the clip uploaded an hour after the withdrawal is removed by the Function (remove-file), not just withheld",
+      await eventually(async () => !(await adminStorage.getFile({ bucketId: "set_videos", fileId: wClip }).then(() => true, () => false))),
+    );
+  }
 } catch (error) {
   failure = error;
   console.error("\nThe run stopped:", error);
@@ -292,12 +370,12 @@ try {
   // --- teardown: only what this run created -----------------------------------
   for (const { table, id } of created) await adminDb.deleteRow({ databaseId: D, tableId: table, rowId: id }).catch(() => {});
   for (const { bucketId, id } of files) await adminStorage.deleteFile({ bucketId, fileId: id }).catch(() => {});
-  for (const clip of [`e2ehgclip${stamp}`, `e2ehgclipb${stamp}`]) {
+  for (const clip of [`e2ehgclip${stamp}`, `e2ehgclipb${stamp}`, `e2ehgclipw${stamp}`]) {
     for (const bucketId of ["set_videos", "set_video_posters", "set_video_proxies"]) {
       await adminStorage.deleteFile({ bucketId, fileId: bucketId === "set_videos" ? clip : `${clip}_${bucketId === "set_video_posters" ? "poster" : "proxy"}` }).catch(() => {});
     }
   }
-  for (const user of [athlete, coach]) {
+  for (const user of [athlete, coach, ...(withdrawnAthlete ? [withdrawnAthlete] : [])]) {
     for (const table of ["health_holds", "bodyweight_entries", "sets", "sessions", "consents"]) {
       const column = table === "consents" ? "user_id" : "athlete_id";
       for (let guard = 0; guard < 10; guard += 1) {
@@ -317,4 +395,7 @@ console.log(
     ? `\n${results.length}/${results.length} passed. Throwaway accounts, rows and files removed.`
     : `\n${failed} of ${results.length} FAILED${failure ? " and the run stopped early" : ""}.`,
 );
+if (notRun.length > 0) {
+  console.log(`${notRun.length} check(s) NOT RUN, so not passed: ${notRun.join("; ")}.`);
+}
 process.exitCode = failed === 0 && !failure ? 0 : 1;
