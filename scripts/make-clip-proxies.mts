@@ -170,7 +170,10 @@ const healthStore = gateOn(process.env) ? adminHealthSyncStore(client, config) :
 const mayShare = healthStore ? async (athleteId: string) => healthAllowed(await healthStore.consentState(athleteId)) : undefined;
 const reconcile = healthStore
   ? async (athleteId: string) => {
-      await syncHealthVisibility(healthStore, athleteId);
+      const result = await syncHealthVisibility(healthStore, athleteId);
+      // Said as it is: a sync that returned with failures did not finish
+      // (round-4 N6), and the worker logs it as such.
+      return { complete: result.complete };
     }
   : undefined;
 
