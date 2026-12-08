@@ -82,10 +82,13 @@ export async function replayParkedHealth(userId: string): Promise<number> {
   const { writer } = browserWriteDeps(() => "", undefined, userId);
   let written = 0;
   for (const note of parked) {
+    // A sick day's text is its `note` column; a set's and a session's is `notes`.
+    const column = note.tableId === "sick_days" ? "note" : "notes";
     let existing: string | null = null;
     try {
-      const row = (await tables.getRow({ databaseId, tableId: note.tableId, rowId: note.rowId })) as { notes?: unknown };
-      existing = typeof row.notes === "string" ? row.notes : null;
+      const row = (await tables.getRow({ databaseId, tableId: note.tableId, rowId: note.rowId })) as Record<string, unknown>;
+      const value = row[column];
+      existing = typeof value === "string" ? value : null;
     } catch (error) {
       if ((error as { code?: unknown } | null)?.code === 404) {
         unpark(userId, note.tableId, note.rowId);
@@ -97,7 +100,7 @@ export async function replayParkedHealth(userId: string): Promise<number> {
     if (plan.action === "keep") continue;
     if (plan.action === "write") {
       try {
-        await writer.updateRow({ databaseId, tableId: note.tableId, rowId: note.rowId, data: { notes: plan.notes } });
+        await writer.updateRow({ databaseId, tableId: note.tableId, rowId: note.rowId, data: { [column]: plan.notes } });
         written += 1;
       } catch {
         return written;

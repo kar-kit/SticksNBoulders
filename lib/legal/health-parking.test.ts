@@ -17,7 +17,12 @@ describe("parked notes", () => {
     expect(parkedFor("u2")).toEqual([]);
   });
 
-  it("parks only a set's or a session's note", () => {
+  it("parks a sick day's note too", () => {
+    parkNote("u1", { tableId: "sick_days", rowId: "sd1", notes: "Flu" });
+    expect(parkedFor("u1")).toMatchObject([{ tableId: "sick_days", rowId: "sd1", notes: "Flu" }]);
+  });
+
+  it("parks only a set's, a session's or a sick day's note", () => {
     parkNote("u1", { tableId: "bodyweight_entries", rowId: "x", notes: "no" });
     expect(parkedFor("u1")).toEqual([]);
   });

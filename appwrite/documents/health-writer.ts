@@ -1,6 +1,7 @@
 import { HEALTH_FIELD_COLUMNS, isHealthRow, type HealthGate } from "@/lib/legal/health-gate";
 import { HealthConsentRequiredError } from "@/lib/legal/health-gate-error";
 import type { RowWriter } from "./row-writer";
+import { SICK_NOTE_MAX } from "./sick";
 import { SESSION_NOTES_MAX, SET_NOTES_MAX } from "./write";
 
 /**
@@ -66,8 +67,11 @@ async function gated<T extends Params>(gate: HealthGate, params: T, park?: ParkN
   const onlyAClip =
     carried.includes("video_file_id") && Object.keys(rest).every((key) => (columns as readonly string[]).includes(key));
   if (onlyAClip) throw new HealthConsentRequiredError("video");
-  const note = data.notes;
-  if (carried.includes("notes") && typeof note === "string") park?.({ tableId, rowId: params.rowId, notes: note });
+  // A sick day's free text is its `note` column (a set's and a session's is
+  // `notes`); both are parked, as `notes`, so none is dropped (round-2 L1).
+  const noteColumn = tableId === "sick_days" ? "note" : "notes";
+  const note = data[noteColumn];
+  if (carried.includes(noteColumn) && typeof note === "string") park?.({ tableId, rowId: params.rowId, notes: note });
   return { ...params, data: rest };
 }
 
@@ -90,11 +94,11 @@ export function gateRowWriter(inner: RowWriter, gate: HealthGate, park?: ParkNot
  *   - they do not fit: keep it parked, because dropping either would lose it.
  */
 export function planReplay(
-  tableId: "sets" | "sessions",
+  tableId: "sets" | "sessions" | "sick_days",
   existing: string | null,
   parked: string,
 ): { action: "write"; notes: string } | { action: "drop" } | { action: "keep" } {
-  const max = tableId === "sets" ? SET_NOTES_MAX : SESSION_NOTES_MAX;
+  const max = tableId === "sets" ? SET_NOTES_MAX : tableId === "sessions" ? SESSION_NOTES_MAX : SICK_NOTE_MAX;
   const now = (existing ?? "").trim();
   const note = parked.trim();
   if (!note) return { action: "drop" };

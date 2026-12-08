@@ -92,6 +92,20 @@ describe("a note that arrives after the consent went (B1)", () => {
     expect(parkedFor("u1")).toEqual([]);
   });
 
+  it("a sick day's note is parked too (its column is `note`), the call-in is written, and the note replays into `note` (round-2 L1)", async () => {
+    const { browserWriteDeps, replayParkedHealth, parkedFor } = await load();
+    const { writer } = browserWriteDeps(() => "id", undefined, "u1");
+    await writer.updateRow({ databaseId: "db", tableId: "sick_days", rowId: "sd1", data: { ends_on: "2026-12-03", note: "Flu, back Thursday" } });
+    expect(consentServer.rowWrites).toEqual([{ op: "update", tableId: "sick_days", data: { ends_on: "2026-12-03" } }]);
+    expect(parkedFor("u1")).toMatchObject([{ tableId: "sick_days", rowId: "sd1", notes: "Flu, back Thursday" }]);
+    consentServer.rowStore["sick_days/sd1"] = { note: null };
+    grant();
+    consentServer.rowWrites = [];
+    expect(await replayParkedHealth("u1")).toBe(1);
+    expect(consentServer.rowWrites).toEqual([{ op: "update", tableId: "sick_days", data: { note: "Flu, back Thursday" } }]);
+    expect(parkedFor("u1")).toEqual([]);
+  });
+
   it("is joined to a different note the row has by now, so neither is lost", async () => {
     const { browserWriteDeps, replayParkedHealth } = await load();
     await browserWriteDeps(() => "id", undefined, "u1").writer.updateRow({ databaseId: "db", tableId: "sets", rowId: "s1", data: { notes: "Parked" } });

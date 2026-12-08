@@ -39,6 +39,13 @@ describe("planReplay", () => {
   });
 });
 
+describe("planReplay for a sick day", () => {
+  it("writes into an empty note, and keeps the parked one when a join would not fit the 200 characters", () => {
+    expect(planReplay("sick_days", null, "Flu")).toEqual({ action: "write", notes: "Flu" });
+    expect(planReplay("sick_days", "x".repeat(190), "Flu, back Thursday")).toEqual({ action: "keep" });
+  });
+});
+
 describe("the gated writer and a note it leaves out", () => {
   const inner = () => {
     const calls: Array<Record<string, unknown>> = [];
@@ -75,6 +82,15 @@ describe("the gated writer and a note it leaves out", () => {
     await gated.updateRow({ databaseId: "db", tableId: "sets", rowId: "s1", data: { notes: null } });
     await gated.updateRow({ databaseId: "db", tableId: "sets", rowId: "s1", data: { notes: "  " } });
     expect(parked).toEqual([]);
+  });
+
+  it("parks a sick day's note, which is the `note` column, and writes the rest (round-2 L1)", async () => {
+    const { calls, writer } = inner();
+    const parked: unknown[] = [];
+    const gated = gateRowWriter(writer, { allowed: async () => false }, (n) => parked.push(n));
+    await gated.createRow({ databaseId: "db", tableId: "sick_days", rowId: "sd1", data: { starts_on: "2026-12-01", ends_on: "2026-12-03", note: "Flu" } });
+    expect(parked).toEqual([{ tableId: "sick_days", rowId: "sd1", notes: "Flu" }]);
+    expect(calls[0].data).toEqual({ starts_on: "2026-12-01", ends_on: "2026-12-03" });
   });
 
   it("works with no park function, as before", async () => {

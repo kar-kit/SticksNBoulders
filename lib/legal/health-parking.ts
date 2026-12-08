@@ -18,7 +18,7 @@
  */
 
 export interface ParkedNote {
-  tableId: "sets" | "sessions";
+  tableId: "sets" | "sessions" | "sick_days";
   rowId: string;
   notes: string;
   /** Epoch ms, for the log and for ordering. */
@@ -35,7 +35,7 @@ function read(userId: string): ParkedNote[] {
       ? parsed.filter(
           (p): p is ParkedNote =>
             Boolean(p) &&
-            (p.tableId === "sets" || p.tableId === "sessions") &&
+            (p.tableId === "sets" || p.tableId === "sessions" || p.tableId === "sick_days") &&
             typeof p.rowId === "string" &&
             typeof p.notes === "string" &&
             typeof p.at === "number",
@@ -56,7 +56,7 @@ function write(userId: string, notes: ParkedNote[]): void {
 }
 
 export function parkNote(userId: string, note: { tableId: string; rowId: string; notes: string }): void {
-  if (note.tableId !== "sets" && note.tableId !== "sessions") return;
+  if (note.tableId !== "sets" && note.tableId !== "sessions" && note.tableId !== "sick_days") return;
   const others = read(userId).filter((p) => !(p.tableId === note.tableId && p.rowId === note.rowId));
   write(userId, [...others, { tableId: note.tableId, rowId: note.rowId, notes: note.notes, at: Date.now() }]);
 }
