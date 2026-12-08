@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import { BACKUP_WINDOW_LONG } from "@/lib/legal/backup-window";
 import { legalPagesOn } from "@/lib/marketing/flag";
 import Link from "next/link";
 import {
@@ -24,16 +25,14 @@ export const viewport = publicViewport;
 
 /**
  * Drafted against what the product does on 2026-11-27. The beta clause is
- * deliberate: a nightly backup now runs (docs/backups.md: 14 days on the
- * server, 30 days on a second copy), but it exists to restore the service, not as a
+ * deliberate: a nightly backup now runs (docs/backups.md, window in
+ * lib/legal/backup-window.ts), but it exists to restore the service, not as a
  * promise to anyone, and there is no billing. So the terms promise neither a
  * backup nor a service level. Do not tighten "we do not guarantee" into one
  * until Joey decides to offer it.
  *
- * 2026-12-08: the Ending your use paragraph states the backup retention exactly
- * (nightly: 14 days on the server, 30 days on the second copy; weekly whole-server
- * copy: two weeks; snapshots of video storage: 2 weeks), for backups of an
- * account. Because the text changed, TERMS_VERSION moves to 2026-12-08.
+ * 2026-12-08: the Ending your use paragraph states the backup window, for
+ * backups of an account, from lib/legal/backup-window.ts. Because the text changed, TERMS_VERSION moves to 2026-12-08.
  *
  * 2026-11-28: Joey's decisions applied (sole trader, 18 and over confirmed by
  * a tick at sign-up with no date of birth). The age sentence is true once the
@@ -197,10 +196,8 @@ const SECTIONS: LegalSection[] = [
       <>
         <P>
           You can stop using the service at any time. To delete your account and data, email {mail} and see the Privacy Policy
-          for how long that takes and what is kept. Nightly backups are kept for 14 days on our server, and a second copy, on
-          another virtual disk of the same physical server, is kept for 30 days. A weekly copy of the whole server is kept
-          for two weeks, and snapshots of our video storage are kept for 2 weeks. Then they are deleted, so deleted data
-          leaves the backups of your account within 30 days. We can end the service or your access by giving you{" "}
+          for how long that takes and what is kept. Backups of your account are kept for a limited time (see the Privacy Policy). {BACKUP_WINDOW_LONG}{" "}
+          We can end the service or your access by giving you{" "}
           <Gap>notice period, for example 30 days</Gap> notice, or immediately if you seriously break these terms.
         </P>
       </>

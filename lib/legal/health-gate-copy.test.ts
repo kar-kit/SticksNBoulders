@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { HEALTH_COPY, PRIVACY_COPY } from "@/components/consent/copy";
+import { BACKUPS_GONE_SENTENCE, BACKUP_WINDOW_SHORT } from "./backup-window";
 import { HEALTH_DELETE_COPY, HEALTH_GATE_COPY, HEALTH_SWITCH_COPY } from "./health-gate-copy";
 
 /**
@@ -19,9 +20,20 @@ describe("health switch copy", () => {
     expect(HEALTH_SWITCH_COPY.doneOff).toMatch(/90 days/);
     expect(HEALTH_SWITCH_COPY.doneOff).toMatch(/data export/);
     expect(HEALTH_SWITCH_COPY.doneOff).toMatch(/Backups of your account/);
-    expect(HEALTH_SWITCH_COPY.doneOff).toMatch(/gone within 30 days of deletion/);
+    // Built from the one backup-window constant, never a hard-coded figure (round 3, item 8).
+    expect(HEALTH_SWITCH_COPY.doneOff).toContain(`${BACKUPS_GONE_SENTENCE} of deletion.`);
+    expect(HEALTH_SWITCH_COPY.doneOff).not.toMatch(/30 days|14 days/);
     expect(HEALTH_SWITCH_COPY.doneOff).toMatch(/won't see them there either/);
     expect(HEALTH_SWITCH_COPY.doneOff).toMatch(/may still have what they saw before/);
+  });
+
+  it("takes the backup window from the one constant in every string that mentions it, and hard-codes no figure", () => {
+    expect(BACKUP_WINDOW_SHORT).not.toMatch(/30|14/);
+    expect(HEALTH_DELETE_COPY.confirmBody).toContain(`${BACKUPS_GONE_SENTENCE}.`);
+    expect(HEALTH_DELETE_COPY.done).toContain(`${BACKUPS_GONE_SENTENCE}.`);
+    for (const text of [...all(HEALTH_SWITCH_COPY), ...all(HEALTH_DELETE_COPY), ...all(HEALTH_GATE_COPY)]) {
+      expect(text).not.toMatch(/30 days|thirty days|14 days|fourteen days/i);
+    }
   });
 
   it("says what is held and for how long before the switch is used", () => {

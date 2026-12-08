@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { legalPagesOn } from "@/lib/marketing/flag";
 import Link from "next/link";
 import { COACH_CAN_SET, COACH_SEES } from "@/lib/coach/link";
+import { BACKUP_WINDOW_LONG, BACKUP_WINDOW_SHORT } from "@/lib/legal/backup-window";
 import { CONTACT_EMAIL, LEGAL, LEGAL_REVIEWED, SITE_NAME } from "@/lib/marketing/config";
 import { pageMetadata, publicViewport } from "@/lib/marketing/seo";
 import { Gap, LegalPage, LI, P, Strong, UL, type LegalSection } from "@/components/marketing/legal";
@@ -30,9 +31,10 @@ export const viewport = publicViewport;
  * months, audit logs as they are. None of the three deletions is built, so
  * each carries a Gap until it is.
  *
- * 2026-11-29: council fixes. Backups are 14 days on the server and 30 days
- * on the second copy (docs/backups.md sections 2 and 3, docs/dsar-runbook.md
- * section 4). Never call that copy offsite: see 2026-12-03 below.
+ * 2026-11-29: council fixes. The backup window is stated once, in
+ * lib/legal/backup-window.ts (docs/backups.md sections 2, 3 and 3a,
+ * docs/dsar-runbook.md section 4). Never call that copy offsite: see
+ * 2026-12-03 below.
  * What survives erasure is the list in docs/dsar-runbook.md section 3. AI
  * coding assistants do run operator tasks on production, and every use of
  * the admin key is logged by ~/personal/snb-ops/with-snb-env.sh since
@@ -55,19 +57,18 @@ export const viewport = publicViewport;
  * the call-in itself (that you called in sick, and the dates) and a coach's own
  * comments are not. Only a withdrawal starts the 90 days: someone who never
  * agreed, or whose agreement is to older wording, has nothing auto-deleted;
- * their health data stays hidden from the coach. The backup paragraph states
- * the retention exactly (14 days and 30 days for the nightly backup, two weeks
- * for the weekly whole-server copy and for snapshots of video storage) and says
- * "backups of your account": two whole-server archives from September 2026
- * predate every account and are not backups of anyone's account
- * (docs/backups.md). The version moves to 2026-12-08.
+ * their health data stays hidden from the coach. The backup paragraph takes its
+ * window from lib/legal/backup-window.ts and says "backups of your account";
+ * the four protected whole-server archives (January 2025, May 2025, 20 and 25
+ * September 2026) predate every account and are not backups of anyone's
+ * account (docs/backups.md). The version moves to 2026-12-08.
  *
  * [SME to confirm] the health wording as a whole: that explicit consent is the
  * right basis for bodyweight, notes and video; that holding withdrawn data for
  * 90 days (rather than deleting it at once) has a lawful basis once consent is
  * withdrawn, and what that basis is; that "held, readable only by you" is a
  * fair description for a service whose operator can reach all data; and that
- * the 30-day backup tail after deletion is acceptable.
+ * the backup tail after deletion (lib/legal/backup-window.ts) is acceptable.
  */
 
 const mail = (
@@ -358,21 +359,27 @@ const SECTIONS: LegalSection[] = [
         </P>
         <P>
           Two things deletion does not reach. Backups of your account taken before the deletion still hold the data until
-          they expire, which is within 30 days (see below), so held data that you leave alone after taking your consent back
-          is gone from the live service after 90 days and from backups of your account within a further 30. And we cannot
+          they expire, which is {BACKUP_WINDOW_SHORT} (see below), so held data that you leave alone after taking your consent
+          back is gone from the live service after 90 days and from backups of your account {BACKUP_WINDOW_SHORT} after that.
+          And we cannot
           delete what your coach has already seen and kept, such as a screenshot or a note of their own.
         </P>
-        {/* docs/backups.md section 2 (nightly, --keep 14), section 3 (the second copy, on atlas, pruned to 30 days by
-            /etc/cron.d/snb-offsite-prune at 04:45) and the Appwrite VM, which runs on the same physical server. */}
+        {/* docs/backups.md sections 2, 3 and 3a: the nightly dump on the server, its replica on another virtual disk of
+            the same physical server, the weekly whole-server copy and the video snapshots. The window is
+            lib/legal/backup-window.ts; the four protected archives are listed in docs/backups.md 3a. */}
         <P>
           <Strong>Backups.</Strong> We take a backup of the service every night so that we can restore it if something goes
-          wrong. It is kept for 14 days on our server, and a second copy, on another virtual disk of the same physical
-          server, is kept for 30 days. A weekly copy of the whole server is kept for two weeks, and snapshots of our video
-          storage are kept for 2 weeks. Then they are deleted, so data we erase leaves the backups of your account within 30
-          days. Nobody uses them except to restore the service. Both copies are on servers we control, with access limited by network and
-          account permissions, and the copy between them travels over encrypted SSH. Because both are on the same physical
-          server, they would not survive losing it, which is why we promise no backup (see Security below).{" "}
-          <Gap>whether any host-level backup of the server is kept longer than 30 days</Gap>
+          wrong. A second copy of it is kept on another virtual disk of the same physical server, a weekly copy of the whole
+          server is kept, and snapshots of our video storage are kept. Each is deleted on its own timetable. {BACKUP_WINDOW_LONG}{" "}
+          Nobody uses them except to restore the service. Both copies are on servers we control, with access limited by
+          network and account permissions, and the copy between them travels over encrypted SSH. Because both are on the same
+          physical server, they would not survive losing it, which is why we promise no backup (see Security below).
+        </P>
+        <P>
+          <Strong>Archives kept longer.</Strong> Yes, we keep some copies of the whole server for longer than that: four
+          whole-server archives, taken in January 2025, May 2025, 20 September 2026 and 25 September 2026, are protected from
+          deletion and have no end date. They were all taken before the earliest account on the service was created (7
+          October 2026), so they hold none of your account&apos;s data and are not backups of your account.
         </P>
       </>
     ),

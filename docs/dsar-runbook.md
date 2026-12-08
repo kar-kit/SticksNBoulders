@@ -277,13 +277,19 @@ until their retention runs out:
   running, run it by hand 30 days after each erasure and note it in the register.
   Do not call this copy offsite when talking to a requester.
 - **Other copies of the server** (docs/backups.md, section 3a): a weekly whole-server
-  backup of forge on atlas (the last 2 kept, so each is gone about 14 days after the
-  next run), ZFS snapshots of the clip dataset on vault (2 weeks), and the Appwrite
-  VM's Docker volumes (the database is MongoDB, `appwrite-mongodb`). Two
-  whole-server archives of forge from 20 and 25 September 2026 stay on vault; they
-  predate every live account (the first account was created on 16 Oct 2026 or later),
-  so they hold no account's data. Any one-off archive made after the first account must
-  have an end date or be excluded, or the 30-day claim fails (docs/backups.md, section 3a).
+  backup (vzdump) of forge on atlas (the last 2 kept, so each is gone about 14 days
+  after the next run; it contains forge's root disk, so it contains the 14 nightly
+  dumps in `~/snb-backups`, and erased data can sit in a nightly dump until day 14 and
+  in a vzdump up to about day 28), the vault replica (vault replicates `Main/snd-data`
+  and `Main/Server/VM-Backups` to the `MainBackup` pool with 3-MONTH retention today;
+  **TrueNAS replication retention: pending Joey's decision**, he may cut it to 2
+  weeks), ZFS snapshots of the clip dataset on vault (2 weeks), and the Appwrite VM's
+  Docker volumes (the database is MongoDB, `appwrite-mongodb`). Four whole-server
+  archives of forge stay protected on vault (January 2025, May 2025, 20 September
+  2026 and 25 September 2026); they predate every account (the earliest was created
+  on 7 Oct 2026 and has since been deleted), so they hold no account's data. Any
+  one-off archive made after the first account must have an end date or be excluded,
+  or the backup-window claim fails (docs/backups.md, section 3a).
 - **Held health data.** An athlete who withdrew their health consent has bodyweight,
   notes and clips held in `health_holds` and athlete-only files (docs/health-consent-gate.md).
   `dsar:export` includes them (and the sick-day notes and the athlete's own replies, which
@@ -347,16 +353,19 @@ Match the formality of their message. Plain text, no legal boilerplate.
 > Your account and everything linked to it has been deleted from Sticks N
 > Boulders today: your profile, training, clips, comments and settings. Your
 > coach can no longer see any of it. Backups of your account will be gone within
-> 30 days; they are only kept in case the system needs restoring, and nobody
+> about six weeks (the figure in `lib/legal/backup-window.ts`); they are only kept in case the system needs restoring, and nobody
 > uses them otherwise. If you want to come back later you are welcome to sign
 > up again, but nothing from before will be there.
 
-30 days is the longest window (the second copy, section 4), and holds only
-while the daily prune on atlas runs, the weekly whole-server backup keeps its last 2,
-vault's snapshots expire after 2 weeks, and no one-off archive made after the account
-was created is still there (docs/backups.md, section 3a, which has the checklist).
-The two September 2026 archives on vault predate every live account, so they hold
-nothing of an account created since.
+The window told to a requester is the one constant in `lib/legal/backup-window.ts`
+("within about six weeks" today), not a figure to type here. It is the honest
+figure only while the vault replica's retention is cut from 3 months to 2 weeks
+(**TrueNAS replication retention: pending Joey's decision**; until then it understates
+the vault path, docs/backups.md, section 3a). It holds only while the daily prune on
+atlas runs, the weekly whole-server backup keeps its last 2, vault's snapshots expire,
+and no one-off archive made after the account was created is still there (the
+checklist is in section 3a). The four protected archives on vault predate every
+account, so they hold nothing of an account created since.
 
 **To each athlete of an erased coach:**
 
@@ -409,7 +418,7 @@ that would.
 - [ ] `appwrite:backup` run, no blocking problem.
 - [ ] Coach's athletes told (if any).
 - [ ] Requester told, with the backup window.
-- [ ] Calendar reminder at +30 days: confirm the second-copy prune has removed every dump older than the erasure (`backup:prune-offsite -- <dir>` lists none older than the erasure date).
+- [ ] Calendar reminder at +30 days (and at the window in `lib/legal/backup-window.ts`): confirm the second-copy prune has removed every dump older than the erasure (`backup:prune-offsite -- <dir>` lists none older than the erasure date). The second copy is only one path: the weekly vzdump and the vault replica carry the longer tail (docs/backups.md, 3a).
 - [ ] Register closed, personal details replaced with the hash.
 
 ---
@@ -430,6 +439,6 @@ that would.
 - **Rectification** (Art. 16) has no script: today it is an edit in the
   console or the athlete fixing it in the app.
 - **Host-level backup retention** (the Appwrite VM's Docker volumes) [Unverified]:
-  if it is ever longer than 30 days, it, not the second copy, sets the window the
-  requester is told. The weekly whole-server backup, vault's snapshots and the one-off
-  archives are listed in docs/backups.md, section 3a.
+  if it is ever longer than the window in `lib/legal/backup-window.ts`, it sets the window the
+  requester is told. The weekly whole-server backup, the vault replica, vault's snapshots
+  and the protected archives are listed in docs/backups.md, section 3a.

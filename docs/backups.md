@@ -246,40 +246,67 @@ pointing the variable at the mount; this script only speaks rsync.
 This is the list the privacy policy, the Terms and the erasure runbook rest on. A
 copy that is not on it is a copy nobody has promised anything about.
 
+**The user-facing figure is one constant**, `lib/legal/backup-window.ts`
+(`BACKUP_WINDOW_SHORT`, today "within about six weeks"). The Privacy Policy, the
+Terms and the health switch copy all build their backup sentence from it, and a test
+(`lib/legal/backup-window.test.ts`, `app/marketing-pages.test.tsx`) fails any page that
+hard-codes 30 days or 14 days. **TrueNAS replication retention: pending Joey's
+decision; the user-facing figure changes in one constant when it does.**
+
 | Copy | Where | Kept | Basis |
 | --- | --- | --- | --- |
-| Nightly dumps (`appwrite:backup -- --keep 14`) | forge, `SNB_BACKUP_DIR` | 14 days | `snb-backup.service`, 03:15 [Fact: `systemctl cat snb-backup.service` on forge, 8 Dec 2026] |
+| Nightly dumps (`appwrite:backup -- --keep 14`) | forge, `SNB_BACKUP_DIR` (`~/snb-backups`, on forge's root disk) | 14 days | `snb-backup.service`, 03:15 [Fact: `systemctl cat snb-backup.service` on forge, 8 Dec 2026] |
 | Second copy of the dumps | atlas, another virtual disk of the same physical server | 30 days | `/etc/cron.d/snb-offsite-prune` on atlas (section 3) |
-| Weekly whole-server backup of forge | atlas (Proxmox backup job) | the last 2, so each copy is gone about 14 days after the next run | Sunday 02:30, snapshot mode, keep-last 2 [Fact: set up by Joey's orchestrator on atlas, 8 Dec 2026; not in this repo] |
+| Weekly whole-server backup (vzdump) of forge | atlas (Proxmox backup job); contains forge's root disk, so it contains the 14 nightly dumps | the last 2, so each copy is gone about 14 days after the next run: up to about day 28 | Sunday 02:30, snapshot mode, keep-last 2 [Fact: set up by Joey's orchestrator on atlas, 8 Dec 2026; not in this repo] |
+| Vault replica of the above | vault replicates `Main/snd-data` and `Main/Server/VM-Backups` to the `MainBackup` pool | **3 months today** (Joey may cut it to 2 weeks) | TrueNAS replication tasks [Fact: reviewer's read of vault, 8 Dec 2026; not checked from this repo]. **TrueNAS replication retention: pending Joey's decision.** |
 | ZFS snapshots of the clip dataset | vault | 2 weeks | vault's snapshot task [Fact: stated by Joey, 8 Dec 2026; not checked from this repo] |
-| One-off archives | vault, `/mnt/Main/Server/VM-Backups/dump` | none: see the next paragraph | |
+| Protected archives | vault, `/mnt/Main/Server/VM-Backups/dump` | none: see the next paragraph | |
 
-So data erased from the service leaves every backup of an account within 30 days: 14
-days on the server, 30 days on the second copy, two weeks for the weekly copy and the
-snapshots. That is true while the nightly prune, the atlas prune, the weekly job's
-keep-last and vault's snapshot expiry all run, and while no one-off archive made after
-the first account was created is still there.
+**What that adds up to** [Inference from the rows above]. Erased data can sit in a
+nightly dump until day 14, in a weekly vzdump (which contains those dumps) for up to
+about day 28, and then in whatever the vault replica still holds: the snapshots of
+`Main/Server/VM-Backups` taken in that window, for the replica's retention. With the
+replica at 3 months the real tail is about 3 months and 4 weeks; with it cut to 2
+weeks it is about six weeks (14 days in the dump, up to 28 in the vzdump, and the
+replica's 2 weeks on top). The copy on `Main/snd-data` carries the clip dataset on the
+same terms as its snapshots. **The placeholder in `lib/legal/backup-window.ts` ("within
+about six weeks") is the honest figure only once the replica retention is cut; until
+then it understates the vault path, and Joey has to decide between cutting it and
+changing the constant.** [Unverified] the arithmetic's inputs have not been re-read
+from vault since the reviewer's check.
 
-**One-off archives.** Two whole-server archives of forge, from 20 and 25 September
-2026, sit on vault (protected, so the weekly job's prune cannot touch them). They
-predate every live account: the live accounts were all created on 16 October 2026 or
-later [Fact: read-only check of the Appwrite users, 8 Dec 2026], so neither holds any
-account's data and the 30-day claim stands for every current account. That is a fact
-about those two files, not a rule. **Any one-off archive, copy or snapshot of the
-server or its data made after the first account existed must be given an end date when
-it is made (write it in the file's notes and in this table), or be excluded from the
-held-data scope, or it breaks the 30-day claim for everyone whose data it holds.**
-Before an archive is made, ask whether it needs to outlive 30 days; if it does, the
-policy copy has to say so first.
+That is true while the nightly prune, the atlas prune, the weekly job's keep-last,
+vault's replication retention and its snapshot expiry all run, and while no one-off
+archive made after the first account was created is still there.
 
-Checklist (run it before the consent flag goes on, and when a erasure is confirmed to a
+**Protected archives.** Four whole-server archives of forge sit on vault, protected
+(so the weekly job's prune cannot touch them): January 2025, May 2025, 20 September
+2026 and 25 September 2026. They predate every account that has ever existed: the
+earliest account was created on 7 October 2026 (an account since deleted), and the
+live accounts were all created on 16 October 2026 or later [Fact: read-only check of
+the Appwrite users, 8 Dec 2026; the 7 October date is from the reviewer's read]. So none
+holds any account's data, and the Privacy Policy now says exactly that, as a
+statement, in place of the open question "whether any host-level backup is kept longer
+than 30 days" (the answer is yes: these four). That is a fact about those four files,
+not a rule. **Any one-off archive, copy or snapshot of the server or its data made after
+the first account existed must be given an end date when it is made (write it in the
+file's notes and in this table), or be excluded from the held-data scope, or it breaks
+the backup-window claim for everyone whose data it holds.** Before an archive is made,
+ask whether it needs to outlive the window; if it does, the policy copy has to say so
+first. [SME to confirm] that the policy's wording of the four archives is enough.
+
+Checklist (run it before the consent flag goes on, and when an erasure is confirmed to a
 requester):
 
-- [ ] No archive made on or after 16 Oct 2026 is older than 30 days, and none has no end
-  date. Read-only: `ssh vault 'ls -la --time-style=long-iso /mnt/Main/Server/VM-Backups/dump | grep qemu-100'`
-  lists every forge archive with its date; anything newer than 16 Oct 2026 must appear in
-  the table above with an end date.
+- [ ] No archive made on or after 7 Oct 2026 (the earliest account) is older than the
+  window in `lib/legal/backup-window.ts`, and none has no end date. Read-only:
+  `ssh vault 'ls -la --time-style=long-iso /mnt/Main/Server/VM-Backups/dump | grep qemu-100'`
+  lists every forge archive with its date; the only ones older than 7 Oct 2026 should be
+  the four above, and anything newer must appear in the table above with an end date.
 - [ ] The weekly job on atlas keeps 2 (`ssh atlas 'cat /etc/pve/jobs.cfg'`, read-only).
+- [ ] The TrueNAS replication retention for `Main/snd-data` and `Main/Server/VM-Backups`
+  matches what `lib/legal/backup-window.ts` says (read-only: the replication tasks in the
+  TrueNAS UI). Pending Joey's decision.
 - [ ] `/etc/cron.d/snb-offsite-prune` is still on atlas (section 3).
 
 ---
@@ -365,7 +392,8 @@ Both are in docs/health-consent-gate.md.
 so `appwrite:backup` enumerates it and dumps its rows with their permissions (an
 athlete-only read), and held clips are ordinary files in `set_videos` and so are
 dumped too. A dump therefore holds held data until the dump itself is pruned (14 days
-on the server, 30 days on the second copy; section 3a lists every copy). Before schema v30 is applied the table
+on the server, 30 days on the second copy, and the longer tails of the weekly copy and the
+vault replica; section 3a lists every copy and the user-facing window). Before schema v30 is applied the table
 does not exist on the instance: the backup, the DSAR export and erase, the e2e purge
 and the orphan sweep read a missing `health_holds` as no rows and carry on
 (`scripts/optional-tables.ts`, which lists it and nothing else). Remove that entry

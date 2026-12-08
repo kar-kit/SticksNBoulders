@@ -16,6 +16,7 @@ import { MarketingPage } from "@/components/marketing/marketing-page";
 import { COACH_SEES, linkConsentSentence } from "@/lib/coach/link";
 import { LEGAL_REVIEWED, REVIEWED, REVIEWED_AS_OF, TESTIMONIAL, VAT_NOTE } from "@/lib/marketing/config";
 import { FAQS } from "@/lib/marketing/faq";
+import { BACKUP_WINDOW_LONG, BACKUP_WINDOW_SHORT } from "@/lib/legal/backup-window";
 
 /**
  * The public pages make promises on the product's behalf, so this test holds the
@@ -74,6 +75,9 @@ describe("every public page", () => {
   }
 });
 
+/** The sentences of a page that talk about backups or snapshots. */
+const backupSentences = (text: string): string[] => text.split(/(?<=[.!?])\s+/).filter((x) => /backup|snapshot/i.test(x));
+
 describe("the legal pages", () => {
   it("print their open gaps and the draft notice until a solicitor has reviewed them", () => {
     if (LEGAL_REVIEWED) return;
@@ -121,7 +125,14 @@ describe("the legal pages", () => {
   it("state the backup windows and what survives erasure", () => {
     const { container } = render(PAGES.privacy());
     const text = (container.textContent ?? "").replace(/\s+/g, " ");
-    expect(text).toMatch(/kept for 14 days on our server, and a second copy, on another virtual disk of the same physical server, is kept for 30 days/);
+    // The window comes from lib/legal/backup-window.ts and no figure is hard-coded (round 3, item 8).
+    expect(text).toContain(BACKUP_WINDOW_LONG);
+    expect(text).toMatch(/A second copy of it is kept on another virtual disk of the same physical server/);
+    expect(backupSentences(text).filter((x) => /30 days|14 days|thirty days|two weeks|2 weeks/i.test(x))).toEqual([]);
+    // The Gap about longer host-level backups is a statement now: four protected archives, all older than the first account.
+    expect(text).not.toMatch(/whether any host-level backup/);
+    expect(text).toMatch(/four whole-server archives, taken in January 2025, May 2025, 20 September 2026 and 25 September 2026/);
+    expect(text).toMatch(/before the earliest account on the service was created \(7 October 2026\)/);
     // 2026-12-03 (Mr. Mackey): never "offsite" or a second machine, and no encryption claim for the backups.
     expect(text).not.toMatch(/offsite|off-site|second machine|encrypted backups?/i);
     expect(text).toMatch(/no promise that a backup of your data exists/);
@@ -152,17 +163,16 @@ describe("the legal pages", () => {
     expect(text).not.toMatch(/the app does not show them to you/);
   });
 
-  it("state the backup retention exactly, for backups of an account, with the weekly copy and the video snapshots", () => {
+  it("build the backup window from the one constant, say it for backups of an account, and claim no 30 or 14 days", () => {
     for (const page of [PAGES.privacy, PAGES.terms]) {
       const { container, unmount } = render(page());
       const text = (container.textContent ?? "").replace(/\s+/g, " ");
-      expect(text).toMatch(/14 days on our server/);
-      expect(text).toMatch(/another virtual disk of the same physical server, is kept for 30 days/);
-      expect(text).toMatch(/weekly copy of the whole server is kept for two weeks/);
-      expect(text).toMatch(/snapshots of our video storage (are|is) kept for 2 weeks/);
-      expect(text).toMatch(/backups of your account within 30 days/);
+      expect(text).toContain(BACKUP_WINDOW_LONG);
+      expect(text).toContain(`backups of your account ${BACKUP_WINDOW_SHORT}`);
+      // Other figures on the pages (a complaint's 30 days, the audit log's two weeks) are not backup claims.
+      expect(backupSentences(text).filter((x) => /30 days|14 days|thirty days|two weeks|2 weeks/i.test(x))).toEqual([]);
       // Never an unqualified promise about every backup.
-      expect(text).not.toMatch(/all (of )?(our )?backups|leaves our backups within 30 days/i);
+      expect(text).not.toMatch(/all (of )?(our )?backups|leaves our backups/i);
       unmount();
     }
   });

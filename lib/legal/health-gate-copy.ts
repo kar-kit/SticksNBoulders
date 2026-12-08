@@ -1,4 +1,5 @@
 import type { HealthGateStatus } from "./health-gate";
+import { BACKUPS_GONE_SENTENCE } from "./backup-window";
 
 /**
  * What the screens say when bodyweight, notes or video are switched off by the
@@ -61,7 +62,7 @@ export const HEALTH_SWITCH_COPY = {
     "While this is off you can't add bodyweight, notes, sick-day notes, replies on clips or video, and your coach can't see any you added before. Your coach may still have what they saw earlier. Nothing is deleted: what you have stays hidden from your coach until you turn this on, or choose to delete it below.",
   working: "Updating what your coach can see…",
   doneOff:
-    "Done. Your coach can't see your bodyweight, notes, sick-day notes, replies or video in the app, and you won't see them there either while they are held. Your coach may still have what they saw before. They are kept for 90 days, then deleted, and you can ask us for them in your data export. Backups of your account, and snapshots of our video storage, are gone within 30 days of deletion.",
+    `Done. Your coach can't see your bodyweight, notes, sick-day notes, replies or video in the app, and you won't see them there either while they are held. Your coach may still have what they saw before. They are kept for 90 days, then deleted, and you can ask us for them in your data export. ${BACKUPS_GONE_SENTENCE} of deletion.`,
   doneOn: "Done. Your coach can see your bodyweight, notes, sick-day notes, replies and video again.",
   incomplete: "Saved, but we haven't finished updating what your coach can see. We'll keep trying.",
   syncFailed: "Saved, but we couldn't update what your coach can see yet. Check your connection and open this page again.",
@@ -78,10 +79,10 @@ export const HEALTH_DELETE_COPY = {
   button: "Delete what's held now",
   confirmTitle: "Delete your held health information?",
   confirmBody:
-    "This permanently deletes the bodyweight entries, notes, sick-day notes, replies and video clips that are held while health information is off. It can't be undone, and turning health information back on will not bring them back. Backups of your account, and snapshots of our video storage, are gone within 30 days.",
+    `This permanently deletes the bodyweight entries, notes, sick-day notes, replies and video clips that are held while health information is off. It can't be undone, and turning health information back on will not bring them back. ${BACKUPS_GONE_SENTENCE}.`,
   confirm: "Delete for good",
   cancel: "Keep them",
-  done: "Done. What was held has been deleted. Backups of your account, and snapshots of our video storage, are gone within 30 days.",
+  done: `Done. What was held has been deleted. ${BACKUPS_GONE_SENTENCE}.`,
   nothing: "Nothing is held right now.",
   failed: "Couldn't finish deleting. Check your connection and try again.",
 } as const;
