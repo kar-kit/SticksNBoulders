@@ -190,6 +190,20 @@ export function heldFileRefs(hold: Row): Array<{ bucketId: string; fileId: strin
   return files;
 }
 
+/**
+ * Whether a weigh-in is this athlete's own and proves it (`isAuthentic`: its
+ * stamp carries `update("user:<athlete_id>")`, which only that account could
+ * have stamped). The withhold and reveal helpers write a fresh stamp that
+ * carries that proof, so a forged row (naming this athlete, stamped for
+ * somebody else) that the sync re-stamped would come out looking authentic.
+ * A row that does not prove itself is never re-stamped, either way.
+ */
+const ownWeighIn = (athleteId: string, row: Row): boolean => str(row, "athlete_id") === athleteId && isAuthentic("bodyweight_entries", row);
+
+/** The same for an athlete's own reply on a clip thread (author and athlete are this athlete, stamp proves the author). */
+const ownReply = (athleteId: string, row: Row): boolean =>
+  isHealthRow("set_comments", row) && str(row, "athlete_id") === athleteId && isAuthentic("set_comments", row);
+
 /** The tables whose values move into holds, in the order the sync visits them. */
 const HOLD_TABLES = ["sets", "sessions", "sick_days"] as const;
 
@@ -322,7 +336,7 @@ async function withhold(store: HealthSyncStore, athleteId: string, budget: Budge
   for (let after: string | null = null; ; ) {
     const page: Row[] = await store.bodyweightPage(athleteId, after, PAGE);
     for (const row of page) {
-      if (!circleCanRead(athleteId, perms(row))) continue;
+      if (!ownWeighIn(athleteId, row) || !circleCanRead(athleteId, perms(row))) continue;
       if (!budget.spend()) return false;
       try {
         await withholdBodyweightEntry(store.deps, { athleteId, rowId: str(row, "$id") });
@@ -340,7 +354,7 @@ async function withhold(store: HealthSyncStore, athleteId: string, budget: Budge
   for (let after: string | null = null; ; ) {
     const page: Row[] = await store.commentsPage(athleteId, after, PAGE);
     for (const row of page) {
-      if (!isHealthRow("set_comments", row) || str(row, "athlete_id") !== athleteId || !circleCanRead(athleteId, perms(row))) continue;
+      if (!ownReply(athleteId, row) || !circleCanRead(athleteId, perms(row))) continue;
       if (!budget.spend()) return false;
       try {
         await withholdAthleteComment(store.deps, { athleteId, rowId: str(row, "$id") });
@@ -421,7 +435,7 @@ async function restore(store: HealthSyncStore, athleteId: string, budget: Budget
   for (let after: string | null = null; ; ) {
     const page: Row[] = await store.bodyweightPage(athleteId, after, PAGE);
     for (const row of page) {
-      if (circleCanRead(athleteId, perms(row))) continue;
+      if (!ownWeighIn(athleteId, row) || circleCanRead(athleteId, perms(row))) continue;
       if (!budget.spend()) return false;
       try {
         await revealBodyweightEntry(store.deps, { athleteId, rowId: str(row, "$id") });
@@ -438,7 +452,7 @@ async function restore(store: HealthSyncStore, athleteId: string, budget: Budget
   for (let after: string | null = null; ; ) {
     const page: Row[] = await store.commentsPage(athleteId, after, PAGE);
     for (const row of page) {
-      if (!isHealthRow("set_comments", row) || str(row, "athlete_id") !== athleteId || circleCanRead(athleteId, perms(row))) continue;
+      if (!ownReply(athleteId, row) || circleCanRead(athleteId, perms(row))) continue;
       if (!budget.spend()) return false;
       try {
         await revealAthleteComment(store.deps, { athleteId, rowId: str(row, "$id") });
@@ -635,7 +649,7 @@ export async function planHealthSync(store: HealthSyncStore, athleteId: string):
   let bodyweight = 0;
   for (let after: string | null = null; ; ) {
     const page: Row[] = await store.bodyweightPage(athleteId, after, PAGE);
-    for (const row of page) if (circleCanRead(athleteId, perms(row)) === !consentHeld) bodyweight += 1;
+    for (const row of page) if (ownWeighIn(athleteId, row) && circleCanRead(athleteId, perms(row)) === !consentHeld) bodyweight += 1;
     if (page.length < PAGE) break;
     after = str(page[page.length - 1], "$id");
   }
@@ -643,7 +657,7 @@ export async function planHealthSync(store: HealthSyncStore, athleteId: string):
   for (let after: string | null = null; ; ) {
     const page: Row[] = await store.commentsPage(athleteId, after, PAGE);
     for (const row of page) {
-      if (isHealthRow("set_comments", row) && str(row, "athlete_id") === athleteId && circleCanRead(athleteId, perms(row)) === !consentHeld) comments += 1;
+      if (ownReply(athleteId, row) && circleCanRead(athleteId, perms(row)) === !consentHeld) comments += 1;
     }
     if (page.length < PAGE) break;
     after = str(page[page.length - 1], "$id");

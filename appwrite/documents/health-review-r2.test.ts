@@ -1,8 +1,9 @@
 import { HealthWorld } from "./health-test-kit";
 import { enforceFile, enforceRow } from "./health-gate-fn";
 import { pruneHeldHealth } from "./health-prune";
-import { syncHealthVisibility } from "./health-sync";
-import { videoPermissions } from "./policy";
+import { planHealthSync, syncHealthVisibility } from "./health-sync";
+import { bodyweightPermissions, commentPermissions, videoPermissions } from "./policy";
+import { isAuthentic } from "./provenance";
 
 /**
  * Regression tests from the round-2 review of PR #153 (head 179ce4dd), with the
@@ -87,5 +88,65 @@ describe("finding 1: the runbook window, Function gate on and app flag still off
     expect((await enforceRow(w.port, "bodyweight_entries", late, "create")).action).toBe("remove-row");
     expect((await enforceRow(w.port, "set_comments", reply, "create")).action).toBe("remove-row");
     expect((await enforceFile(w.port, "set_videos", { $id: "late", $createdAt: "2026-12-06T00:00:00.000Z", $permissions: videoPermissions({ athleteId: A }) })).action).toBe("remove-file");
+  });
+});
+
+describe("finding 2: the sync does not launder forged rows", () => {
+  const forgedWeighIn = (w: HealthWorld) => {
+    const forged = w.addWeighIn("20261207", 55);
+    // Stamped for someone else, naming A, readable by A's circle.
+    forged.$permissions = [...bodyweightPermissions({ athleteId: "attacker_b" }), `read("team:circle_${A}")`];
+    forged.athlete_id = A;
+    return forged;
+  };
+  it("a forged weigh-in naming A and stamped for B is not re-stamped to A's update role by A's withhold sync", async () => {
+    const w = new HealthWorld(A, C);
+    const forged = forgedWeighIn(w);
+    expect(isAuthentic("bodyweight_entries", forged)).toBe(false);
+    await syncHealthVisibility(w.store, A); // never agreed: withhold
+    const after = w.get("bodyweight_entries", forged.$id as string)!;
+    expect(after.$permissions).not.toContain(`update("user:${A}")`);
+    expect(isAuthentic("bodyweight_entries", after)).toBe(false);
+  });
+  it("a forged weigh-in is not revealed by A's re-grant sync, and a lawful one beside it is", async () => {
+    const w = new HealthWorld(A, C);
+    const forged = forgedWeighIn(w);
+    forged.$permissions = bodyweightPermissions({ athleteId: "attacker_b" }); // as it sits after a withhold: no circle read
+    const lawful = w.addWeighIn("20261208", 80);
+    w.consent("health", true);
+    w.consent("health", false);
+    await syncHealthVisibility(w.store, A);
+    w.consent("health", true);
+    const result = await syncHealthVisibility(w.store, A);
+    expect(result.failures).toBe(0);
+    expect(w.get("bodyweight_entries", forged.$id as string)!.$permissions).not.toContain(`update("user:${A}")`);
+    expect(w.coachSees("bodyweight_entries").map((r) => r.$id)).toEqual([lawful.$id]);
+  });
+  it("a forged reply (author A, stamped for B) is neither withheld into A's name nor revealed on re-grant", async () => {
+    const w = new HealthWorld(A, C);
+    const forged = w.addComment("fc1", { body: "I hate my coach", author_id: A });
+    forged.$permissions = commentPermissions({ athleteId: A, authorId: "attacker_b" });
+    expect(isAuthentic("set_comments", forged)).toBe(false);
+    w.consent("health", true);
+    w.consent("health", false);
+    await syncHealthVisibility(w.store, A);
+    w.consent("health", true);
+    await syncHealthVisibility(w.store, A);
+    // Not the athlete's data, so the sync leaves its stamp exactly as it was
+    // (validate-row deletes a forgery; the sync must not vouch for it).
+    const after = w.get("set_comments", "fc1")!;
+    expect(after.$permissions).toEqual(commentPermissions({ athleteId: A, authorId: "attacker_b" }));
+    expect(isAuthentic("set_comments", after)).toBe(false);
+  });
+  it("the dry run agrees with the run: forged rows are not counted", async () => {
+    const w = new HealthWorld(A, C);
+    forgedWeighIn(w);
+    w.addWeighIn("20261208", 80);
+    w.addComment("fc2", { author_id: A, $permissions: commentPermissions({ athleteId: A, authorId: "attacker_b" }) });
+    w.addComment("ok2");
+    const plan = await planHealthSync(w.store, A);
+    const run = await syncHealthVisibility(w.store, A);
+    expect(plan).toMatchObject({ bodyweight: 1, comments: 1 });
+    expect(run).toMatchObject({ bodyweight: plan.bodyweight, comments: plan.comments });
   });
 });
