@@ -67,11 +67,23 @@ export class ConsentSaveError extends Error {
   }
 }
 
+/**
+ * Where a file scan the server's per-request ceiling stopped carries on
+ * (round-4 N1). Opaque to the browser: it is handed back as it came.
+ */
+export interface HealthSyncCursor {
+  direction: "withhold" | "restore" | "prune";
+  buckets: Record<string, string>;
+}
+
 /** What the server did about health data on a consent change (docs/health-consent-gate.md). */
 export interface HealthSyncSummary {
   direction: "withhold" | "restore";
-  /** False when more is left to do; call `finishHealthSync`. */
+  /** False when more is left to do; call `finishHealthSync`. A scan the ceiling stopped is never complete. */
   complete: boolean;
+  filesLimited?: boolean;
+  /** Where the next call carries on; send it back. */
+  cursor?: HealthSyncCursor;
 }
 
 async function post(path: string, body?: unknown): Promise<{ response: Response; json: Record<string, unknown> }> {
@@ -102,6 +114,31 @@ export function isHealthSyncPending(userId: string): boolean {
 }
 
 const cleanKey = (userId: string) => `snb-health-sync-clean:${userId}`;
+const cursorKey = (userId: string) => `snb-health-sync-cursor:${userId}`;
+
+/** How long a stored scan position is trusted: past this the scan starts over rather than skip what was uploaded since. */
+const CURSOR_TTL_MS = 60 * 60 * 1000;
+
+function storedCursor(userId: string, now = Date.now()): HealthSyncCursor | undefined {
+  try {
+    const raw = window.localStorage.getItem(cursorKey(userId));
+    if (!raw) return undefined;
+    const at = Number(raw.slice(0, raw.indexOf("|")));
+    if (!(now - at < CURSOR_TTL_MS && now >= at)) return undefined;
+    return JSON.parse(raw.slice(raw.indexOf("|") + 1)) as HealthSyncCursor;
+  } catch {
+    return undefined;
+  }
+}
+
+function storeCursor(userId: string, cursor: HealthSyncCursor | undefined): void {
+  try {
+    if (cursor) window.localStorage.setItem(cursorKey(userId), `${Date.now()}|${JSON.stringify(cursor)}`);
+    else window.localStorage.removeItem(cursorKey(userId));
+  } catch {
+    // Storage blocked: the next load starts the scan from the beginning.
+  }
+}
 
 /**
  * How long a clean, complete sync is trusted on this device before the next
@@ -214,9 +251,9 @@ export async function saveConsents(userId: string, source: ConsentSource, change
 }
 
 /** One pass of POST /api/consent/sync. Null when it could not be reached or the server refused. */
-export async function syncHealthOnce(): Promise<HealthSyncSummary | null> {
+export async function syncHealthOnce(cursor?: HealthSyncCursor): Promise<HealthSyncSummary | null> {
   try {
-    const { response, json } = await post("/api/consent/sync");
+    const { response, json } = await post("/api/consent/sync", cursor ? { cursor } : undefined);
     const sync = (json as { sync?: HealthSyncSummary }).sync;
     return response.ok && sync ? sync : null;
   } catch {
@@ -228,20 +265,33 @@ export async function syncHealthOnce(): Promise<HealthSyncSummary | null> {
  * Calls the sync until it says it is complete, up to `passes` times. True when
  * it finished. With a user id it records whether it did, so a load after one
  * that did not finish tries again (`isHealthSyncPending`).
+ *
+ * A scan the server's ceiling stopped answers incomplete with a cursor, which
+ * is sent back on the next pass (`start` is the one a caller already holds;
+ * otherwise the last one stored on this device within the hour). Only a
+ * complete answer is ever recorded as clean (round-4 N1).
  */
-export async function finishHealthSync(passes = 10, userId?: string, cleanSignature?: string): Promise<boolean> {
+export async function finishHealthSync(passes = 10, userId?: string, cleanSignature?: string, start?: HealthSyncCursor): Promise<boolean> {
+  let cursor = start ?? (userId ? storedCursor(userId) : undefined);
   for (let i = 0; i < passes; i += 1) {
-    const sync = await syncHealthOnce();
+    const sync = await syncHealthOnce(cursor);
     if (!sync) break;
     if (sync.complete) {
-      if (userId) setHealthSyncPending(userId, false);
+      if (userId) {
+        setHealthSyncPending(userId, false);
+        storeCursor(userId, undefined);
+      }
       // Remembered only when the caller says what state it synced for (the
       // once-per-load pass), never after a change the person just made.
       if (userId && cleanSignature) setHealthSyncClean(userId, cleanSignature);
       return true;
     }
+    cursor = sync.cursor;
   }
-  if (userId) setHealthSyncPending(userId, true);
+  if (userId) {
+    setHealthSyncPending(userId, true);
+    storeCursor(userId, cursor);
+  }
   return false;
 }
 
@@ -256,16 +306,18 @@ export type DeleteHeldOutcome = "deleted" | "nothing" | "incomplete" | "consent-
  */
 export async function deleteHeldHealth(userId: string, passes = 20): Promise<DeleteHeldOutcome> {
   let removed = false;
+  let cursor: HealthSyncCursor | undefined;
   for (let i = 0; i < passes; i += 1) {
-    const { response, json } = await post("/api/consent/delete-held");
+    const { response, json } = await post("/api/consent/delete-held", cursor ? { cursor } : undefined);
     if (response.status === 409) return "consent-held";
-    const body = json as { status?: string; complete?: boolean; removed?: boolean };
+    const body = json as { status?: string; complete?: boolean; removed?: boolean; cursor?: HealthSyncCursor };
     if (!response.ok || body.status !== "ok") throw new Error(`delete-held answered ${response.status}`);
     removed ||= body.removed === true;
     if (body.complete) {
       clearParked(userId);
       return removed ? "deleted" : "nothing";
     }
+    cursor = body.cursor;
   }
   return "incomplete";
 }

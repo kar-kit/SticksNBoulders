@@ -10,7 +10,7 @@ import {
   type ConsentSource,
 } from "@/lib/legal/versions";
 import { CONSENT_PAGE, CONSENT_TABLE } from "./consent";
-import { REQUEST_FILE_PAGES, syncHealthVisibility, type HealthSyncResult, type HealthSyncStore } from "./health-sync";
+import { REQUEST_FILE_PAGES, syncHealthVisibility, type FileScanCursor, type HealthSyncResult, type HealthSyncStore } from "./health-sync";
 import type { RowWriter } from "./row-writer";
 import { recordConsent, type WriteDeps } from "./write";
 
@@ -77,13 +77,19 @@ export type ConsentReason =
  */
 export interface HealthSyncSummary {
   direction: HealthSyncResult["direction"];
-  /** False when more is left to do (a big account, or a step that failed): call /api/consent/sync again. */
+  /** False when more is left to do (a big account, a step that failed, or a file scan the ceiling stopped): call /api/consent/sync again. */
   complete: boolean;
+  /** Present, and true, when the file scan stopped at its ceiling. Never a reason to treat the athlete as clean. */
+  filesLimited?: true;
+  /** Where the next call carries on; hand it back as the body's `cursor`. Absent when every bucket was read. */
+  cursor?: FileScanCursor;
 }
 
-export const summaryOf = (result: HealthSyncResult): HealthSyncSummary => ({
+export const summaryOf = (result: Pick<HealthSyncResult, "direction" | "complete" | "filesLimited" | "fileCursor">): HealthSyncSummary => ({
   direction: result.direction,
   complete: result.complete,
+  ...(result.filesLimited ? { filesLimited: true as const } : {}),
+  ...(result.fileCursor ? { cursor: result.fileCursor } : {}),
 });
 
 /** Rows one request may move. A route has a time limit; the browser asks again while `complete` is false. */
@@ -91,14 +97,15 @@ export const SYNC_BUDGET = 60;
 
 /**
  * What a request may spend: the rows, and a ceiling on the bucket scans
- * (`REQUEST_FILE_PAGES`, round-2 finding 4). Past the ceiling the result says
- * `filesLimited`, and `noteFilesLimited` logs it so an operator knows to run
- * `npm run health:sync`, which has no ceiling.
+ * (`REQUEST_FILE_PAGES`, round-2 finding 4, shared by the three buckets).
+ * Past the ceiling the result says `filesLimited`, is not complete, and
+ * carries a cursor, so the browser's next request carries on from where this
+ * one stopped (round-4 N1). `noteFilesLimited` logs it.
  */
 export const REQUEST_SYNC = { budget: SYNC_BUDGET, maxFilePages: REQUEST_FILE_PAGES } as const;
 
 export function noteFilesLimited(where: string, result: { filesLimited: boolean }): void {
-  if (result.filesLimited) console.warn(`[consent] ${where}: the file scan hit its ceiling (${REQUEST_FILE_PAGES} list calls); run npm run health:sync for the rest`);
+  if (result.filesLimited) console.warn(`[consent] ${where}: the file scan hit its ceiling (${REQUEST_FILE_PAGES} list calls); answering incomplete, the browser carries on from the cursor`);
 }
 
 export type SaveConsentResult =

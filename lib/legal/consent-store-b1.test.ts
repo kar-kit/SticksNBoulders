@@ -168,3 +168,66 @@ describe("a no-op athlete is not scanned on every load", () => {
     expect(healthSyncRecentlyClean("u1", "row-1")).toBe(false);
   });
 });
+
+describe("a file scan the server's ceiling stopped (round-4 N1)", () => {
+  const cursorA = { direction: "withhold" as const, buckets: { set_videos: "a002800" } };
+  const cursorB = { direction: "withhold" as const, buckets: { set_videos: "a005600" } };
+  const limited = (cursor: typeof cursorA) => ({ direction: "withhold" as const, complete: false, filesLimited: true, cursor });
+
+  it("is never recorded as clean, and is remembered as pending", async () => {
+    consentServer.syncScript = [limited(cursorA)];
+    expect(await finishHealthSync(3, "u1", "row-1")).toBe(false);
+    expect(healthSyncRecentlyClean("u1", "row-1")).toBe(false);
+    expect(isHealthSyncPending("u1")).toBe(true);
+  });
+
+  it("sends the cursor back on the next pass, so each pass carries on", async () => {
+    consentServer.syncScript = [limited(cursorA), limited(cursorB), { direction: "withhold", complete: true }];
+    expect(await finishHealthSync(5, "u1", "row-1")).toBe(true);
+    expect(consentServer.syncBodies).toEqual([undefined, { cursor: cursorA }, { cursor: cursorB }]);
+    expect(healthSyncRecentlyClean("u1", "row-1")).toBe(true); // only the complete answer stamps it
+  });
+
+  it("a load after passes ran out carries on from the stored cursor, and forgets it once complete", async () => {
+    consentServer.syncScript = [limited(cursorA)];
+    await finishHealthSync(2, "u1");
+    consentServer.syncBodies = [];
+    consentServer.syncScript = [{ direction: "withhold", complete: true }];
+    expect(await finishHealthSync(2, "u1")).toBe(true);
+    expect(consentServer.syncBodies).toEqual([{ cursor: cursorA }]);
+    consentServer.syncBodies = [];
+    await finishHealthSync(1, "u1");
+    expect(consentServer.syncBodies).toEqual([undefined]);
+  });
+
+  it("does not trust a stored cursor older than an hour", async () => {
+    consentServer.syncScript = [limited(cursorA)];
+    await finishHealthSync(1, "u1");
+    const key = "snb-health-sync-cursor:u1";
+    const raw = window.localStorage.getItem(key) as string;
+    window.localStorage.setItem(key, `${Date.now() - 2 * 60 * 60 * 1000}|${raw.slice(raw.indexOf("|") + 1)}`);
+    consentServer.syncBodies = [];
+    consentServer.syncScript = [{ direction: "withhold", complete: true }];
+    await finishHealthSync(1, "u1");
+    expect(consentServer.syncBodies).toEqual([undefined]);
+  });
+
+  it("a caller that already holds the cursor (the settings toggle) starts from it", async () => {
+    consentServer.syncScript = [{ direction: "withhold", complete: true }];
+    await finishHealthSync(2, "u1", undefined, cursorA);
+    expect(consentServer.syncBodies).toEqual([{ cursor: cursorA }]);
+  });
+
+  it("delete-held carries its cursor from call to call, and says incomplete when the passes run out", async () => {
+    await saveConsentsWithSync("u1", "settings", withdraw);
+    consentServer.deleteScript = [
+      { complete: false, removed: false, cursor: cursorA },
+      { complete: false, removed: true, cursor: cursorB },
+      { complete: true, removed: false },
+    ];
+    expect(await deleteHeldHealth("u1")).toBe("deleted");
+    expect(consentServer.deleteBodies).toEqual([undefined, { cursor: cursorA }, { cursor: cursorB }]);
+    consentServer.deleteScript = [{ complete: false, removed: true, cursor: cursorA }];
+    expect(await deleteHeldHealth("u1", 3)).toBe("incomplete");
+  });
+});

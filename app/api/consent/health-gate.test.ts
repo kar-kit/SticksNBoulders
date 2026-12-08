@@ -261,3 +261,63 @@ describe("flag off (production)", () => {
     expect((await coachReads("sessions"))[0].notes).toBe("Slept badly");
   });
 });
+
+describe("the file scan ceiling through the routes (round-4 N1)", () => {
+  beforeEach(() => {
+    resetAppwrite();
+    vi.stubEnv("NEXT_PUBLIC_CONSENT_FLOW", "on");
+    seed();
+    // Other athletes' files sort first and fill the per-request ceiling.
+    for (let i = 0; i < 3_100; i += 1) {
+      const id = `a${String(i).padStart(6, "0")}`;
+      appwrite.files.set(`set_videos/${id}`, { bucketId: "set_videos", $id: id, $permissions: videoPermissions({ athleteId: "someone_else" }) });
+    }
+    appwrite.files.set("set_videos/zz_orphan", { bucketId: "set_videos", $id: "zz_orphan", $permissions: videoPermissions({ athleteId: ME }) });
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  const orphanReadable = () => readableBy(appwrite.files.get("set_videos/zz_orphan") as never, COACH);
+  const syncPost = (body?: unknown) => sync.POST(routeRequest("/api/consent/sync", { jwt: `jwt-${ME}`, ...(body === undefined ? {} : { body }) }));
+
+  it("the sync route answers incomplete, with a cursor, while the orphan clip is still coach-readable", async () => {
+    const answer = await (await syncPost()).json();
+    expect(answer.status).toBe("ok");
+    expect(answer.sync).toMatchObject({ direction: "withhold", complete: false, filesLimited: true });
+    expect(answer.sync.cursor).toMatchObject({ direction: "withhold" });
+    expect(orphanReadable()).toBe(true);
+  });
+
+  it("the cursor it returned carries the next request past the ceiling, and that one is complete", async () => {
+    const first = await (await syncPost()).json();
+    const second = await (await syncPost({ cursor: first.sync.cursor })).json();
+    expect(second.sync).toEqual({ direction: "withhold", complete: true });
+    expect(orphanReadable()).toBe(false);
+  });
+
+  it("a malformed cursor is ignored, not an error", async () => {
+    const answer = await (await syncPost({ cursor: { direction: "withhold", buckets: { set_videos: "../x" } } })).json();
+    expect(answer.sync.complete).toBe(false);
+  });
+
+  it("the consent change's own sync answers incomplete too, and never as complete", async () => {
+    const res = await consent.POST(routeRequest("/api/consent", { jwt: `jwt-${ME}`, body: withdraw(false) }));
+    const body = await res.json();
+    expect(body.sync).toMatchObject({ direction: "withhold", complete: false, filesLimited: true });
+  });
+
+  it("delete-held does not say it is done while a withheld clip past the ceiling is still there", async () => {
+    const post = (cursor?: unknown) =>
+      deleteHeld.POST(routeRequest("/api/consent/delete-held", { jwt: `jwt-${ME}`, ...(cursor === undefined ? {} : { body: { cursor } }) }));
+    let answer = await (await post()).json();
+    expect(answer.complete).toBe(false);
+    expect(appwrite.files.has("set_videos/zz_orphan")).toBe(true);
+    let passes = 0;
+    while (!answer.complete && passes < 6) {
+      answer = await (await post(answer.cursor)).json();
+      passes += 1;
+    }
+    expect(answer).toMatchObject({ status: "ok", complete: true });
+    expect(appwrite.files.has("set_videos/zz_orphan")).toBe(false);
+    expect(appwrite.tables.bodyweight_entries).toHaveLength(0);
+  });
+});

@@ -5,7 +5,7 @@ import { createServerClient } from "@/appwrite/server-client";
 // By path, not through the barrel: these modules construct the server SDK.
 import { REQUEST_SYNC, noteFilesLimited, summaryOf } from "@/appwrite/documents/consent-admin";
 import { adminHealthSyncStore } from "@/appwrite/documents/health-sync-admin";
-import { syncHealthVisibility } from "@/appwrite/documents/health-sync";
+import { parseFileScanCursor, syncHealthVisibility } from "@/appwrite/documents/health-sync";
 import { createRateLimiter } from "@/lib/auth/rate-limit";
 import { consentFlowOn } from "@/lib/legal/flag";
 import { callerFrom } from "../../push/caller";
@@ -14,7 +14,7 @@ import { callerFrom } from "../../push/caller";
  * Finishes (or re-checks) the health sync for the signed-in user
  * (docs/health-consent-gate.md).
  *
- *   POST  (no body)  ->  { status: "ok", sync: { direction, complete } }
+ *   POST  { cursor? }  ->  { status: "ok", sync: { direction, complete, filesLimited?, cursor? } }
  *
  * Why it exists. Changing the health consent through POST /api/consent syncs
  * as far as one request's budget allows. A large account, or a step that
@@ -25,9 +25,15 @@ import { callerFrom } from "../../push/caller";
  * coach's view the first time they open the app with the flag on (the
  * operator script `npm run health:sync` does the same for everyone at once).
  *
- * The user is whoever the JWT says. Nothing in a body is read. The direction
- * is decided by the consent table, never by the caller, so calling this
- * cannot make anything visible that the latest consent row does not allow.
+ * The user is whoever the JWT says. The only thing read from a body is an
+ * optional `cursor`, the file-scan position a previous answer returned: a
+ * scan the per-request ceiling stopped answers `complete: false` with the
+ * cursor, and the browser sends it back so the next request carries on
+ * instead of walking the same first files (round-4 N1). A cursor decides only
+ * where the walk starts; it is validated, and ownership is checked on every
+ * file. The direction is decided by the consent table, never by the caller,
+ * so calling this cannot make anything visible that the latest consent row
+ * does not allow.
  *
  * 404 while NEXT_PUBLIC_CONSENT_FLOW is off, every method, so with the flag
  * unset this path answers as it did before it existed.
@@ -78,7 +84,8 @@ export async function POST(request: Request) {
   const config = serverAppwriteConfig();
   try {
     const store = adminHealthSyncStore(createServerClient(config), config, { newId: () => ID.unique(), now: () => new Date() });
-    const result = await syncHealthVisibility(store, callerId, REQUEST_SYNC);
+    const body = (await request.json().catch(() => null)) as { cursor?: unknown } | null;
+    const result = await syncHealthVisibility(store, callerId, { ...REQUEST_SYNC, fileCursor: parseFileScanCursor(body?.cursor) });
     noteFilesLimited("sync", result);
     // Holds left because their row now carries a different value, or is not the
     // athlete's: nothing is overwritten, so a person has to look. Logged, and

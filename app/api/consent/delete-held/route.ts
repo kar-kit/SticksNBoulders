@@ -6,7 +6,7 @@ import { createServerClient } from "@/appwrite/server-client";
 import { REQUEST_SYNC, noteFilesLimited } from "@/appwrite/documents/consent-admin";
 import { adminHealthSyncStore } from "@/appwrite/documents/health-sync-admin";
 import { pruneHeldHealth } from "@/appwrite/documents/health-prune";
-import { syncHealthVisibility } from "@/appwrite/documents/health-sync";
+import { parseFileScanCursor, syncHealthVisibility, type FileScanCursor } from "@/appwrite/documents/health-sync";
 import { createRateLimiter } from "@/lib/auth/rate-limit";
 import { consentFlowOn } from "@/lib/legal/flag";
 import { callerFrom } from "../../push/caller";
@@ -14,7 +14,7 @@ import { callerFrom } from "../../push/caller";
 /**
  * "Delete what's held now" (docs/health-consent-gate.md, the hold limit).
  *
- *   POST  (no body)  ->  { status: "ok", complete, removed }   |   409 { error: "consent-held" }
+ *   POST  { cursor? }  ->  { status: "ok", complete, removed, cursor? }   |   409 { error: "consent-held" }
  *
  * Permanently deletes the signed-in athlete's held bodyweight, notes, sick-day
  * notes, replies and clips without waiting for the 90 days. Only while they do
@@ -28,7 +28,12 @@ import { callerFrom } from "../../push/caller";
  * answered "done" without that, the athlete would be told their data was gone
  * while the coach could still read it. The user is whoever the JWT says, and nothing in a body is
  * read. One request deletes up to REQUEST_SYNC.budget items; the browser calls again
- * while `complete` is false.
+ * while `complete` is false. A file scan the per-request ceiling stopped is
+ * not complete either: the answer carries a `cursor` (the withhold pass's, or
+ * the delete pass's) and the browser sends it back, so each call carries on
+ * rather than walking the same first files again. A call that carries a
+ * delete cursor skips the withhold pass's file scan (it finished earlier in
+ * the same run, and the delete only touches what is withheld).
  *
  * 404 while NEXT_PUBLIC_CONSENT_FLOW is off, every method, as the sync route.
  */
@@ -72,21 +77,27 @@ export async function POST(request: Request) {
   const config = serverAppwriteConfig();
   try {
     const store = adminHealthSyncStore(createServerClient(config), config, { newId: () => ID.unique(), now: () => new Date() });
-    const sync = await syncHealthVisibility(store, callerId, REQUEST_SYNC);
+    const body = (await request.json().catch(() => null)) as { cursor?: unknown } | null;
+    const cursor = parseFileScanCursor(body?.cursor);
+    const deleting = cursor?.direction === "prune";
+    // An empty withhold cursor means "every bucket already read": the rows are
+    // still checked, the file scan is not repeated.
+    const withholdFrom: FileScanCursor | null = deleting ? { direction: "withhold", buckets: {} } : cursor;
+    const sync = await syncHealthVisibility(store, callerId, { ...REQUEST_SYNC, fileCursor: withholdFrom });
     noteFilesLimited("delete-held sync", sync);
     if (sync.consentHeld) return NextResponse.json({ error: "consent-held" }, { status: 409, headers: NO_STORE });
     if (!sync.complete) {
       // Not everything is withheld yet: delete nothing, and say there is more to do.
       console.info(`[consent] athlete asked to delete held health data; withholding first, not finished (${sync.failures} failure(s))`);
-      return NextResponse.json({ status: "ok", complete: false, removed: false }, { headers: NO_STORE });
+      return NextResponse.json({ status: "ok", complete: false, removed: false, ...(sync.fileCursor ? { cursor: sync.fileCursor } : {}) }, { headers: NO_STORE });
     }
-    const result = await pruneHeldHealth(store, callerId, { now: new Date(), force: true, budget: REQUEST_SYNC.budget, maxFilePages: REQUEST_SYNC.maxFilePages });
+    const result = await pruneHeldHealth(store, callerId, { now: new Date(), force: true, budget: REQUEST_SYNC.budget, maxFilePages: REQUEST_SYNC.maxFilePages, fileCursor: deleting ? cursor : null });
     noteFilesLimited("delete-held", result);
     if (result.refused === "consent-held") return NextResponse.json({ error: "consent-held" }, { status: 409, headers: NO_STORE });
     // Counts go to the log; the browser is told only whether anything went.
     console.info(`[consent] athlete deleted held health data: ${result.holds} hold(s), ${result.bodyweight} weigh-in(s), ${result.comments} reply(ies), ${result.files} file(s)${result.complete ? "" : " (not finished)"}`);
     const removed = result.holds + result.bodyweight + result.comments + result.files > 0;
-    return NextResponse.json({ status: "ok", complete: result.complete, removed }, { headers: NO_STORE });
+    return NextResponse.json({ status: "ok", complete: result.complete, removed, ...(result.fileCursor ? { cursor: result.fileCursor } : {}) }, { headers: NO_STORE });
   } catch (error) {
     console.error("[consent] deleting held health data failed", error);
     return NextResponse.json({ error: "failed" }, { status: 500 });

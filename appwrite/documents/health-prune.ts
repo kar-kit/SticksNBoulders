@@ -1,7 +1,7 @@
 import { healthAllowed, HEALTH_BUCKETS, isHealthRow } from "@/lib/legal/health-gate";
 import { circleCanRead } from "./policy";
 import { athleteOfFile } from "./health-verdict";
-import { FILE_PAGE, FileScanCap, heldFileRefs, ownedFile, type HealthSyncStore } from "./health-sync";
+import { FILE_PAGE, FileScan, heldFileRefs, ownedFile, walkFiles, type FileScanCursor, type HealthSyncStore } from "./health-sync";
 import { deleteHealthHold } from "./health-write";
 import type { Row } from "./provenance";
 
@@ -69,10 +69,13 @@ export interface HealthPruneOptions {
   /**
    * List calls the bucket scans may spend in this call (`REQUEST_FILE_PAGES`
    * for the athlete's own request). Unset, which is the operator's run, the
-   * scan walks every bucket. Past the ceiling the scan stops and the result
-   * says `filesLimited`; the timer's run covers the rest.
+   * scan walks every bucket. Past the ceiling the scan stops, the result says
+   * `filesLimited` and is not `complete`, and `fileCursor` says where the next
+   * call carries on (pass it back as `fileCursor`).
    */
   maxFilePages?: number;
+  /** Where an earlier, ceiling-limited call stopped. Ignored unless it was written by a prune. */
+  fileCursor?: FileScanCursor | null;
 }
 
 export interface HealthPruneResult {
@@ -102,8 +105,10 @@ export interface HealthPruneResult {
   failures: number;
   /** Nothing left to do. False when the budget ran out, something failed, or the consent came back. */
   complete: boolean;
-  /** The bucket scan stopped at `maxFilePages`: files beyond it were not looked at. */
+  /** The bucket scan stopped at `maxFilePages`: files beyond it were not looked at yet, so `complete` is false. */
   filesLimited: boolean;
+  /** Buckets still to scan and where, for the next call; null when every bucket was read to its end. */
+  fileCursor: FileScanCursor | null;
 }
 
 const str = (row: Row, key: string): string => (typeof row[key] === "string" ? (row[key] as string) : "");
@@ -165,7 +170,7 @@ export async function pruneHeldHealth(store: HealthPruneStore, athleteId: string
   if (!athleteId) throw new Error("pruneHeldHealth: athleteId is required");
   const out: HealthPruneResult = {
     athleteId, refused: null, due: false, dueAt: null, kept: false, keptItems: 0, oldestKeptAt: null,
-    holds: 0, bodyweight: 0, comments: 0, files: 0, failures: 0, complete: false, filesLimited: false,
+    holds: 0, bodyweight: 0, comments: 0, files: 0, failures: 0, complete: false, filesLimited: false, fileCursor: null,
   };
   const state = await store.consentState(athleteId);
   if (healthAllowed(state)) return { ...out, refused: "consent-held", complete: true };
@@ -204,8 +209,15 @@ export async function pruneHeldHealth(store: HealthPruneStore, athleteId: string
   };
   const dry = Boolean(options.dryRun);
   const stillWithdrawn = async () => !healthAllowed(await store.consentState(athleteId));
-  const cap = new FileScanCap(options.maxFilePages);
-  const finish = (complete: boolean): HealthPruneResult => ({ ...out, filesLimited: cap.limited, complete: complete && out.failures === 0 });
+  const scan = new FileScan(options.maxFilePages, "prune", options.fileCursor);
+  // A walk the ceiling stopped is not complete: a withheld file may still be
+  // there, so nothing may say "deleted" (round-4 N1).
+  const finish = (complete: boolean): HealthPruneResult => ({
+    ...out,
+    filesLimited: scan.limited,
+    fileCursor: scan.cursor(),
+    complete: complete && out.failures === 0 && scan.finished,
+  });
 
   // A dry run deletes nothing, so what a hold's files would take is remembered
   // here and not counted again by the files pass: the plan agrees with the run.
@@ -297,23 +309,21 @@ export async function pruneHeldHealth(store: HealthPruneStore, athleteId: string
   // when due by the withdrawal): a clip and a poster that a hold named were
   // removed with it; this is what nothing named. The cursor is the last file
   // that is still there, owned or not.
-  for (const bucketId of HEALTH_BUCKETS) {
-    for (let cursor: string | null = null; ; ) {
-      if (!cap.take()) return finish(true);
-      const page = await store.filesPage(bucketId, cursor, FILE_PAGE);
-      for (const file of page) {
-        const mine = athleteOfFile(file.$permissions) === athleteId && !planned.has(`${bucketId}/${file.$id}`);
-        if (!mine || !eligible(!circleCanRead(athleteId, file.$permissions))) {
-          cursor = file.$id;
-          continue;
-        }
-        if (!spend()) return finish(false);
-        const result = await removeFile(bucketId, file.$id);
-        if (result.counted) out.files += 1;
-        if (!result.ok || dry) cursor = file.$id;
+  const walked = await walkFiles(store, scan, async (bucketId, page, after) => {
+    let cursor = after;
+    for (const file of page) {
+      const mine = athleteOfFile(file.$permissions) === athleteId && !planned.has(`${bucketId}/${file.$id}`);
+      if (!mine || !eligible(!circleCanRead(athleteId, file.$permissions))) {
+        cursor = file.$id;
+        continue;
       }
-      if (page.length < FILE_PAGE) break;
+      if (!spend()) return "stop";
+      const result = await removeFile(bucketId, file.$id);
+      if (result.counted) out.files += 1;
+      if (!result.ok || dry) cursor = file.$id;
     }
-  }
+    return cursor;
+  });
+  if (!walked) return finish(false);
   return finish(true);
 }

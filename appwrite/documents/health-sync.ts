@@ -89,18 +89,101 @@ export const FILE_PAGE = 100;
  * operator scripts that is right and unbounded (`maxFilePages` unset). For a
  * request the athlete can repeat, it is a cost they set, so the routes pass
  * `REQUEST_FILE_PAGES`: when the scan stops at the cap the result says so
- * (`filesLimited`) and the route logs it, and `npm run health:sync`, which has
- * no cap, is what covers the rest.
+ * (`filesLimited`), is NOT complete, and carries a `fileCursor` the browser
+ * hands back so the next request carries on from there (round-4 N1). The cap
+ * is shared by the three buckets, read round-robin, so none starves another.
  */
 export const REQUEST_FILE_PAGES = 30;
 
-export class FileScanCap {
+export type HealthBucket = (typeof HEALTH_BUCKETS)[number];
+
+/**
+ * Where a ceiling-limited file scan stopped, so the next request carries on
+ * from there instead of walking the same first files again (round-4 N1).
+ * `buckets` lists the buckets still to scan, each with the file id to resume
+ * after ("" = from the start); a bucket that is not listed is finished.
+ * `direction` says what the scan was doing, and a cursor for a different
+ * direction is ignored (the consent moved between the two requests).
+ *
+ * The browser hands it back, so it is the caller's to forge. That is harmless:
+ * a cursor only decides where the walk starts, ownership is still checked on
+ * every file, and skipping files only leaves the caller's own unscanned.
+ */
+export interface FileScanCursor {
+  direction: SyncDirection | "prune";
+  buckets: Partial<Record<HealthBucket, string>>;
+}
+
+const FILE_ID_SHAPE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,35}$/;
+
+/** A cursor from a request body, or null when it is absent or not the shape this module writes. */
+export function parseFileScanCursor(input: unknown): FileScanCursor | null {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) return null;
+  const { direction, buckets } = input as { direction?: unknown; buckets?: unknown };
+  if (direction !== "withhold" && direction !== "restore" && direction !== "prune") return null;
+  if (typeof buckets !== "object" || buckets === null || Array.isArray(buckets)) return null;
+  const out: FileScanCursor["buckets"] = {};
+  for (const bucketId of HEALTH_BUCKETS) {
+    const after = (buckets as Record<string, unknown>)[bucketId];
+    if (after === undefined) continue;
+    if (typeof after !== "string" || (after !== "" && !FILE_ID_SHAPE.test(after))) return null;
+    out[bucketId] = after;
+  }
+  return { direction, buckets: out };
+}
+
+type ScanDirection = FileScanCursor["direction"];
+type ListedFile = { $id: string; $permissions: string[]; $updatedAt?: string };
+
+/**
+ * One call's walk over the three health buckets: how many list calls it may
+ * still spend, which buckets are left and where each stands. The buckets are
+ * read round-robin, one list call each per turn, so a bucket that is empty or
+ * short finishes at once and a big one cannot starve the others of the
+ * ceiling (a set_videos of 3,000 clips used to use all of it, and a poster or
+ * a proxy was never looked at).
+ */
+export class FileScan {
+  /** The ceiling stopped the walk before every bucket was read to its end. */
   limited = false;
   private left: number;
-  constructor(max?: number) {
+  private direction: ScanDirection;
+  private todo = new Map<HealthBucket, string>();
+  private resumed = new Map<HealthBucket, string>();
+  constructor(max: number | undefined, direction: ScanDirection, resume?: FileScanCursor | null) {
     this.left = max === undefined ? Number.POSITIVE_INFINITY : Math.max(0, max);
+    this.direction = direction;
+    this.begin(direction, resume);
   }
-  /** Spends one list call. False, once, when the ceiling is reached; the scan stops there. */
+  /** Starts the walk again for `direction` (the ceiling already spent stays spent), from `resume` when it is for that direction. */
+  begin(direction: ScanDirection, resume?: FileScanCursor | null): void {
+    this.direction = direction;
+    this.limited = false;
+    this.todo.clear();
+    this.resumed.clear();
+    const usable = resume && resume.direction === direction ? resume : null;
+    for (const bucketId of HEALTH_BUCKETS) {
+      const at = usable?.buckets[bucketId];
+      if (usable === null) this.todo.set(bucketId, "");
+      else if (at !== undefined) {
+        this.todo.set(bucketId, at);
+        if (at) this.resumed.set(bucketId, at);
+      }
+    }
+  }
+  /** The buckets still to read, in bucket order. */
+  pending(): HealthBucket[] {
+    return HEALTH_BUCKETS.filter((bucketId) => this.todo.has(bucketId));
+  }
+  /** Every bucket was read to its end. */
+  get finished(): boolean {
+    return this.todo.size === 0;
+  }
+  /** The file id the next list call for this bucket starts after. */
+  after(bucketId: HealthBucket): string | null {
+    return this.todo.get(bucketId) || null;
+  }
+  /** Spends one list call. False, and `limited`, when the ceiling is reached; the walk stops there. */
   take(): boolean {
     if (this.left <= 0) {
       this.limited = true;
@@ -109,6 +192,60 @@ export class FileScanCap {
     this.left -= 1;
     return true;
   }
+  advance(bucketId: HealthBucket, after: string | null): void {
+    this.todo.set(bucketId, after ?? "");
+  }
+  done(bucketId: HealthBucket): void {
+    this.todo.delete(bucketId);
+  }
+  /**
+   * A page of the bucket. A cursor carried over from an earlier request may
+   * name a file that has since been deleted, which the list refuses: that
+   * bucket is read again from its start rather than failing the whole call.
+   */
+  async page(store: Pick<HealthSyncStore, "filesPage">, bucketId: HealthBucket, after: string | null): Promise<ListedFile[]> {
+    if (after !== null && this.resumed.get(bucketId) === after) {
+      this.resumed.delete(bucketId);
+      try {
+        return await store.filesPage(bucketId, after, FILE_PAGE);
+      } catch {
+        this.todo.set(bucketId, "");
+        return store.filesPage(bucketId, null, FILE_PAGE);
+      }
+    }
+    return store.filesPage(bucketId, after, FILE_PAGE);
+  }
+  /** Where to carry on, or null when every bucket is done. */
+  cursor(): FileScanCursor | null {
+    if (this.todo.size === 0) return null;
+    return { direction: this.direction, buckets: Object.fromEntries(this.todo) as FileScanCursor["buckets"] };
+  }
+}
+
+/**
+ * Reads the pending buckets round-robin, one list call per bucket per turn,
+ * handing each page to `visit`, which returns the cursor for the bucket's
+ * next page (its last file id, or for the prune the last file still there) or
+ * "stop" to end the walk (the row budget ran out). False when stopped. A
+ * ceiling stop is not "stop": it leaves `scan.limited` set and the buckets
+ * pending, and `scan.cursor()` says where to carry on.
+ */
+export async function walkFiles(
+  store: Pick<HealthSyncStore, "filesPage">,
+  scan: FileScan,
+  visit: (bucketId: HealthBucket, page: ListedFile[], after: string | null) => Promise<string | null | "stop">,
+): Promise<boolean> {
+  while (!scan.finished) {
+    for (const bucketId of scan.pending()) {
+      if (!scan.take()) return true;
+      const page = await scan.page(store, bucketId, scan.after(bucketId));
+      const next = await visit(bucketId, page, scan.after(bucketId));
+      if (next === "stop") return false;
+      if (page.length < FILE_PAGE) scan.done(bucketId);
+      else scan.advance(bucketId, next);
+    }
+  }
+  return true;
 }
 
 /**
@@ -190,10 +327,13 @@ export interface HealthSyncResult {
   complete: boolean;
   /**
    * The bucket scan stopped at its ceiling (`maxFilePages`), so files beyond it
-   * were not looked at. Rows, holds and the files they name were. Only a
-   * request sets a ceiling; `npm run health:sync` covers the rest.
+   * were not looked at yet. Rows, holds and the files they name were. Only a
+   * request sets a ceiling. The result is then not `complete`, and
+   * `fileCursor` says where the next call carries on.
    */
   filesLimited: boolean;
+  /** Buckets still to scan and where, for the next call (`options.fileCursor`); null when every bucket was read to its end. */
+  fileCursor: FileScanCursor | null;
 }
 
 const str = (row: Row, key: string): string => (typeof row[key] === "string" ? (row[key] as string) : "");
@@ -380,7 +520,7 @@ export async function withholdOne(
   }
 }
 
-async function withhold(store: HealthSyncStore, athleteId: string, budget: Budget, c: SyncCounters, cap: FileScanCap): Promise<boolean> {
+async function withhold(store: HealthSyncStore, athleteId: string, budget: Budget, c: SyncCounters, scan: FileScan): Promise<boolean> {
   // 1. Weigh-ins: the whole row is health data, so the stamp is what changes.
   for (let after: string | null = null; ; ) {
     const page: Row[] = await store.bodyweightPage(athleteId, after, PAGE);
@@ -438,24 +578,18 @@ async function withhold(store: HealthSyncStore, athleteId: string, budget: Budge
   // read, whether or not a row points at it: a clip uploaded and never
   // attached, a poster left by an upload that stopped. A file stamped to the
   // athlete alone is already withheld.
-  for (const bucketId of HEALTH_BUCKETS) {
-    for (let after: string | null = null; ; ) {
-      if (!cap.take()) return true;
-      const page = await store.filesPage(bucketId, after, FILE_PAGE);
-      for (const file of page) {
-        if (athleteOfFile(file.$permissions) !== athleteId || !circleCanRead(athleteId, file.$permissions)) continue;
-        if (!budget.spend()) return false;
-        try {
-          if ((await store.setFilePermissions(bucketId, file.$id, withheldVideoPermissions({ athleteId }))) === "ok") c.files += 1;
-        } catch {
-          c.failures += 1;
-        }
+  return walkFiles(store, scan, async (bucketId, page) => {
+    for (const file of page) {
+      if (athleteOfFile(file.$permissions) !== athleteId || !circleCanRead(athleteId, file.$permissions)) continue;
+      if (!budget.spend()) return "stop";
+      try {
+        if ((await store.setFilePermissions(bucketId, file.$id, withheldVideoPermissions({ athleteId }))) === "ok") c.files += 1;
+      } catch {
+        c.failures += 1;
       }
-      if (page.length < FILE_PAGE) break;
-      after = page[page.length - 1].$id;
     }
-  }
-  return true;
+    return page.length > 0 ? page[page.length - 1].$id : null;
+  });
 }
 
 const NOTE_MAX = { sets: SET_NOTES_MAX, sessions: SESSION_NOTES_MAX, sick_days: SICK_NOTE_MAX } as const;
@@ -480,7 +614,7 @@ export function hasNote(existing: string, note: string): boolean {
   return have === want || have.split("\n\n").some((part) => part.trim() === want);
 }
 
-async function restore(store: HealthSyncStore, athleteId: string, budget: Budget, c: SyncCounters, cap: FileScanCap): Promise<boolean> {
+async function restore(store: HealthSyncStore, athleteId: string, budget: Budget, c: SyncCounters, scan: FileScan): Promise<boolean> {
   // 1. Weigh-ins get the circle's read back.
   for (let after: string | null = null; ; ) {
     const page: Row[] = await store.bodyweightPage(athleteId, after, PAGE);
@@ -543,24 +677,18 @@ async function restore(store: HealthSyncStore, athleteId: string, budget: Budget
   // pass. A clip uploaded and never attached, or a poster nothing points at,
   // was withheld by that pass and has no hold to bring it back, so without
   // this it stays hidden from the coach for good after a re-grant.
-  for (const bucketId of HEALTH_BUCKETS) {
-    for (let after: string | null = null; ; ) {
-      if (!cap.take()) return true;
-      const page = await store.filesPage(bucketId, after, FILE_PAGE);
-      for (const file of page) {
-        if (athleteOfFile(file.$permissions) !== athleteId || circleCanRead(athleteId, file.$permissions)) continue;
-        if (!budget.spend()) return false;
-        try {
-          if ((await store.setFilePermissions(bucketId, file.$id, videoPermissions({ athleteId }))) === "ok") c.files += 1;
-        } catch {
-          c.failures += 1;
-        }
+  return walkFiles(store, scan, async (bucketId, page) => {
+    for (const file of page) {
+      if (athleteOfFile(file.$permissions) !== athleteId || circleCanRead(athleteId, file.$permissions)) continue;
+      if (!budget.spend()) return "stop";
+      try {
+        if ((await store.setFilePermissions(bucketId, file.$id, videoPermissions({ athleteId }))) === "ok") c.files += 1;
+      } catch {
+        c.failures += 1;
       }
-      if (page.length < FILE_PAGE) break;
-      after = page[page.length - 1].$id;
     }
-  }
-  return true;
+    return page.length > 0 ? page[page.length - 1].$id : null;
+  });
 }
 
 /** One hold back onto its row. True when the hold is gone, false when it is left. */
@@ -645,23 +773,26 @@ async function restoreOne(store: HealthSyncStore, athleteId: string, hold: Row, 
 export async function syncHealthVisibility(
   store: HealthSyncStore,
   athleteId: string,
-  options: { budget?: number; maxFilePages?: number } = {},
+  options: { budget?: number; maxFilePages?: number; fileCursor?: FileScanCursor | null } = {},
 ): Promise<HealthSyncResult> {
   if (!athleteId) throw new Error("syncHealthVisibility: athleteId is required");
   const budget = new Budget(options.budget ?? 200);
   const c: SyncCounters = newCounters();
-  // One ceiling for the whole call, the second direction included.
-  const cap = new FileScanCap(options.maxFilePages);
+  const directionOf = (held: boolean): SyncDirection => (held ? "restore" : "withhold");
 
   let consentHeld = healthAllowed(await store.consentState(athleteId));
-  let done = consentHeld ? await restore(store, athleteId, budget, c, cap) : await withhold(store, athleteId, budget, c, cap);
+  // One ceiling for the whole call, the second direction included. A cursor
+  // from an earlier request is used only for the direction it was written for.
+  const scan = new FileScan(options.maxFilePages, directionOf(consentHeld), options.fileCursor);
+  let done = consentHeld ? await restore(store, athleteId, budget, c, scan) : await withhold(store, athleteId, budget, c, scan);
 
   // Consent may have moved while this ran (withdraw then re-grant within the
   // work). Follow the latest word once, rather than leave the opposite state.
   const after = healthAllowed(await store.consentState(athleteId));
   if (after !== consentHeld) {
     consentHeld = after;
-    done = consentHeld ? await restore(store, athleteId, budget, c, cap) : await withhold(store, athleteId, budget, c, cap);
+    scan.begin(directionOf(consentHeld), null);
+    done = consentHeld ? await restore(store, athleteId, budget, c, scan) : await withhold(store, athleteId, budget, c, scan);
   }
 
   return {
@@ -669,8 +800,11 @@ export async function syncHealthVisibility(
     direction: consentHeld ? "restore" : "withhold",
     consentHeld,
     ...c,
-    complete: done && c.failures === 0 && !budget.spent,
-    filesLimited: cap.limited,
+    // A scan the ceiling stopped is not complete: files past it were not
+    // looked at, so nothing may call this athlete clean (round-4 N1).
+    complete: done && c.failures === 0 && !budget.spent && scan.finished,
+    filesLimited: scan.limited,
+    fileCursor: scan.cursor(),
   };
 }
 

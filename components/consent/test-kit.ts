@@ -38,7 +38,10 @@ interface ConsentServer {
    * is used once, in order, by POST /api/consent (when health changes) and
    * POST /api/consent/sync; the last repeats.
    */
-  syncScript: Array<{ direction: "withhold" | "restore"; complete: boolean } | "fail"> | null;
+  syncScript: Array<{ direction: "withhold" | "restore"; complete: boolean; filesLimited?: boolean; cursor?: unknown } | "fail"> | null;
+  /** Bodies POSTed to /api/consent/sync and /api/consent/delete-held (undefined when none was sent). */
+  syncBodies: unknown[];
+  deleteBodies: unknown[];
   /** Calls to POST /api/consent/sync. */
   syncCalls: number;
   /** Rows the athlete's browser wrote (B1's gate wraps these). */
@@ -59,7 +62,7 @@ interface ConsentServer {
    * B1: what POST /api/consent/delete-held answers, each used once in order,
    * the last repeating. "held" is the 409 for a consent that is held.
    */
-  deleteScript: Array<{ complete: boolean; removed: boolean } | "held" | "fail"> | null;
+  deleteScript: Array<{ complete: boolean; removed: boolean; cursor?: unknown } | "held" | "fail"> | null;
   /** Calls to POST /api/consent/delete-held. */
   deleteCalls: number;
 }
@@ -83,6 +86,8 @@ export const consentServer: ConsentServer = (holder.__snbConsentServer ??= {
   clock: Date.parse("2026-11-28T09:00:00.000Z"),
   syncScript: null as ConsentServer["syncScript"],
   syncCalls: 0,
+  syncBodies: [] as unknown[],
+  deleteBodies: [] as unknown[],
   rowWrites: [] as ConsentServer["rowWrites"],
   rowStore: {} as ConsentServer["rowStore"],
   getRowFails: null as number | null,
@@ -104,6 +109,8 @@ export function resetConsentServer(): void {
   consentServer.clock = Date.parse("2026-11-28T09:00:00.000Z");
   consentServer.syncScript = null;
   consentServer.syncCalls = 0;
+  consentServer.syncBodies = [];
+  consentServer.deleteBodies = [];
   consentServer.rowWrites = [];
   consentServer.rowStore = {};
   consentServer.getRowFails = null;
@@ -214,12 +221,14 @@ export const fakeFetch = async (url: string, init?: RequestInit): Promise<Respon
   if (!consentServer.reachable) unreachable();
   if (url === "/api/consent/sync" && init?.method === "POST") {
     consentServer.syncCalls += 1;
+    consentServer.syncBodies.push(init.body ? JSON.parse(String(init.body)) : undefined);
     const step = nextSync();
     if (step === "fail" || step === null) return new Response(JSON.stringify({ error: "failed" }), { status: 500 });
     return new Response(JSON.stringify({ status: "ok", sync: step }), { status: 200 });
   }
   if (url === "/api/consent/delete-held" && init?.method === "POST") {
     consentServer.deleteCalls += 1;
+    consentServer.deleteBodies.push(init.body ? JSON.parse(String(init.body)) : undefined);
     const step = nextDelete();
     if (step === "fail") return new Response(JSON.stringify({ error: "failed" }), { status: 500 });
     if (step === "held") return new Response(JSON.stringify({ error: "consent-held" }), { status: 409 });

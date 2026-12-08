@@ -73,7 +73,7 @@ export default function PrivacySettings({ userId }: { userId: string }) {
       ]);
       // The consent is recorded. Whether the coach's view has caught up is a
       // second question, answered by the server's sync.
-      const finished = sync ? sync.complete || (await finishHealthSync(10, userId)) : true;
+      const finished = sync ? sync.complete || (await finishHealthSync(10, userId, undefined, sync.cursor)) : true;
       if (turningOn) void replayParkedHealth(userId).catch(() => {});
       setEffect(finished ? (turningOn ? HEALTH_SWITCH_COPY.doneOn : HEALTH_SWITCH_COPY.doneOff) : HEALTH_SWITCH_COPY.incomplete);
     } catch {
