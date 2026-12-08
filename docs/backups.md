@@ -324,12 +324,18 @@ Restoring from the second copy works the same way: pass the dump directory
 there, with `files/` beside it.
 
 **Before any restore, switch the health gate off in the Functions; after it, switch it back on.**
-`appwrite:restore` creates every row again, so the validate-row Function hears a create
-event for each one, and the restored rows get a new `$createdAt` (the restore does not
-carry the original). With `HEALTH_CONSENT_GATE=on` it would judge every restored
-weigh-in and athlete reply as created today, for an account that has withdrawn or never
-agreed, and delete it. The Function's creation-time rule protects a row that arrives
-late, not one the restore stamps as new. So:
+`appwrite:restore` creates every row and file again, so the validate-row Function hears a create
+event for each one. The restore now sends each row's dumped `$createdAt` and `$updatedAt` with it
+(`scripts/backup-driver.ts`, `putRow`; the SDK's types accept them on a server key) so a restored
+weigh-in is not "created today". [Unverified] that Appwrite 1.9.6 honours them on create: nothing
+here has been run against an instance, so do not rely on it. Files cannot carry a creation date at
+all. With `HEALTH_CONSENT_GATE=on` the Function would judge every restored file, and every row whose
+date was not honoured, as created today for an athlete who has withdrawn, and delete it (a withdrawn
+athlete's withheld weigh-ins, replies and clips; an account that never answered is only withheld,
+never deleted, since round 3). So `appwrite:restore --yes` **refuses to run** while the
+validate-row Function's `HEALTH_CONSENT_GATE` variable is `on`, or cannot be read, unless
+`SNB_RESTORE_WITH_GATE_ON=yes` is set in the shell (`appwrite/backup/restore-gate.ts`; the plan
+prints the gate's state and writes nothing either way). So:
 
 ```bash
 HEALTH_CONSENT_GATE=off npm run appwrite:functions     # before the restore: the gate does nothing
@@ -338,10 +344,10 @@ npm run health:sync -- --yes                           # hides what must be hidd
 HEALTH_CONSENT_GATE=on npm run appwrite:functions      # only after the sync has finished
 ```
 
-Skipping the first line is the one way a restore deletes health data on its own. [Fact:
-`appwrite/documents/health-gate-fn.ts`, `enforceRow`; unit-tested in
-`health-gate-fn.test.ts` ("an account restored while the gate is on").] Skip the first and
-last lines when the gate was never on.
+Skipping the first line used to be the one way a restore deleted health data on its own; the
+script now stops you. [Fact: `appwrite/backup/restore-gate.test.ts`; the Function's own rule is
+unit-tested in `health-gate-fn.test.ts` ("an account restored while the gate is on").] Skip the
+first and last lines when the gate was never on.
 
 **After any restore, run `npm run health:sync -- --yes`.** A restore puts back
 rows exactly as the dump held them. If an athlete withdrew their health consent

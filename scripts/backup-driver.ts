@@ -484,7 +484,17 @@ export function appwriteTarget(
           databaseId: options.databaseId,
           tableId,
           rowId: row.$id,
-          data: row.data,
+          // The dump's own dates, so a restored row is not "created today" to
+          // anything that judges by age (the health gate's creation-time rule,
+          // docs/backups.md). A server key may set `$createdAt` and
+          // `$updatedAt` on create (the SDK's types accept them); [Unverified]
+          // that Appwrite 1.9.6 honours them, which is why the restore script
+          // also refuses to run with the gate on.
+          data: {
+            ...row.data,
+            ...(row.$createdAt ? { $createdAt: row.$createdAt } : {}),
+            ...(row.$updatedAt ? { $updatedAt: row.$updatedAt } : {}),
+          },
           permissions: row.$permissions,
         }),
       );

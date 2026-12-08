@@ -253,6 +253,20 @@ describe("appwriteTarget (restore)", () => {
     });
   });
 
+  it("putRow sends the dump's own dates, so a restored row is not created today (round-2 finding 5)", async () => {
+    const { db, target } = fakes();
+    await target.putRow("bodyweight_entries", {
+      $id: "w1",
+      $permissions: [],
+      $createdAt: "2026-09-01T08:00:00.000Z",
+      $updatedAt: "2026-09-02T08:00:00.000Z",
+      data: { weight_kg: 80 },
+    });
+    expect(db.createRow).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { weight_kg: 80, $createdAt: "2026-09-01T08:00:00.000Z", $updatedAt: "2026-09-02T08:00:00.000Z" } }),
+    );
+  });
+
   it("counts a 409 as existed, and rethrows anything else rather than calling it existed", async () => {
     const { db, target } = fakes();
     const row = { $id: "r1", $permissions: [], data: {} };
