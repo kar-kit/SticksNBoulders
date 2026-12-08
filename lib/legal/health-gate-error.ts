@@ -9,7 +9,7 @@
 export const HEALTH_CONSENT_REQUIRED = "health-consent-required";
 
 /** What was refused. */
-export type HealthFeature = "bodyweight" | "notes" | "video";
+export type HealthFeature = "bodyweight" | "notes" | "video" | "sick-note" | "replies";
 
 /**
  * Thrown when a write is health data and the athlete does not hold the

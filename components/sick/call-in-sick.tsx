@@ -10,6 +10,11 @@ import { addDays, localDay } from "@/lib/programming/program";
 import { openSpells, sickNow } from "@/lib/sick/sick";
 import { sickRangeLabel } from "@/lib/sick/labels";
 import { useMySick } from "@/lib/sick/use-my-sick";
+import { isClosed, useHealthConsent } from "@/lib/legal/health-gate-client";
+import { HEALTH_GATE_COPY } from "@/lib/legal/health-gate-copy";
+
+/** The consent flow's flag, written out so the bundler folds it (docs/consent.md). */
+const GATE_ON = process.env.NEXT_PUBLIC_CONSENT_FLOW === "on";
 
 /**
  * Call in sick, on Today (F31, docs/call-in-sick.md).
@@ -123,6 +128,11 @@ function CallInForm({
   const [note, setNote] = useState("");
   const [sending, setSending] = useState(false);
   const problem = draftProblem(startsOn, endsOn);
+  // B1: with health information off the note cannot be saved, so there is no
+  // field; the call-in itself still goes through. Constantly open while the
+  // consent flow is off.
+  const health = useHealthConsent();
+  const noteOff = GATE_ON && isClosed(health) ? health.reason : null;
 
   return (
     <section aria-label="Call in sick" className="flex flex-none flex-col gap-4 p-4">
@@ -164,17 +174,26 @@ function CallInForm({
         </div>
       </div>
 
-      <div className="flex flex-col gap-1">
-        <FieldLabel htmlFor="sick-note">Note for your coach (optional)</FieldLabel>
-        <TextField
-          id="sick-note"
-          value={note}
-          maxLength={SICK_NOTE_MAX}
-          onChange={(event) => setNote(event.target.value)}
-          placeholder="Flu, back Thursday"
-          autoComplete="off"
-        />
-      </div>
+      {noteOff ? (
+        <div className="flex flex-col gap-1" data-health-gate="sick-note">
+          <span className="font-mono text-label uppercase text-muted-2">Note for your coach</span>
+          <p role="status" className="m-0 text-ui text-muted">
+            {HEALTH_GATE_COPY.sickNote[noteOff]}
+          </p>
+        </div>
+      ) : (
+        <div className="flex flex-col gap-1">
+          <FieldLabel htmlFor="sick-note">Note for your coach (optional)</FieldLabel>
+          <TextField
+            id="sick-note"
+            value={note}
+            maxLength={SICK_NOTE_MAX}
+            onChange={(event) => setNote(event.target.value)}
+            placeholder="Flu, back Thursday"
+            autoComplete="off"
+          />
+        </div>
+      )}
 
       {problem ? (
         <p role="alert" className="m-0 text-ui text-muted">
@@ -189,7 +208,7 @@ function CallInForm({
           disabled={problem !== null || sending}
           onClick={() => {
             setSending(true);
-            void onSubmit({ startsOn, endsOn, note });
+            void onSubmit({ startsOn, endsOn, note: noteOff ? "" : note });
           }}
         >
           Call in sick

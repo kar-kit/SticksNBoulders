@@ -1,4 +1,4 @@
-import { HEALTH_FIELD_COLUMNS, type HealthGate } from "@/lib/legal/health-gate";
+import { HEALTH_FIELD_COLUMNS, isHealthRow, type HealthGate } from "@/lib/legal/health-gate";
 import { HealthConsentRequiredError } from "@/lib/legal/health-gate-error";
 import type { RowWriter } from "./row-writer";
 import { SESSION_NOTES_MAX, SET_NOTES_MAX } from "./write";
@@ -50,6 +50,12 @@ async function gated<T extends Params>(gate: HealthGate, params: T, park?: ParkN
     if (!(await gate.allowed())) throw new HealthConsentRequiredError("bodyweight");
     return params;
   }
+  // An athlete's own reply on a clip thread is health text: refused, like a
+  // weigh-in. A coach's comment never matches (isHealthRow asks who wrote it).
+  if (tableId === "set_comments" && data && isHealthRow(tableId, data)) {
+    if (!(await gate.allowed())) throw new HealthConsentRequiredError("replies");
+    return params;
+  }
   const columns = (HEALTH_FIELD_COLUMNS as Record<string, readonly string[] | undefined>)[tableId];
   if (!columns || !data) return params;
   const carried = columns.filter((column) => hasValue(data[column]));
@@ -78,7 +84,7 @@ export function gateRowWriter(inner: RowWriter, gate: HealthGate, park?: ParkNot
  * carries.
  *
  *   - the row has no note: write it;
- *   - the row already has it (or one that contains it): done, drop it;
+ *   - the row already has it (as the whole note, or as one part of a join): done, drop it;
  *   - the row has a different note: join them when they fit the column, so the
  *     athlete's later words and the parked ones both survive;
  *   - they do not fit: keep it parked, because dropping either would lose it.
@@ -93,7 +99,9 @@ export function planReplay(
   const note = parked.trim();
   if (!note) return { action: "drop" };
   if (!now) return { action: "write", notes: note.slice(0, max) };
-  if (now.includes(note)) return { action: "drop" };
+  // The very same note, or one already joined in: done. Not a substring, which
+  // would drop a different note that merely sits inside a longer one.
+  if (now === note || now.split("\n\n").some((part) => part.trim() === note)) return { action: "drop" };
   const joined = `${now}\n\n${note}`;
   return joined.length <= max ? { action: "write", notes: joined } : { action: "keep" };
 }

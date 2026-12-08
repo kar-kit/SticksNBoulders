@@ -14,9 +14,16 @@ describe("planReplay", () => {
     expect(planReplay("sets", "   ", "Knee")).toEqual({ action: "write", notes: "Knee" });
   });
 
-  it("drops one the row already has, or already contains", () => {
+  it("drops one the row already has, whole or as one part of an earlier join", () => {
     expect(planReplay("sets", "Knee", "Knee")).toEqual({ action: "drop" });
-    expect(planReplay("sets", "Knee twinged, then eased", "Knee twinged")).toEqual({ action: "drop" });
+    expect(planReplay("sets", "Later\n\nKnee", "Knee")).toEqual({ action: "drop" });
+  });
+
+  it("does not take a different note for a duplicate because it sits inside a longer one", () => {
+    expect(planReplay("sets", "Knee twinged, then eased", "Knee twinged")).toEqual({
+      action: "write",
+      notes: "Knee twinged, then eased\n\nKnee twinged",
+    });
   });
 
   it("drops a blank one", () => {

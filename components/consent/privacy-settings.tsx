@@ -149,7 +149,9 @@ export default function PrivacySettings({ userId }: { userId: string }) {
             />
           </label>
           {status === "outdated" ? <p className="m-0 text-ui text-muted">{PRIVACY_COPY.outdated}</p> : null}
-          {!on && status !== "outdated" ? <p className="m-0 text-ui text-muted">{HEALTH_SWITCH_COPY.offEffect}</p> : null}
+          {!on && status !== "outdated" ? (
+            <p className="m-0 text-ui text-muted">{status === "withdrawn" ? HEALTH_SWITCH_COPY.offEffect : HEALTH_SWITCH_COPY.offEffectNever}</p>
+          ) : null}
           {!on ? (
             confirmingDelete ? (
               <div role="alertdialog" aria-labelledby={`${headingId}-delete`} className="flex flex-col gap-2 rounded-control border border-border px-3 py-2.5">

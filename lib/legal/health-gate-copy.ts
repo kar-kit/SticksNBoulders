@@ -5,8 +5,8 @@ import type { HealthGateStatus } from "./health-gate";
  * health-information consent (docs/health-consent-gate.md). Plain British
  * English, one place, so the screens, the tests and the e2e script agree.
  * Each line says what is off, why, that nothing is deleted straight away, and
- * where to turn it back on. What happens to held data (kept 90 days, then
- * deleted, still in backups and the export) is said once, in HEALTH_SWITCH_COPY.
+ * where to turn it back on. What happens to held data is said once more in
+ * HEALTH_SWITCH_COPY.
  */
 
 type Closed = Exclude<HealthGateStatus, "open">;
@@ -18,45 +18,70 @@ const because: Record<Closed, string> = {
   outdated: "The wording changed since you agreed.",
 };
 
+const COACH = "Your coach may still have what they saw before.";
+
+/**
+ * Per status, what happens to what is hidden. Someone who turned it off
+ * (withdrawn) has a date: held 90 days after, then deleted. Someone who never
+ * agreed, or whose agreement is to older wording, has none: nothing of theirs
+ * is deleted unless they choose to (docs/health-consent-gate.md, "The hold
+ * limit").
+ */
+const afterwards: Record<Closed, string> = {
+  withdrawn: "Nothing is deleted straight away: what is held is deleted 90 days after you turned this off.",
+  never: "Nothing is deleted: what you have stays hidden from your coach until you turn this on or choose to delete it.",
+  outdated: "Nothing is deleted: what you have stays hidden from your coach until you turn this on or choose to delete it.",
+};
+
 const line = (what: string): Record<Closed, string> => ({
-  withdrawn: `${because.withdrawn} ${what} ${WHERE}`,
-  never: `${because.never} ${what} ${WHERE}`,
-  outdated: `${because.outdated} ${what} ${WHERE}`,
+  withdrawn: `${because.withdrawn} ${what} ${COACH} ${afterwards.withdrawn} ${WHERE}`,
+  never: `${because.never} ${what} ${COACH} ${afterwards.never} ${WHERE}`,
+  outdated: `${because.outdated} ${what} ${COACH} ${afterwards.outdated} ${WHERE}`,
 });
 
 export const HEALTH_GATE_COPY = {
   videoOff: "Video is off",
-  bodyweight: line("New weigh-ins can't be saved, and your coach can't see the ones you have. Nothing is deleted straight away."),
-  notes: line("Notes can't be saved, and your coach can't see the ones you have. Nothing is deleted straight away."),
-  video: line("Clips can't be added, and your coach can't see the ones you have. Nothing is deleted straight away."),
+  bodyweight: line("New weigh-ins can't be saved, and your coach can't see the ones you have."),
+  notes: line("Notes can't be saved, and your coach can't see the ones you have."),
+  video: line("Clips can't be added, and your coach can't see the ones you have."),
+  sickNote: line("A note with a call-in can't be saved, and your coach can't see the ones you have. Calling in sick still works."),
+  replies: line("Replies on clips can't be sent, and your coach can't see the ones you have."),
   noteFieldOff: "Notes are off",
+  sickNoteFieldOff: "Sick-day note is off",
+  repliesOff: "Replies are off",
 } as const;
 
 /** Me, Privacy: what the switch does, before and after it is used. */
 export const HEALTH_SWITCH_COPY = {
+  /** Shown while the switch is off because the person turned it off. */
   offEffect:
-    "While this is off you can't add bodyweight, notes or video, and your coach can't see any you added before. Nothing is deleted when you turn this off: it is held for 90 days, then deleted. Turn it on again within that time to bring it back.",
+    "While this is off you can't add bodyweight, notes, sick-day notes, replies on clips or video, and your coach can't see any you added before. Your coach may still have what they saw earlier. Nothing is deleted when you turn this off: it is held, away from your coach, for 90 days, then deleted. Turn it on again within that time to bring it back.",
+  /** Shown while the switch is off because the person never agreed. */
+  offEffectNever:
+    "While this is off you can't add bodyweight, notes, sick-day notes, replies on clips or video, and your coach can't see any you added before. Your coach may still have what they saw earlier. Nothing is deleted: what you have stays hidden from your coach until you turn this on, or choose to delete it below.",
   working: "Updating what your coach can see…",
   doneOff:
-    "Done. Your coach can't see your bodyweight, notes or video in the app, and you won't see them there either while they are held. They are kept for 90 days, then deleted, and you can ask us for them in your data export. Copies in our backups expire within 30 days of deletion. Your coach may still have what they saw before.",
-  doneOn: "Done. Your coach can see your bodyweight, notes and video again.",
+    "Done. Your coach can't see your bodyweight, notes, sick-day notes, replies or video in the app, and you won't see them there either while they are held. Your coach may still have what they saw before. They are kept for 90 days, then deleted, and you can ask us for them in your data export. Backups of your account, and snapshots of our video storage, are gone within 30 days of deletion.",
+  doneOn: "Done. Your coach can see your bodyweight, notes, sick-day notes, replies and video again.",
   incomplete: "Saved, but we haven't finished updating what your coach can see. We'll keep trying.",
   syncFailed: "Saved, but we couldn't update what your coach can see yet. Check your connection and open this page again.",
 } as const;
 
 /**
  * Me, Privacy: "Delete what's held now". Shown only while health information is
- * off. Deletes the athlete's held bodyweight, notes and clips for good, before
- * the 90 days are up (docs/health-consent-gate.md, "The hold limit").
+ * off. Deletes the athlete's held bodyweight, notes, sick-day notes, replies
+ * and clips for good, before any 90 days are up (docs/health-consent-gate.md,
+ * "The hold limit"). For someone who never agreed it is the only way held data
+ * is deleted.
  */
 export const HEALTH_DELETE_COPY = {
   button: "Delete what's held now",
   confirmTitle: "Delete your held health information?",
   confirmBody:
-    "This permanently deletes the bodyweight entries, notes and video clips that are held while health information is off. It can't be undone, and turning health information back on will not bring them back. Copies in our backups expire within 30 days.",
+    "This permanently deletes the bodyweight entries, notes, sick-day notes, replies and video clips that are held while health information is off. It can't be undone, and turning health information back on will not bring them back. Backups of your account, and snapshots of our video storage, are gone within 30 days.",
   confirm: "Delete for good",
   cancel: "Keep them",
-  done: "Done. What was held has been deleted. Copies in our backups expire within 30 days.",
+  done: "Done. What was held has been deleted. Backups of your account, and snapshots of our video storage, are gone within 30 days.",
   nothing: "Nothing is held right now.",
   failed: "Couldn't finish deleting. Check your connection and try again.",
 } as const;

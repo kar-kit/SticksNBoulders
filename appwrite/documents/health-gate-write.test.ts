@@ -2,6 +2,8 @@ import { HealthConsentRequiredError } from "@/lib/legal/health-gate";
 import { gateRowWriter } from "./health-writer";
 import {
   attachVideo,
+  callInSick,
+  postComment,
   createSession,
   createSet,
   finishSession,
@@ -190,5 +192,55 @@ describe("the row writer's health gate", () => {
       await finishSession(behind(base, { allowed: asked }), A, { sessionId: "ses1", setCount: 1, tonnageKg: 100 });
       expect(asked).not.toHaveBeenCalled();
     });
+  });
+});
+
+
+describe("sick-day notes and the athlete's replies (Joey, 8 Dec 2026)", () => {
+  const call = (deps: WriteDeps, note: string | null) =>
+    callInSick(deps, A, { sickId: "sk-aaaaaaaaaaaaaaaaaaaa", startsOn: "2026-12-02", endsOn: "2026-12-03", note });
+  const reply = (deps: WriteDeps, actor = A) =>
+    postComment(deps, actor, { athleteId: "athlete_a", setId: "s1", body: "Felt fine", clientCommentId: "cc1" });
+
+  it("flag off or consent held: the call-in carries its note and the reply is written", async () => {
+    for (const gate of [null, open]) {
+      const { base, calls } = recorder();
+      const deps = gate ? behind(base, gate) : base;
+      await call(deps, "Flu, back Thursday");
+      await reply(deps);
+      expect(calls[0].data).toMatchObject({ athlete_id: "athlete_a", starts_on: "2026-12-02", note: "Flu, back Thursday" });
+      expect(calls[1]).toMatchObject({ op: "create", tableId: "set_comments" });
+    }
+  });
+
+  it("consent not held: the call-in is written without its note, so the coach still learns the athlete is out", async () => {
+    const { base, calls } = recorder();
+    await call(behind(base, closed), "Flu, back Thursday");
+    expect(calls).toHaveLength(1);
+    expect(calls[0].data).toMatchObject({ athlete_id: "athlete_a", starts_on: "2026-12-02", ends_on: "2026-12-03" });
+    expect("note" in (calls[0].data ?? {})).toBe(false);
+  });
+
+  it("consent not held: a call-in with no note does not ask the gate", async () => {
+    const { base } = recorder();
+    const asked = vi.fn(async () => false);
+    await call(behind(base, { allowed: asked }), null);
+    expect(asked).not.toHaveBeenCalled();
+  });
+
+  it("consent not held: the athlete's own reply is refused with a 400, kept by the queue as evidence", async () => {
+    const { base, calls } = recorder();
+    const error = await reply(behind(base, closed)).catch((e) => e);
+    expect(error).toBeInstanceOf(HealthConsentRequiredError);
+    expect(error).toMatchObject({ code: 400, feature: "replies" });
+    expect(calls).toEqual([]);
+  });
+
+  it("a coach's comment is never gated, and the gate is not even asked", async () => {
+    const { base, calls } = recorder();
+    const asked = vi.fn(async () => false);
+    await reply(behind(base, { allowed: asked }), { userId: "coach_c" });
+    expect(asked).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(1);
   });
 });

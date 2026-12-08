@@ -5,8 +5,9 @@ import { HEALTH_DELETE_COPY, HEALTH_GATE_COPY, HEALTH_SWITCH_COPY } from "./heal
 /**
  * Mr. Mackey, 3 Dec 2026: the switch copy must not say more than the product
  * does. Withdrawal holds the data for 90 days, it stays in backups and in the
- * export, the coach may keep what they saw, and the sick-day note and clip
- * comments are not part of the switch.
+ * export, and the coach may keep what they saw. Joey, 8 Dec 2026: sick-day
+ * notes and the athlete's replies are part of the switch; the call-in and the
+ * coach's own comments are not; only a withdrawal starts the 90 days.
  */
 const all = (value: unknown): string[] =>
   typeof value === "string" ? [value] : value && typeof value === "object" ? Object.values(value).flatMap(all) : [];
@@ -17,19 +18,43 @@ describe("health switch copy", () => {
     expect(HEALTH_SWITCH_COPY.doneOff).toMatch(/in the app/);
     expect(HEALTH_SWITCH_COPY.doneOff).toMatch(/90 days/);
     expect(HEALTH_SWITCH_COPY.doneOff).toMatch(/data export/);
-    expect(HEALTH_SWITCH_COPY.doneOff).toMatch(/backups/);
+    expect(HEALTH_SWITCH_COPY.doneOff).toMatch(/Backups of your account/);
+    expect(HEALTH_SWITCH_COPY.doneOff).toMatch(/gone within 30 days of deletion/);
     expect(HEALTH_SWITCH_COPY.doneOff).toMatch(/won't see them there either/);
     expect(HEALTH_SWITCH_COPY.doneOff).toMatch(/may still have what they saw before/);
   });
 
   it("says what is held and for how long before the switch is used", () => {
-    expect(HEALTH_SWITCH_COPY.offEffect).toMatch(/held for 90 days, then deleted/);
+    expect(HEALTH_SWITCH_COPY.offEffect).toMatch(/for 90 days, then deleted/);
     expect(HEALTH_COPY.optional).toMatch(/hold them for 90 days, then delete them/);
   });
 
-  it("says plainly that sick-day notes and clip comments are not part of the switch", () => {
-    expect(PRIVACY_COPY.healthHint).toMatch(/Sick-day notes and comments on clips are not part of this switch/);
-    expect(PRIVACY_COPY.healthHint).toMatch(/still sees them/);
+  it("says plainly that sick-day notes and the athlete's replies are part of the switch, and the call-in and a coach's comments are not", () => {
+    expect(PRIVACY_COPY.healthHint).toMatch(/notes on sets, sessions and sick days, your replies on clips/);
+    expect(PRIVACY_COPY.healthHint).toMatch(/called in sick, and your coach's own comments, are not part of this switch/);
+  });
+
+  it("says nothing is auto-deleted for someone who never agreed or is outdated, and 90 days only after a withdrawal", () => {
+    expect(HEALTH_SWITCH_COPY.offEffectNever).not.toMatch(/90 days/);
+    for (const key of ["bodyweight", "notes", "video", "sickNote", "replies"] as const) {
+      expect(HEALTH_GATE_COPY[key].never).not.toMatch(/90 days/);
+      expect(HEALTH_GATE_COPY[key].outdated).not.toMatch(/90 days/);
+      expect(HEALTH_GATE_COPY[key].withdrawn).toMatch(/deleted 90 days after you turned this off/);
+    }
+    expect(HEALTH_COPY.optional).toMatch(/nothing of yours is deleted/);
+  });
+
+  it("gives every closed line the caveat that the coach may still have what they saw", () => {
+    for (const key of ["bodyweight", "notes", "video", "sickNote", "replies"] as const) {
+      for (const text of Object.values(HEALTH_GATE_COPY[key])) expect(text).toMatch(/may still have what they saw before/);
+    }
+  });
+
+  it("states the backups retention for the account, not for every backup", () => {
+    for (const text of [HEALTH_SWITCH_COPY.doneOff, HEALTH_DELETE_COPY.confirmBody, HEALTH_DELETE_COPY.done]) {
+      expect(text).toMatch(/Backups of your account/);
+      expect(text).not.toMatch(/all (our )?backups/i);
+    }
   });
 
   it("has every string of the delete-what's-held action, saying it is permanent", () => {

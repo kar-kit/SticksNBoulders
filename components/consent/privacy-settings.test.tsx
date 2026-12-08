@@ -86,8 +86,19 @@ describe("Me, Privacy: what the switch does to bodyweight, notes and video (B1)"
   it("says what being off means, in plain words, before anything is tapped", async () => {
     render(<PrivacySettings userId="u1" />);
     await healthSwitch();
+    // Never agreed: no withdrawal date, so nothing is said about deleting after 90 days.
+    expect(screen.getByText(HEALTH_SWITCH_COPY.offEffectNever)).toBeInTheDocument();
+    expect(HEALTH_SWITCH_COPY.offEffectNever).toMatch(/Nothing is deleted/);
+    expect(HEALTH_SWITCH_COPY.offEffectNever).not.toMatch(/90 days/);
+    expect(screen.queryByText(HEALTH_SWITCH_COPY.offEffect)).not.toBeInTheDocument();
+  });
+
+  it("after a withdrawal, says it is held 90 days then deleted", async () => {
+    seedConsent({ user_id: "u1", kind: "health", version: HEALTH_CONSENT_VERSION, granted: false });
+    render(<PrivacySettings userId="u1" />);
+    await healthSwitch();
     expect(screen.getByText(HEALTH_SWITCH_COPY.offEffect)).toBeInTheDocument();
-    expect(HEALTH_SWITCH_COPY.offEffect).toMatch(/Nothing is deleted/);
+    expect(HEALTH_SWITCH_COPY.offEffect).toMatch(/90 days, then deleted/);
   });
 
   it("withdrawing: saves, waits for the server's sync, then says the coach can no longer see it", async () => {

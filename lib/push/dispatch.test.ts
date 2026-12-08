@@ -311,11 +311,20 @@ describe("dispatch and the health-consent gate (B1)", () => {
     expect(sent).toHaveLength(1);
   });
 
-  it("a reply is not health data and still notifies when the consent is not held", async () => {
+  it("an athlete's reply is hidden from the coach while the consent is not held, so it is not announced either", async () => {
     const { deps, sent } = setup();
     const asked = vi.fn(async () => false);
-    await dispatch({ ...deps, healthConsent: asked }, COMMENT, reply());
-    expect(asked).not.toHaveBeenCalled();
-    expect(sent).toHaveLength(1);
+    const result = await dispatch({ ...deps, healthConsent: asked }, COMMENT, reply());
+    expect(asked).toHaveBeenCalled();
+    expect(result).toMatchObject({ action: "skip" });
+    expect(sent).toHaveLength(0);
+  });
+
+  it("an athlete's reply notifies as before when the consent is held or cannot be read", async () => {
+    for (const answer of [true, null]) {
+      const { deps, sent } = setup();
+      await dispatch({ ...deps, healthConsent: async () => answer }, COMMENT, reply());
+      expect(sent).toHaveLength(1);
+    }
   });
 });

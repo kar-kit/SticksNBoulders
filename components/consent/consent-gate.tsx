@@ -4,6 +4,7 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
 import { holds, needsRequired } from "@/lib/legal/consent";
 import {
   finishHealthSync,
+  healthSyncRecentlyClean,
   heldRowsRemain,
   isHealthSyncPending,
   knownConsents,
@@ -70,18 +71,23 @@ export default function ConsentGate({ userId }: { userId: string }) {
   //     finished, then notes parked on this device are written.
   const reconciled = useRef(false);
   const heldNow = state ? holds(state, "health") : null;
+  const healthRowId = state?.health?.id ?? "";
   useEffect(() => {
     if (!online || heldNow === null || reconciled.current) return;
     reconciled.current = true;
     void (async () => {
       if (!heldNow) {
-        await finishHealthSync(10, userId);
+        // Not more than once a day per device while nothing has changed: the
+        // sync scans every row and every health bucket, which is wasted on an
+        // athlete with nothing held (docs/health-consent-gate.md, "Cost").
+        const signature = healthRowId || "none";
+        if (!healthSyncRecentlyClean(userId, signature)) await finishHealthSync(10, userId, signature);
         return;
       }
       if (isHealthSyncPending(userId) || (await heldRowsRemain(userId))) await finishHealthSync(10, userId);
       await replayParkedHealth(userId);
     })().catch(() => {});
-  }, [online, heldNow, userId]);
+  }, [online, heldNow, healthRowId, userId]);
 
   const blocking = online && state !== null && needsRequired(state);
   if (!blocking) return null;

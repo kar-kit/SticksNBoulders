@@ -265,7 +265,9 @@ export async function runOp(actor: Actor, op: QueuedOp): Promise<void> {
       const sickId = asString(p.sickId);
       const problem = sickRangeProblem(startsOn, endsOn) ?? (sickId ? null : "a call-in needs an id");
       if (problem) throw unwritable(problem);
-      await callInSick(browserWriteDeps(() => sickId), actor, {
+      // B1: with the consent not held the call-in goes through and its note
+      // is left out (the sick day's note is health text, the call-in is not).
+      await callInSick(browserWriteDeps(() => sickId, undefined, actor.userId), actor, {
         sickId,
         startsOn,
         endsOn,

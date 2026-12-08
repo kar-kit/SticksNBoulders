@@ -101,6 +101,41 @@ export function isHealthSyncPending(userId: string): boolean {
   }
 }
 
+const cleanKey = (userId: string) => `snb-health-sync-clean:${userId}`;
+
+/**
+ * How long a clean, complete sync is trusted on this device before the next
+ * load runs one again. A no-op athlete (nothing held, nothing to hide) would
+ * otherwise cost a full scan of their rows and of every health bucket on every
+ * page load. A day bounds that to one scan per device per day; the Function
+ * (live) and the consent change (immediate) cover what happens in between.
+ */
+export const CLEAN_SYNC_TTL_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Whether a complete sync already ran on this device for this exact consent
+ * state (`signature`: the latest health row's id, or "none") within the TTL.
+ * A new consent row changes the signature, so a change is never skipped.
+ */
+export function healthSyncRecentlyClean(userId: string, signature: string, now = Date.now()): boolean {
+  try {
+    const raw = window.localStorage.getItem(cleanKey(userId));
+    if (!raw) return false;
+    const [recorded, at] = raw.split("|");
+    return recorded === signature && now - Number(at) < CLEAN_SYNC_TTL_MS && now >= Number(at);
+  } catch {
+    return false;
+  }
+}
+
+function setHealthSyncClean(userId: string, signature: string): void {
+  try {
+    window.localStorage.setItem(cleanKey(userId), `${signature}|${Date.now()}`);
+  } catch {
+    // Storage blocked: the sync simply runs next load as well.
+  }
+}
+
 function setHealthSyncPending(userId: string, pending: boolean): void {
   try {
     if (pending) window.localStorage.setItem(pendingKey(userId), "1");
@@ -194,12 +229,15 @@ export async function syncHealthOnce(): Promise<HealthSyncSummary | null> {
  * it finished. With a user id it records whether it did, so a load after one
  * that did not finish tries again (`isHealthSyncPending`).
  */
-export async function finishHealthSync(passes = 10, userId?: string): Promise<boolean> {
+export async function finishHealthSync(passes = 10, userId?: string, cleanSignature?: string): Promise<boolean> {
   for (let i = 0; i < passes; i += 1) {
     const sync = await syncHealthOnce();
     if (!sync) break;
     if (sync.complete) {
       if (userId) setHealthSyncPending(userId, false);
+      // Remembered only when the caller says what state it synced for (the
+      // once-per-load pass), never after a change the person just made.
+      if (userId && cleanSignature) setHealthSyncClean(userId, cleanSignature);
       return true;
     }
   }

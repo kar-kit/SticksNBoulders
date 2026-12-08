@@ -18,6 +18,7 @@ vi.mock("@/lib/video/upload", () => ({ attachClipToSet: vi.fn(async () => ({ ok:
 vi.stubEnv("NEXT_PUBLIC_CONSENT_FLOW", "on");
 const { SetNoteField } = await import("./set-note-field");
 const { AttachVideo } = await import("./attach-video");
+const { ReplyBox } = await import("@/components/feedback/feedback-card");
 const { SessionFieldsForm } = await import("@/app/(athlete)/history/[sessionId]/session-fields");
 
 afterEach(cleanup);
@@ -65,18 +66,38 @@ describe("video", () => {
 });
 
 
+describe("the athlete's replies on a clip", () => {
+  it("open: the reply box is the box it always was", () => {
+    ui.current = { status: "open" };
+    render(<ReplyBox label="Squat" onSend={async () => true} />);
+    expect(screen.getByRole("textbox", { name: "Reply about Squat" })).toBeInTheDocument();
+    expect(document.querySelector("[data-health-gate]")).toBeNull();
+  });
+
+  it.each(["withdrawn", "never", "outdated"] as const)("closed (%s): no box, and the reason in plain words", (reason) => {
+    ui.current = { status: "closed", reason };
+    render(<ReplyBox label="Squat" onSend={async () => true} />);
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(HEALTH_GATE_COPY.replies[reason]);
+  });
+});
+
 describe("with the flag unset (production) the same screens never show the closed state", () => {
   it("whatever the hook says", async () => {
     vi.resetModules();
     vi.stubEnv("NEXT_PUBLIC_CONSENT_FLOW", "");
     const off = await import("./set-note-field");
     const camera = await import("./attach-video");
+    const replies = await import("@/components/feedback/feedback-card");
     ui.current = { status: "closed", reason: "withdrawn" };
     render(<off.SetNoteField value="" onChange={() => {}} setLabel="Set 1" />);
     expect(screen.getByRole("textbox", { name: "Note on Set 1" })).toBeInTheDocument();
     cleanup();
     render(<camera.AttachVideo setId="s1" athleteId="a1" />);
     expect(screen.getByRole("button", { name: "Add video" })).toBeEnabled();
+    cleanup();
+    render(<replies.ReplyBox label="Squat" onSend={async () => true} />);
+    expect(screen.getByRole("textbox", { name: "Reply about Squat" })).toBeInTheDocument();
     expect(document.querySelector("[data-health-gate]")).toBeNull();
   });
 });

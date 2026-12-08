@@ -3,6 +3,8 @@ import {
   ConsentSaveError,
   deleteHeldHealth,
   finishHealthSync,
+  healthSyncRecentlyClean,
+  CLEAN_SYNC_TTL_MS,
   heldRowsRemain,
   isHealthSyncPending,
   readMyConsents,
@@ -141,5 +143,28 @@ describe("readMyConsents still reads a lost-answer state fresh", () => {
     consentServer.dropAnswer = true;
     await saveConsentsWithSync("u1", "settings", withdraw);
     expect((await readMyConsents("u1", { fresh: true })).health?.granted).toBe(false);
+  });
+});
+
+
+describe("a no-op athlete is not scanned on every load", () => {
+  it("a complete sync for a consent state is remembered for a day, and only for that state", async () => {
+    consentServer.syncScript = [{ direction: "withhold", complete: true }];
+    expect(healthSyncRecentlyClean("u1", "row-1")).toBe(false);
+    expect(await finishHealthSync(2, "u1", "row-1")).toBe(true);
+    expect(healthSyncRecentlyClean("u1", "row-1")).toBe(true);
+    // A new consent row (a different signature) is never skipped.
+    expect(healthSyncRecentlyClean("u1", "row-2")).toBe(false);
+    // Nor is one after the day is up.
+    expect(healthSyncRecentlyClean("u1", "row-1", Date.now() + CLEAN_SYNC_TTL_MS + 1000)).toBe(false);
+  });
+
+  it("an incomplete sync, or one run without a signature (a change the person just made), is not remembered", async () => {
+    consentServer.syncScript = [{ direction: "withhold", complete: false }];
+    await finishHealthSync(1, "u1", "row-1");
+    expect(healthSyncRecentlyClean("u1", "row-1")).toBe(false);
+    consentServer.syncScript = [{ direction: "withhold", complete: true }];
+    await finishHealthSync(1, "u1");
+    expect(healthSyncRecentlyClean("u1", "row-1")).toBe(false);
   });
 });

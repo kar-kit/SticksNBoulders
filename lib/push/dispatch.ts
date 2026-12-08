@@ -49,7 +49,9 @@ export async function dispatch(deps: DispatchDeps, event: string, row: Row): Pro
   const classified = classifyEvent(event, row);
   if (classified.kind === "skip") return { action: "skip", reason: classified.reason };
 
-  if (classified.kind === "clip" && deps.healthConsent && (await deps.healthConsent(classified.athleteId)) === false) {
+  // A reply is the athlete's own health text too: hidden from the coach, so
+  // not announced to them. A call-in is not gated (its dates are the call-in).
+  if ((classified.kind === "clip" || classified.kind === "reply") && deps.healthConsent && (await deps.healthConsent(classified.athleteId)) === false) {
     return { action: "skip", reason: "athlete does not hold the health consent" };
   }
 
