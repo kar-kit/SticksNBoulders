@@ -99,6 +99,10 @@ const ids = only ? [only] : await allUserIds();
 let failed = 0;
 let keptAthletes = 0;
 let keptItems = 0;
+// Never-agreed data has no end date (docs/health-consent-gate.md, open item): print
+// how long the oldest of it has been hidden, so a later limit has a number to start from.
+let oldestKeptAt: string | null = null;
+const daysSince = (iso: string) => Math.floor((Date.now() - Date.parse(iso)) / 86_400_000);
 for (const id of ids) {
   if (yes && deletionsLeft <= 0) {
     capped = true;
@@ -116,7 +120,11 @@ for (const id of ids) {
       if (result.keptItems > 0) {
         keptAthletes += 1;
         keptItems += result.keptItems;
-        console.log(`  ${id}: kept, not deleted: ${result.keptItems} item(s) (no withdrawal row: never agreed or outdated consent)`);
+        if (result.oldestKeptAt && (oldestKeptAt === null || result.oldestKeptAt < oldestKeptAt)) oldestKeptAt = result.oldestKeptAt;
+        console.log(
+          `  ${id}: kept, not deleted: ${result.keptItems} item(s) (no withdrawal row: never agreed or outdated consent)` +
+            `${result.oldestKeptAt ? `; oldest hidden ${daysSince(result.oldestKeptAt)} day(s) ago` : ""}`,
+        );
       }
       continue;
     }
@@ -136,6 +144,9 @@ for (const id of ids) {
 console.log(
   `\nkept, not deleted: ${keptAthletes} athlete(s), ${keptItems} item(s) (never agreed or outdated consent: hidden from the coach, not auto-deleted)`,
 );
+if (oldestKeptAt) {
+  console.log(`oldest never-agreed item: hidden ${daysSince(oldestKeptAt)} day(s) ago, since ${oldestKeptAt.slice(0, 10)} or earlier (a floor: no limit is set on it; docs/health-consent-gate.md, open items)`);
+}
 if (capped) {
   failed += 1;
   console.error(

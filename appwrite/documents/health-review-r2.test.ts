@@ -259,3 +259,20 @@ describe("L6: two clocks, so a creation near a withdrawal is withheld, not delet
     expect(await verdict(at(-4 * 60_000))).toBe("withhold-row");
   });
 });
+
+describe("item 10: the prune's dry run reports how long never-agreed data has been hidden", () => {
+  it("reports the oldest hold's held_at, or a withheld row's last update, as the floor of its age", async () => {
+    const w = new HealthWorld(A, C);
+    w.addSet("s1", { notes: "knee" });
+    await syncHealthVisibility(w.store, A); // never agreed: held, at the world's clock (2026-12-02)
+    const wb = w.addWeighIn("20261101", 80);
+    wb.$permissions = bodyweightPermissions({ athleteId: A }).filter((p) => !p.includes("team:"));
+    wb.$updatedAt = "2026-11-05T00:00:00.000Z";
+    const result = await pruneHeldHealth(w.store, A, { now: new Date("2026-12-08T00:00:00Z"), dryRun: true, countKept: true });
+    expect(result).toMatchObject({ kept: true, oldestKeptAt: "2026-11-05T00:00:00.000Z" });
+    expect(result.keptItems).toBeGreaterThanOrEqual(2);
+    // Nothing deleted, and nothing reported when nothing is kept or the caller did not ask.
+    expect(w.log.filter((l) => l.startsWith("delete"))).toEqual([]);
+    expect((await pruneHeldHealth(w.store, A, { now: new Date("2026-12-08T00:00:00Z"), dryRun: true })).oldestKeptAt).toBeNull();
+  });
+});

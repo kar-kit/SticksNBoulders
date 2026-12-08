@@ -173,6 +173,10 @@ Rollback: set `HEALTH_CONSENT_GATE=off` and unset the flag. Data that was held s
 
 ## Decided and open (Joey)
 
+**OPEN ITEM, not decided here: never-agreed data has no end date (UK GDPR Art. 5(1)(e), storage limitation).** An athlete who never agreed, or agreed to older wording, has no withdrawal row, so the 90 days never starts and the prune deletes nothing of theirs (Joey, 8 Dec 2026). Their data stays hidden from the coach, in `health_holds` and under athlete-only stamps, for as long as the account exists unless they delete it. That is a retention period of "indefinite" for special category data the controller holds without a consent, and a regulator or a solicitor may ask for an end date. Options for Joey, none chosen: a limit counted from first hiding (say 90 days or 12 months), a limit counted from account inactivity, or deletion with the account only. [SME to confirm] the lawful basis and the proportionate limit. To make a limit easy to add later, `npm run health:prune`'s dry run now prints, per athlete and in total, how many days the oldest never-agreed item has been hidden (`oldestKeptAt`; a floor, since only a hold carries `held_at` and a withheld row or file is dated by its last update). Nothing is deleted on that basis.
+
+**Also not decided (round 3): the call-in.** A sick range is not gated and is pushed to the coach's phone (the push carries the dates and no note). Left exactly as it is; Joey decides.
+
 Decided on 3 Dec 2026:
 
 - **Hold duration:** 90 days after withdrawal, then deleted; the athlete can delete sooner ("The hold limit").

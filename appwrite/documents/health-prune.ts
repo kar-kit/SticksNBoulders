@@ -90,6 +90,11 @@ export interface HealthPruneResult {
   kept: boolean;
   /** What is kept for such an athlete, when `countKept` was asked; 0 otherwise. */
   keptItems: number;
+  /**
+   * The oldest time any of it was hidden, ISO, when `countKept` was asked and
+   * something is kept; null otherwise. A floor (see `countKept`).
+   */
+  oldestKeptAt: string | null;
   holds: number;
   bodyweight: number;
   comments: number;
@@ -104,42 +109,62 @@ export interface HealthPruneResult {
 const str = (row: Row, key: string): string => (typeof row[key] === "string" ? (row[key] as string) : "");
 const perms = (row: Row): string[] => (Array.isArray(row.$permissions) ? row.$permissions.filter((p): p is string => typeof p === "string") : []);
 
-/** What is held for an athlete whose data is kept: holds, withheld weigh-ins and replies, withheld files. Reads only. */
-async function countKept(store: HealthPruneStore, athleteId: string): Promise<number> {
+/**
+ * What is held for an athlete whose data is kept: holds, withheld weigh-ins and
+ * replies, withheld files. Reads only. Also the oldest date any of it was
+ * hidden, so a limit on never-agreed data (an open decision, docs/health-consent-gate.md,
+ * "Never-agreed data has no end date") has a number to be set against. The date
+ * is a hold's `held_at`, or else the row's or file's `$updatedAt`, which is when
+ * it was last re-stamped and so can only be later than the first hiding: the age
+ * printed is a floor, not an exact figure.
+ */
+async function countKept(store: HealthPruneStore, athleteId: string): Promise<{ n: number; oldest: number | null }> {
   let n = 0;
+  let oldest: number | null = null;
+  const seen = (value: unknown) => {
+    const at = typeof value === "string" ? Date.parse(value) : Number.NaN;
+    if (!Number.isNaN(at) && (oldest === null || at < oldest)) oldest = at;
+  };
   for (let after: string | null = null; ; ) {
     const page: Row[] = await store.holdsPage(athleteId, after, PAGE);
     n += page.length;
+    for (const hold of page) seen(hold.held_at ?? hold.$createdAt);
     if (page.length < PAGE) break;
     after = str(page[page.length - 1], "$id");
   }
   for (let after: string | null = null; ; ) {
     const page: Row[] = await store.bodyweightPage(athleteId, after, PAGE);
-    n += page.filter((row) => !circleCanRead(athleteId, perms(row))).length;
+    const hidden = page.filter((row) => !circleCanRead(athleteId, perms(row)));
+    n += hidden.length;
+    for (const row of hidden) seen(row.$updatedAt);
     if (page.length < PAGE) break;
     after = str(page[page.length - 1], "$id");
   }
   for (let after: string | null = null; ; ) {
     const page: Row[] = await store.commentsPage(athleteId, after, PAGE);
-    n += page.filter((row) => isHealthRow("set_comments", row) && !circleCanRead(athleteId, perms(row))).length;
+    const hidden = page.filter((row) => isHealthRow("set_comments", row) && !circleCanRead(athleteId, perms(row)));
+    n += hidden.length;
+    for (const row of hidden) seen(row.$updatedAt);
     if (page.length < PAGE) break;
     after = str(page[page.length - 1], "$id");
   }
   for (const bucketId of HEALTH_BUCKETS) {
     for (let after: string | null = null; ; ) {
       const page = await store.filesPage(bucketId, after, FILE_PAGE);
-      n += page.filter((file) => athleteOfFile(file.$permissions) === athleteId && !circleCanRead(athleteId, file.$permissions)).length;
+      const hidden = page.filter((file) => athleteOfFile(file.$permissions) === athleteId && !circleCanRead(athleteId, file.$permissions));
+      n += hidden.length;
+      for (const file of hidden) seen(file.$updatedAt);
       if (page.length < FILE_PAGE) break;
       after = page[page.length - 1].$id;
     }
   }
-  return n;
+  return { n, oldest };
 }
 
 export async function pruneHeldHealth(store: HealthPruneStore, athleteId: string, options: HealthPruneOptions): Promise<HealthPruneResult> {
   if (!athleteId) throw new Error("pruneHeldHealth: athleteId is required");
   const out: HealthPruneResult = {
-    athleteId, refused: null, due: false, dueAt: null, kept: false, keptItems: 0,
+    athleteId, refused: null, due: false, dueAt: null, kept: false, keptItems: 0, oldestKeptAt: null,
     holds: 0, bodyweight: 0, comments: 0, files: 0, failures: 0, complete: false, filesLimited: false,
   };
   const state = await store.consentState(athleteId);
@@ -158,7 +183,11 @@ export async function pruneHeldHealth(store: HealthPruneStore, athleteId: string
   // nothing is deleted. Their held data stays hidden and is counted.
   if (withdrawn === null && !force) {
     out.kept = true;
-    if (options.countKept) out.keptItems = await countKept(store, athleteId);
+    if (options.countKept) {
+      const kept = await countKept(store, athleteId);
+      out.keptItems = kept.n;
+      out.oldestKeptAt = kept.oldest === null ? null : new Date(kept.oldest).toISOString();
+    }
     return { ...out, complete: true };
   }
   // Withdrew, but not 90 days ago, and did not ask: not yet.
