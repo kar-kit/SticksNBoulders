@@ -6,7 +6,7 @@ import { AppwriteException, type Storage, type TablesDB, type Teams, type Users 
 import type { BackupUser } from "../appwrite/backup/types";
 import { restoreBackup } from "../appwrite/backup/restore";
 import { BACKUP_FORMAT_VERSION, type Backup } from "../appwrite/backup/types";
-import { appwriteBucketSource, appwriteSource, appwriteTarget, idleTimeoutMs } from "./backup-driver";
+import { appwriteBucketSource, appwriteSource, appwriteTarget, idleTimeoutMs, keepDatesFrom, RESTORE_KEEP_DATES } from "./backup-driver";
 
 /**
  * The Appwrite half of backup and restore, against hand-rolled SDK fakes.
@@ -20,7 +20,7 @@ import { appwriteBucketSource, appwriteSource, appwriteTarget, idleTimeoutMs } f
 type Q = { method: string; attribute?: string; values?: unknown[] };
 const parsed = (queries: string[]) => queries.map((q) => JSON.parse(q) as Q);
 
-function fakes() {
+function fakes(targetOptions: { keepDates?: boolean } = {}) {
   const db = {
     listRows: vi.fn(),
     createRow: vi.fn(async () => ({})),
@@ -54,6 +54,7 @@ function fakes() {
     target: appwriteTarget(db as unknown as TablesDB, users as unknown as Users, teams as unknown as Teams, {
       databaseId: "main",
       upload: { endpoint: "http://127.0.0.1:85/v1", projectId: "snb", apiKey: "k" },
+      ...targetOptions,
     }),
   };
 }
@@ -253,8 +254,8 @@ describe("appwriteTarget (restore)", () => {
     });
   });
 
-  it("putRow sends the dump's own dates, so a restored row is not created today (round-2 finding 5)", async () => {
-    const { db, target } = fakes();
+  it("putRow sends the dump's own dates only when SNB_RESTORE_KEEP_DATES=yes, so a restored row is not created today (round-2 finding 5, round-4 N4)", async () => {
+    const { db, target } = fakes({ keepDates: true });
     await target.putRow("bodyweight_entries", {
       $id: "w1",
       $permissions: [],
@@ -265,6 +266,50 @@ describe("appwriteTarget (restore)", () => {
     expect(db.createRow).toHaveBeenCalledWith(
       expect.objectContaining({ data: { weight_kg: 80, $createdAt: "2026-09-01T08:00:00.000Z", $updatedAt: "2026-09-02T08:00:00.000Z" } }),
     );
+  });
+
+  it("putRow sends no dates by default, so a server that refuses them cannot break a disaster-recovery restore (round-4 N4)", async () => {
+    const { db, target } = fakes();
+    await target.putRow("bodyweight_entries", {
+      $id: "w1",
+      $permissions: [],
+      $createdAt: "2026-09-01T08:00:00.000Z",
+      $updatedAt: "2026-09-02T08:00:00.000Z",
+      data: { weight_kg: 80 },
+    });
+    expect(db.createRow).toHaveBeenCalledWith(expect.objectContaining({ data: { weight_kg: 80 } }));
+    // Not even when the dump carries them, and not for a keepDates that is anything but true.
+    const off = fakes({ keepDates: false });
+    await off.target.putRow("sets", { $id: "s1", $permissions: [], $createdAt: "2026-09-01T08:00:00.000Z", data: { reps: 5 } });
+    expect(off.db.createRow).toHaveBeenCalledWith(expect.objectContaining({ data: { reps: 5 } }));
+  });
+
+  it("keepDatesFrom is on only for exactly SNB_RESTORE_KEEP_DATES=yes", () => {
+    expect(keepDatesFrom({ [RESTORE_KEEP_DATES]: "yes" })).toBe(true);
+    for (const v of [undefined, "", "1", "true", "YES", " yes", "on"]) expect(keepDatesFrom({ [RESTORE_KEEP_DATES]: v })).toBe(false);
+    expect(keepDatesFrom({})).toBe(false);
+  });
+
+  it("with the dates on, a 400 from the server names them as the likely cause and says how to restore without", async () => {
+    const { db, target } = fakes({ keepDates: true });
+    db.createRow.mockRejectedValueOnce(new AppwriteException("Invalid document structure: Unknown attribute: $createdAt", 400, "document_invalid_structure"));
+    await expect(
+      target.putRow("sets", { $id: "s1", $permissions: [], $createdAt: "2026-09-01T08:00:00.000Z", data: { reps: 5 } }),
+    ).rejects.toThrow(/SNB_RESTORE_KEEP_DATES=yes sends[\s\S]*Unset SNB_RESTORE_KEEP_DATES/);
+  });
+
+  it("a 400 without the dates in play is rethrown untouched (it is about the row, not the dates)", async () => {
+    const { db, target } = fakes();
+    db.createRow.mockRejectedValueOnce(new AppwriteException("Invalid document structure", 400, "document_invalid_structure"));
+    await expect(target.putRow("sets", { $id: "s1", $permissions: [], $createdAt: "2026-09-01T08:00:00.000Z", data: { reps: 5 } })).rejects.toThrow(
+      /^Invalid document structure$/,
+    );
+  });
+
+  it("with the dates on, a 409 is still just existed", async () => {
+    const { db, target } = fakes({ keepDates: true });
+    db.createRow.mockRejectedValueOnce(conflict());
+    await expect(target.putRow("sets", { $id: "s1", $permissions: [], $createdAt: "2026-09-01T08:00:00.000Z", data: {} })).resolves.toBe("existed");
   });
 
   it("counts a 409 as existed, and rethrows anything else rather than calling it existed", async () => {

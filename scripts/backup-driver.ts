@@ -384,6 +384,12 @@ async function confirmSameAccount(users: Users, userId: string, email: string): 
   );
 }
 
+/** The opt-in for sending the dump's `$createdAt` and `$updatedAt` with each restored row. */
+export const RESTORE_KEEP_DATES = "SNB_RESTORE_KEEP_DATES";
+
+/** True only for exactly `yes`, as the gate override is: nothing else turns it on. */
+export const keepDatesFrom = (env: Record<string, string | undefined> = process.env): boolean => env[RESTORE_KEEP_DATES] === "yes";
+
 export function appwriteTarget(
   db: TablesDB,
   users: Users,
@@ -397,6 +403,15 @@ export function appwriteTarget(
      */
     upload?: UploadOptions;
     fileStore?: string;
+    /**
+     * Send each row's dumped `$createdAt` and `$updatedAt` with it, so a
+     * restored row is not "created today" to the health gate. Off by default:
+     * [Unverified] that Appwrite 1.9.6 accepts them in `data` on create, and a
+     * server that rejects them would fail every row of a disaster-recovery
+     * restore. `SNB_RESTORE_KEEP_DATES=yes` (`keepDatesFrom`) turns it on;
+     * `npm run e2e:backup` on the scratch project says whether it works.
+     */
+    keepDates?: boolean;
   },
 ): RestoreTarget {
   return {
@@ -479,25 +494,41 @@ export function appwriteTarget(
     },
 
     async putRow(tableId, row) {
-      return createOrExisting(() =>
-        db.createRow({
-          databaseId: options.databaseId,
-          tableId,
-          rowId: row.$id,
-          // The dump's own dates, so a restored row is not "created today" to
-          // anything that judges by age (the health gate's creation-time rule,
-          // docs/backups.md). A server key may set `$createdAt` and
-          // `$updatedAt` on create (the SDK's types accept them); [Unverified]
-          // that Appwrite 1.9.6 honours them, which is why the restore script
-          // also refuses to run with the gate on.
-          data: {
-            ...row.data,
-            ...(row.$createdAt ? { $createdAt: row.$createdAt } : {}),
-            ...(row.$updatedAt ? { $updatedAt: row.$updatedAt } : {}),
-          },
-          permissions: row.$permissions,
-        }),
-      );
+      // The dump's own dates, only when asked (`keepDates`): with them a
+      // restored row is not "created today" to anything that judges by age
+      // (the health gate's creation-time rule, docs/backups.md). Without the
+      // option the row is written exactly as before, which cannot be refused
+      // for its dates; the restore script then also refuses to run with the
+      // gate on.
+      const dates =
+        options.keepDates === true
+          ? {
+              ...(row.$createdAt ? { $createdAt: row.$createdAt } : {}),
+              ...(row.$updatedAt ? { $updatedAt: row.$updatedAt } : {}),
+            }
+          : {};
+      try {
+        return await createOrExisting(() =>
+          db.createRow({
+            databaseId: options.databaseId,
+            tableId,
+            rowId: row.$id,
+            data: { ...row.data, ...dates },
+            permissions: row.$permissions,
+          }),
+        );
+      } catch (error) {
+        // A 400 with the dates in play is most likely the server refusing them:
+        // say so, rather than leave "Invalid document structure" to be read as
+        // a problem with the dump.
+        if (Object.keys(dates).length > 0 && error instanceof AppwriteException && error.code === 400) {
+          throw new Error(
+            `${tableId}/${row.$id}: the server refused the row, possibly because of the dumped $createdAt/$updatedAt that ${RESTORE_KEEP_DATES}=yes sends (${error.message}). ` +
+              `Unset ${RESTORE_KEEP_DATES} and restore with the health gate off (docs/backups.md).`,
+          );
+        }
+        throw error;
+      }
     },
   };
 }

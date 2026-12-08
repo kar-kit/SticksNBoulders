@@ -352,23 +352,73 @@ there, with `files/` beside it.
 
 **Before any restore, switch the health gate off in the Functions; after it, switch it back on.**
 `appwrite:restore` creates every row and file again, so the validate-row Function hears a create
-event for each one. The restore now sends each row's dumped `$createdAt` and `$updatedAt` with it
-(`scripts/backup-driver.ts`, `putRow`; the SDK's types accept them on a server key) so a restored
-weigh-in is not "created today". [Unverified] that Appwrite 1.9.6 honours them on create: nothing
-here has been run against an instance, so do not rely on it. Files cannot carry a creation date at
-all. With `HEALTH_CONSENT_GATE=on` the Function would judge every restored file, and every row whose
-date was not honoured, as created today for an athlete who has withdrawn, and delete it (a withdrawn
-athlete's withheld weigh-ins, replies and clips; an account that never answered is only withheld,
-never deleted, since round 3). So `appwrite:restore --yes` **refuses to run** while the
-validate-row Function's `HEALTH_CONSENT_GATE` variable is `on`, or cannot be read, unless
+event for each one, and Appwrite queues one Function execution per row and per file. Files cannot
+carry a creation date at all, and rows do not either unless you ask (below). With
+`HEALTH_CONSENT_GATE=on` the Function would judge every restored file, and every row that was not
+dated, as created today for an athlete who has withdrawn, and delete it (a withdrawn athlete's
+withheld weigh-ins, replies and clips; an account that never answered is only withheld, never
+deleted, since round 3). So `appwrite:restore --yes` **refuses to run** while the validate-row
+Function's `HEALTH_CONSENT_GATE` variable is `on`, or cannot be read, unless
 `SNB_RESTORE_WITH_GATE_ON=yes` is set in the shell (`appwrite/backup/restore-gate.ts`; the plan
-prints the gate's state and writes nothing either way). So:
+prints the gate's state and writes nothing either way).
+
+**The gate goes back on only after the executions have drained, not just after the sync.** A bulk
+restore queues one execution per row and per file, and [Inference] the Functions worker can run
+behind the restore. [Inference] The Function reads `HEALTH_CONSENT_GATE` from its variables when an
+execution *runs*, not when it was queued, so an execution still waiting when you flip the variable
+would run with the gate on and judge a restored row (round-4 N4). Whether it does is [Unverified]
+(it depends on how 1.9.6 hands variables to a warm runtime), and the safe course does not depend on
+it: wait for the queue to empty first.
+
+1. In the Appwrite Console, Functions, validate-row, Executions: filter by status. There must be
+   no `waiting` and no `processing` execution. Or ask the API for them (the same key the scripts
+   use, taken from the environment; nothing is printed):
+   `curl -s -G "$NEXT_PUBLIC_APPWRITE_ENDPOINT/functions/validate-row/executions" -H "X-Appwrite-Project: $NEXT_PUBLIC_APPWRITE_PROJECT_ID" -H "X-Appwrite-Key: $APPWRITE_API_KEY" --data-urlencode 'queries[]={"method":"equal","attribute":"status","values":["waiting","processing"]}' --data-urlencode 'queries[]={"method":"limit","values":[1]}'`
+   and read `total`: it must be `0`. [Unverified] that 1.9.6's execution list filters on `status`
+   (the Console filter is the fallback).
+2. Cross-check it does not rest on one reading: `total` with no filter (the count of executions
+   the restore caused) must stop growing. Read it twice a minute apart; two equal readings with
+   step 1 at `0` is drained. [Unverified] on a restore of this size: nothing here has been run
+   against an instance.
+3. Only then run the sync and the verification below, and turn the gate on.
+
+**Verify nothing was judged.** Before the gate goes on, and again a few minutes after:
+`npm run health:sync` (the dry run) must report nothing to change for athletes who hold the
+consent, and the live row counts must equal the dump's, because a gate-on execution that ran late
+shows up as a missing row. For the tables the gate can delete from:
+
+```bash
+for t in bodyweight_entries set_comments health_holds; do
+  echo "$t dump: $(jq '.rows | length' .appwrite-backup/<timestamp>/tables/$t.json)"
+done
+# live: Console, Databases, <table>, the total at the foot of the list (or a limit(1) list's `total`);
+# files: jq 'length' .appwrite-backup/<timestamp>/files.json against the three buckets' totals.
+```
+
+The numbers match right after a restore into an empty instance. They differ legitimately only for
+rows written between the dump and the restore. A live count lower than the dump's, for a table or
+bucket the gate judges, means an execution ran with the gate on: restore that table or bucket again
+(a restore skips what is there), and do not turn the gate on until they match.
+
+**Dates on restored rows.** The restore does not send the dump's `$createdAt` and `$updatedAt`
+by default. [Unverified] that Appwrite 1.9.6 accepts them in `data` on a server-side create, and if
+the server refuses them every row of a disaster-recovery restore would fail, so they are opt-in:
+`SNB_RESTORE_KEEP_DATES=yes` sends them (`scripts/backup-driver.ts`, `putRow`), and a 400 with them
+on names them in the error and says to unset the variable. `npm run e2e:backup` on the scratch
+project settles it: its "Dated restore" section re-creates a row with a past `$createdAt` and
+prints PASS when the server honoured it, or NOTE (ignored, or rejected, with the server's message).
+Until that has printed PASS, leave the variable unset. Even when it does, files carry no date, so
+the gate stays off for the restore either way.
+
+So:
 
 ```bash
 HEALTH_CONSENT_GATE=off npm run appwrite:functions     # before the restore: the gate does nothing
 npm run appwrite:restore -- .appwrite-backup/<timestamp> --yes
+# wait for the validate-row executions to drain (above), then:
 npm run health:sync -- --yes                           # hides what must be hidden (below)
-HEALTH_CONSENT_GATE=on npm run appwrite:functions      # only after the sync has finished
+# verify the row and file counts against the dump (above)
+HEALTH_CONSENT_GATE=on npm run appwrite:functions      # only after the sync AND the drain
 ```
 
 Skipping the first line used to be the one way a restore deleted health data on its own; the
