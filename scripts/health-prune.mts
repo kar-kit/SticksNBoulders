@@ -32,6 +32,7 @@ import { createServerClient } from "../appwrite/server-client";
 import { adminHealthSyncStore } from "../appwrite/documents/health-sync-admin";
 import { HOLD_DAYS, pruneHeldHealth, type HealthPruneStore } from "../appwrite/documents/health-prune";
 import { dedupeSdkWarnings } from "../appwrite/dedupe-sdk-warning";
+import { backupFreshness, maxDeletionsFrom } from "../appwrite/backup/prune-guard";
 import { isToleratedMissingTable } from "./optional-tables";
 
 dedupeSdkWarnings();
@@ -75,16 +76,42 @@ async function allUserIds(): Promise<string[]> {
 }
 
 console.log(`${yes ? "Pruning" : "Dry run:"} health data held ${HOLD_DAYS} days or more on ${config.endpoint}`);
+
+// Round-2 L4: an unattended run that deletes for good relies on last night's
+// backup having happened, and on its own premises being right. Refuse to
+// delete without a backup from the last 26 hours in SNB_BACKUP_DIR (where
+// appwrite:backup writes; the systemd unit sets it), and stop after
+// SNB_HEALTH_PRUNE_MAX_DELETIONS (default 200) in one run. A dry run deletes
+// nothing, so it only reports both.
+const backupRoot = process.env.SNB_BACKUP_DIR ?? ".appwrite-backup";
+const freshness = await backupFreshness(backupRoot, new Date());
+console.log(`  backup: ${freshness.message}`);
+if (yes && !freshness.ok) {
+  console.error("\nRefusing to delete: no backup from the last 26 hours covers what this would remove. Nothing was deleted.");
+  console.error("Run npm run appwrite:backup (or find out why the 03:15 timer did not), then run this again.");
+  process.exit(3);
+}
+const maxDeletions = maxDeletionsFrom(process.env);
+let deletionsLeft = maxDeletions;
+console.log(`  deletion cap: ${maxDeletions} per run (SNB_HEALTH_PRUNE_MAX_DELETIONS)`);
+let capped = false;
 const ids = only ? [only] : await allUserIds();
 let failed = 0;
 let keptAthletes = 0;
 let keptItems = 0;
 for (const id of ids) {
+  if (yes && deletionsLeft <= 0) {
+    capped = true;
+    break;
+  }
   try {
-    let result = await pruneHeldHealth(store, id, { now: new Date(), dryRun: !yes, budget: 500, countKept: true });
-    for (let pass = 0; yes && pass < 20 && !result.complete && !result.refused && result.failures === 0; pass += 1) {
-      result = await pruneHeldHealth(store, id, { now: new Date(), budget: 500 });
+    let result = await pruneHeldHealth(store, id, { now: new Date(), dryRun: !yes, budget: Math.min(500, yes ? deletionsLeft : 500), countKept: true });
+    let deleted = result.holds + result.bodyweight + result.comments + result.files;
+    for (let pass = 0; yes && pass < 20 && !result.complete && !result.refused && result.failures === 0 && deletionsLeft - deleted > 0; pass += 1) {
+      result = await pruneHeldHealth(store, id, { now: new Date(), budget: Math.min(500, deletionsLeft - deleted) });
+      deleted += result.holds + result.bodyweight + result.comments + result.files;
     }
+    if (yes) deletionsLeft -= deleted;
     if (result.kept) {
       if (result.keptItems > 0) {
         keptAthletes += 1;
@@ -109,5 +136,12 @@ for (const id of ids) {
 console.log(
   `\nkept, not deleted: ${keptAthletes} athlete(s), ${keptItems} item(s) (never agreed or outdated consent: hidden from the coach, not auto-deleted)`,
 );
+if (capped) {
+  failed += 1;
+  console.error(
+    `\nStopped at the deletion cap (${maxDeletions}). The athletes not reached keep their data until the next run; ` +
+      "if this many deletions is not what you expected, look before raising SNB_HEALTH_PRUNE_MAX_DELETIONS.",
+  );
+}
 console.log(yes ? `\nDone. ${failed} athlete(s) need another run or a look.` : "\nNothing deleted. Re-run with --yes to apply.");
 process.exit(failed > 0 ? 1 : 0);

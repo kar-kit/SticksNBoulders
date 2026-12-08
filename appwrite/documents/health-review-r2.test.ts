@@ -236,3 +236,26 @@ describe("finding 4: the bucket scans are bounded and cheaper", () => {
     expect(w.files.has("set_videos/zz_mine")).toBe(false);
   });
 });
+
+describe("L6: two clocks, so a creation near a withdrawal is withheld, not deleted", () => {
+  const withdrew = "2026-12-05T12:00:00.000Z";
+  const at = (offsetMs: number) => new Date(Date.parse(withdrew) + offsetMs).toISOString();
+  async function verdict(createdAt: string) {
+    const w = new HealthWorld(A, C);
+    w.consentAt("health", true, "2026-12-01T00:00:00.000Z");
+    w.consentAt("health", false, withdrew);
+    const row = w.addWeighIn("20261205", 80);
+    row.$createdAt = createdAt;
+    return (await enforceRow(w.port, "bodyweight_entries", row, "create")).action;
+  }
+  it("a weigh-in created 4 minutes after the withdrawal row is withheld (the host clock may run behind)", async () => {
+    expect(await verdict(at(4 * 60_000))).toBe("withhold-row");
+  });
+  it("one created 6 minutes after is removed, and so is one a day after", async () => {
+    expect(await verdict(at(6 * 60_000))).toBe("remove-row");
+    expect(await verdict(at(24 * 3_600_000))).toBe("remove-row");
+  });
+  it("one created 4 minutes before the withdrawal row is withheld, as before", async () => {
+    expect(await verdict(at(-4 * 60_000))).toBe("withhold-row");
+  });
+});

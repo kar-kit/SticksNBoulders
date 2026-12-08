@@ -75,6 +75,19 @@ export interface Standing {
   unknownWording?: boolean;
 }
 
+/**
+ * `accepted_at` is stamped by the app's host and `$createdAt` by Appwrite, two
+ * clocks (round-2 L6). A weigh-in made a moment before a withdrawal, or after a
+ * grant, can carry a `$createdAt` on the wrong side of the consent row by the
+ * difference between them. So a row or file is removable only if the
+ * athlete's withdrawal was in force at its creation time moved either way by
+ * this margin: a creation inside it is withheld, never deleted. The margin
+ * leans toward the athlete by construction (the cost of being wrong is a
+ * withheld item, not a deleted one). 5 minutes is well past any NTP-managed
+ * skew; [Unverified] that forge's and Vercel's clocks are in fact within it.
+ */
+export const CLOCK_SKEW_MS = 5 * 60_000;
+
 export async function consentStanding(port: HealthFnPort, athleteId: string, createdAt: unknown): Promise<Standing> {
   let rows: Row[];
   try {
@@ -88,12 +101,17 @@ export async function consentStanding(port: HealthFnPort, athleteId: string, cre
   const at = typeof createdAt === "string" ? Date.parse(createdAt) : Number.NaN;
   const unknown = status === "outdated" ? { unknownWording: true } : {};
   if (Number.isNaN(at)) return { held, lawfulAtCreation: true, removable: false, ...unknown };
-  const then = stateFromRows(rows.filter((r) => typeof r.accepted_at === "string" && Date.parse(r.accepted_at) <= at));
+  const withdrawnAt = (instant: number): boolean => {
+    const then = stateFromRows(rows.filter((r) => typeof r.accepted_at === "string" && Date.parse(r.accepted_at) <= instant));
+    return then.health !== null && then.health.granted === false;
+  };
+  const atCreation = stateFromRows(rows.filter((r) => typeof r.accepted_at === "string" && Date.parse(r.accepted_at) <= at));
   return {
     held,
-    lawfulAtCreation: then.health?.granted === true,
-    // A withdrawal, and only a withdrawal, in force at the instant.
-    removable: then.health !== null && then.health.granted === false,
+    lawfulAtCreation: atCreation.health?.granted === true,
+    // A withdrawal, and only a withdrawal, in force at the instant and a skew
+    // either side of it.
+    removable: withdrawnAt(at - CLOCK_SKEW_MS) && withdrawnAt(at) && withdrawnAt(at + CLOCK_SKEW_MS),
     ...unknown,
   };
 }

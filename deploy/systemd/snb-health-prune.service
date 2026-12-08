@@ -22,6 +22,11 @@ WorkingDirectory=/home/websprint-server/personal/SticksNBoulders
 # never on disk, and every use logged to admin-access.log).
 Environment=PATH=/home/websprint-server/.nvm/versions/node/v26.5.1/bin:/usr/local/bin:/usr/bin:/bin
 Environment=SNB_REASON=health-prune-systemd
+# Where appwrite:backup writes (docs/backups.md). The prune refuses to delete
+# unless the newest dump here is under 26 hours old (round-2 L4). An
+# /etc/snb/health-prune.env line overrides it. SNB_HEALTH_PRUNE_MAX_DELETIONS
+# (default 200) caps one run's deletions; raise it there if a backlog is real.
+Environment=SNB_BACKUP_DIR=/home/websprint-server/snb-backups
 EnvironmentFile=-/etc/snb/health-prune.env
 # $$ is a literal $ for the shell; systemd would otherwise expand it.
 ExecStart=/bin/sh -c 'if [ "$$SNB_HEALTH_PRUNE_ENABLE" = "yes" ]; then exec /home/websprint-server/personal/snb-ops/with-snb-env.sh npm run health:prune -- --yes; else exec /home/websprint-server/personal/snb-ops/with-snb-env.sh npm run health:prune; fi'
