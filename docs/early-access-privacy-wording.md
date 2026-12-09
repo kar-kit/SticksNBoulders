@@ -1,7 +1,7 @@
 # Early-access sign-up: proposed privacy wording
 
-**A proposal for Mr. Mackey and Joey. Nothing here has been applied.** The consent
-gate, `app/privacy/page.tsx` and `app/terms/page.tsx` were not touched. This is
+**Applied on 2026-12-09 (round 10, W5), with Mr. Mackey's round 7 corrections: see "Applied wording" at the end. The sections below are the original proposal.** The consent
+gate and `app/terms/page.tsx` were not touched. This is
 what the sign-up flow in `docs/early-access.md` needs the policy to say once it is
 live, with what each change is based on. It flags; it is not legal advice. Points
 that need a solicitor are marked [SME to confirm].
@@ -101,3 +101,17 @@ row only; mailbox and Resend copies are not touched by it
 2. That the Gap about automatic deletion is still accurate on the day.
 3. That the form's consent line and the policy still agree if either is edited.
    `EARLY_ACCESS_CONSENT.version` exists so a change to the line is recorded per row.
+
+## Applied wording (2026-12-09, `app/privacy/page.tsx`)
+
+Mr. Mackey's round 7 (`mackey-round-7-pr155-f0a1085.md`, Major 1, Major 2, Minors 3, 4, 5) corrected the proposal in these ways, all applied:
+
+- **Resend.** No bracketed placeholder. The page says Resend keeps its own record "for its own stated period" and shows where Resend processes the data, the route that protects it when it leaves the UK, and how long Resend keeps its record of sends as a plain Gap (renders as "[To confirm: ...]"). Joey fills it after reading Resend's data processing terms and its log-retention setting; then the Gap goes and the facts go in. [Unverified] until then. [SME to confirm] processor status and the transfer route.
+- **IP and browser.** "This request record does not hold your IP address or your browser; our hosting providers keep ordinary logs", pointing to the Audit logs line in How long we keep it.
+- **Withdrawal.** "replying to any email we send you about this", because only the confirmation reaches the person today.
+- **Erasure.** The page promises deletion of the request and the mailbox copy only. It says Resend keeps its own record for its own stated period, and that backups of the request age out on the schedule in the Backups paragraph below; the six-week figure is not repeated.
+- **Voice.** "we", as the rest of the page.
+- **Gaps.** The "a waiting-list form is planned" Gap is gone (the form is built). The retention Gap is narrowed to "deletion on request is by hand; automatic deletion after 12 months ships after the alpha, and until then nothing is deleted automatically". The Resend Gap is new. Gap count on /privacy: 15 before, 15 after.
+- **Version.** No bump: go-live is 2026-12-09 and the privacy label already equals it (Mackey Q4). If go-live slips past today, bump `PRIVACY_VERSION` only, to the real date.
+
+Tests: `app/privacy-early-access.test.tsx` pins each replaced string and fails on any bracketed text on /privacy that is not a rendered Gap.
