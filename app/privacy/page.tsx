@@ -377,11 +377,13 @@ const SECTIONS: LegalSection[] = [
         </P>
         {/* docs/backups.md sections 2, 3 and 3a: the nightly dump on the server, its replica on another virtual disk of
             the same physical server, the weekly whole-server copy and the video snapshots. The window is
-            lib/legal/backup-window.ts; the four protected archives are listed in docs/backups.md 3a. */}
+            lib/legal/backup-window.ts; the four protected archives are listed in docs/backups.md 3a. The weekly
+            vzdump job first runs Sunday 2026-12-13 and no weekly archive exists before then, so the text says it
+            starts on that date; once the first archive is on atlas, change "starts on 13 December 2026" to "is kept". */}
         <P>
           <Strong>Backups.</Strong> We take a backup of the service every night so that we can restore it if something goes
           wrong. A second copy of it is kept on another virtual disk of the same physical server, a weekly copy of the whole
-          server is kept, and snapshots of our video storage are kept. Each is deleted on its own timetable. {BACKUP_WINDOW_LONG}{" "}
+          server starts on 13 December 2026, and snapshots of our video storage are kept. Each is deleted on its own timetable. {BACKUP_WINDOW_LONG}{" "}
           Nobody uses them except to restore the service. Both copies are on servers we control, with access limited by
           network and account permissions, and the copy between them travels over encrypted SSH. Because both are on the same
           physical server, they would not survive losing it, which is why we promise no backup (see Security below).
