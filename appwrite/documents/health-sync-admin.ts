@@ -2,6 +2,7 @@ import { Client, Query, Storage, TablesDB } from "node-appwrite";
 import { HEALTH_FIELD_COLUMNS, isHealthRow } from "@/lib/legal/health-gate";
 import { consentStateFor, adminConsentTables } from "./consent-admin";
 import type { HealthPruneStore } from "./health-prune";
+import { FileCursorNotFound } from "./health-sync";
 import type { Row } from "./provenance";
 
 /**
@@ -98,9 +99,21 @@ export function adminHealthSyncStore(
         try {
           files = (await storage.listFiles({ bucketId, queries })).files as Array<{ $id: string; $permissions?: string[]; $updatedAt?: string }>;
         } catch (error) {
-          // A bucket the instance does not have is no files.
-          if (isMissing(error)) return out;
-          throw error;
+          if (!isMissing(error)) throw error;
+          // A 404 is two different answers. Without a cursor it is a bucket the
+          // instance does not have: no files. With one it may be the cursor (a
+          // file deleted since it was written), and that must never read as an
+          // empty, finished bucket: ask whether the bucket answers at all.
+          if (cursor === null) return out;
+          const bucketThere = await storage.listFiles({ bucketId, queries: [Query.limit(1)] }).then(
+            () => true,
+            (probe: unknown) => {
+              if (isMissing(probe)) return false;
+              throw probe;
+            },
+          );
+          if (!bucketThere) return out;
+          throw new FileCursorNotFound(bucketId, cursor);
         }
         for (const file of files) {
           out.push({ $id: file.$id, $permissions: Array.isArray(file.$permissions) ? file.$permissions : [], $updatedAt: file.$updatedAt });

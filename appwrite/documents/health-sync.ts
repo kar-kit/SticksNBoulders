@@ -136,6 +136,13 @@ export function parseFileScanCursor(input: unknown): FileScanCursor | null {
   return { direction, buckets: out };
 }
 
+/** A store's answer when a list cursor names a file that is not there (as against a bucket that is not there). */
+export class FileCursorNotFound extends Error {
+  constructor(bucketId: string, cursor: string) {
+    super(`list cursor ${cursor} not found in ${bucketId}`);
+  }
+}
+
 type ScanDirection = FileScanCursor["direction"];
 type ListedFile = { $id: string; $permissions: string[]; $updatedAt?: string };
 
@@ -204,20 +211,33 @@ export class FileScan {
   }
   /**
    * A page of the bucket. A cursor carried over from an earlier request may
-   * name a file that has since been deleted, which the list refuses: that
-   * bucket is read again from its start rather than failing the whole call.
+   * name a file that has since been deleted. Whether the store says so (a
+   * refusal, or `FileCursorNotFound`) or answers with an empty list, that is
+   * not "nothing left": the bucket is read again from its start, never taken
+   * as finished. A missing bucket is a different answer and is the store's to
+   * give (no files); it never reaches here as an error.
    */
   async page(store: Pick<HealthSyncStore, "filesPage">, bucketId: HealthBucket, after: string | null): Promise<ListedFile[]> {
-    if (after !== null && this.resumed.get(bucketId) === after) {
-      this.resumed.delete(bucketId);
-      try {
-        return await store.filesPage(bucketId, after, FILE_PAGE);
-      } catch {
-        this.todo.set(bucketId, "");
-        return store.filesPage(bucketId, null, FILE_PAGE);
-      }
+    if (after === null) return store.filesPage(bucketId, null, FILE_PAGE);
+    const carried = this.resumed.get(bucketId) === after;
+    if (carried) this.resumed.delete(bucketId);
+    let page: ListedFile[];
+    try {
+      page = await store.filesPage(bucketId, after, FILE_PAGE);
+    } catch (error) {
+      // A carried-over cursor's refusal cannot be told from a stale cursor, so it restarts.
+      if (carried || error instanceof FileCursorNotFound) return this.restart(store, bucketId);
+      throw error;
     }
-    return store.filesPage(bucketId, after, FILE_PAGE);
+    // Only a carried-over cursor is doubted when it lists nothing: one this
+    // scan wrote itself names a file it just listed. A restart is one extra
+    // list call (not charged to the ceiling) per bucket per call.
+    if (carried && page.length === 0) return this.restart(store, bucketId);
+    return page;
+  }
+  private restart(store: Pick<HealthSyncStore, "filesPage">, bucketId: HealthBucket): Promise<ListedFile[]> {
+    this.todo.set(bucketId, "");
+    return store.filesPage(bucketId, null, FILE_PAGE);
   }
   /** Where to carry on, or null when every bucket is done. */
   cursor(): FileScanCursor | null {

@@ -167,6 +167,61 @@ describe("a ceiling-limited sync is incomplete (N1)", () => {
   });
 });
 
+describe("a cursor that names a file that is gone (round-5 item 3)", () => {
+  const stale: FileScanCursor = { direction: "withhold", buckets: { set_videos: "gone_file" } };
+  // Appwrite's answer to a list cursor it cannot find is live-only: an error, a
+  // 404, or an empty list. None of them may finish the bucket.
+  it.each(["refuse", "not-found", "empty"] as const)("restarts the bucket when the store answers %s", async (mode) => {
+    const w = new HealthWorld(A, C);
+    w.missingCursor = mode;
+    bigBucket(w, "set_videos", 30);
+    orphan(w, "set_videos", "a0_orphan");
+    const r = await syncHealthVisibility(w.store, A, { ...REQUEST_SYNC, fileCursor: stale });
+    expect(r).toMatchObject({ complete: true, failures: 0, files: 1 });
+    expect(w.fileReadableBy("set_videos", "a0_orphan", C)).toBe(false);
+  });
+
+  it("the same holds for the delete (prune) walk", async () => {
+    for (const mode of ["refuse", "not-found", "empty"] as const) {
+      const w = new HealthWorld(A, C);
+      w.consent("health", true);
+      w.consent("health", false);
+      w.missingCursor = mode;
+      orphan(w, "set_videos", "zz_orphan", withheldVideoPermissions({ athleteId: A }));
+      const r = await pruneHeldHealth(w.store, A, { now: NOW, force: true, fileCursor: { direction: "prune", buckets: { set_videos: "gone_file" } } });
+      expect(r.complete).toBe(true);
+      expect(w.files.has("set_videos/zz_orphan")).toBe(false);
+    }
+  });
+
+  it("an empty answer to a cursor this scan wrote is the end of the bucket, not a restart (no loop on an exact multiple of a page)", async () => {
+    const w = new HealthWorld(A, C);
+    bigBucket(w, "set_videos", FILE_PAGE * 2);
+    const scan = new FileScan(undefined, "withhold");
+    let lists = 0;
+    const counting = { filesPage: (...args: Parameters<typeof w.store.filesPage>) => (lists += 1, w.store.filesPage(...args)) };
+    let after: string | null = null;
+    for (let i = 0; i < 5 && scan.pending().includes("set_videos"); i += 1) {
+      const page = await scan.page(counting, "set_videos", after);
+      if (page.length < FILE_PAGE) scan.done("set_videos");
+      else {
+        after = page[page.length - 1].$id;
+        scan.advance("set_videos", after);
+      }
+    }
+    expect(scan.pending()).not.toContain("set_videos");
+    expect(lists).toBe(3);
+  });
+
+  it("a store that fails for any other reason fails the call: an outage is not a stale cursor", async () => {
+    const w = new HealthWorld(A, C);
+    bigBucket(w, "set_videos", 5);
+    const scan = new FileScan(30, "withhold");
+    const down = { filesPage: async () => { throw Object.assign(new Error("down"), { code: 500 }); } };
+    await expect(scan.page(down, "set_videos", "a000002")).rejects.toThrow("down");
+  });
+});
+
 describe("a ceiling-limited delete-held is incomplete, not 'deleted' (N1)", () => {
   function withdrawnWorld() {
     const w = new HealthWorld(A, C);

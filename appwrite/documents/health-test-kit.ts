@@ -3,6 +3,7 @@ import { CURRENT_VERSIONS } from "@/lib/legal/versions";
 import { circleTeamId } from "./circle";
 import type { HealthFnPort } from "./health-gate-fn";
 import type { HealthPruneStore } from "./health-prune";
+import { FileCursorNotFound } from "./health-sync";
 import {
   bodyweightPermissions,
   commentPermissions,
@@ -38,6 +39,8 @@ export class HealthWorld {
   log: string[] = [];
   /** Make the next call to any of these methods throw once. */
   failNext = new Set<string>();
+  /** How `filesPage` answers a cursor that names a file that is not there: Appwrite's behaviour is live-only, so both are covered. */
+  missingCursor: "refuse" | "empty" | "not-found" = "refuse";
   /**
    * Runs just before a write, to stage a concurrent actor: keys are
    * "createRow:<table>", "updateRow:<table>", "deleteRow:<table>". Each runs
@@ -210,7 +213,11 @@ export class HealthWorld {
       if (after) {
         // As for rows: the cursor must be a file that is still there.
         const at = files.findIndex((f) => f.$id === after);
-        if (at < 0) throw Object.assign(new Error(`cursor ${after} not found`), { code: 400 });
+        if (at < 0) {
+          if (this.missingCursor === "empty") return [];
+          if (this.missingCursor === "not-found") throw new FileCursorNotFound(bucketId, after);
+          throw Object.assign(new Error(`cursor ${after} not found`), { code: 400 });
+        }
         files = files.slice(at + 1);
       }
       return files.slice(0, limit).map((f) => ({ $id: f.$id, $permissions: [...f.$permissions], $updatedAt: f.$updatedAt }));
