@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  */
 
 const fake = vi.hoisted(() => ({
-  failAt: "session" as "session" | "membership" | "coach",
+  failAt: "session" as "session" | "membership" | "coach" | "none",
   memberships: 0,
   made: 0,
   users: [] as string[],
@@ -30,6 +30,9 @@ vi.mock("node-appwrite", () => {
     setSession = () => this;
   }
   class Users {
+    constructor() {
+      return lenient(this);
+    }
     create = async () => {
       const $id = `user${(fake.made += 1)}`;
       fake.users.push($id);
@@ -42,6 +45,9 @@ vi.mock("node-appwrite", () => {
     delete = async ({ userId }: { userId: string }) => void fake.deletedUsers.push(userId);
   }
   class Teams {
+    constructor() {
+      return lenient(this);
+    }
     create = async ({ teamId }: { teamId: string }) => (fake.teams.push(teamId), { $id: teamId });
     createMembership = async () => {
       fake.memberships += 1;
@@ -50,7 +56,12 @@ vi.mock("node-appwrite", () => {
     };
     delete = async ({ teamId }: { teamId: string }) => void fake.deletedTeams.push(teamId);
   }
+  /** Whatever the probe calls that is not modelled answers with an empty success. */
+  const lenient = <T extends object>(target: T): T => new Proxy(target, { get: (t, key, receiver) => (key in t || key === "then" || typeof key === "symbol" ? Reflect.get(t, key, receiver) : async () => ({ rows: [], files: [], total: 0 })) });
   class TablesDB {
+    constructor() {
+      return lenient(this);
+    }
     getRow = async () => ({});
     listRows = async () => ({ rows: [], total: 0 });
     createRow = async ({ rowId }: { rowId: string }) => {
@@ -65,8 +76,12 @@ vi.mock("node-appwrite", () => {
     };
   }
   class Storage {
+    constructor() {
+      return lenient(this);
+    }
     deleteFile = async () => {};
     createFile = async () => ({ $id: "clip" });
+    getFile = async () => ({});
   }
   return {
     Client,
@@ -127,6 +142,15 @@ describe("appwrite:probe teardown", () => {
     expect(fake.deletedUsers).toHaveLength(4);
     expect(fake.deletedTeams).toHaveLength(2);
     expect(vi.mocked(console.error).mock.calls.join(" ")).toMatch(/Teardown left behind: sets\//);
+    expect(process.exitCode).toBe(1);
+  });
+
+  it("a run that reaches the end with a removal that fails says so and does not exit 0 (R6-2)", async () => {
+    fake.failAt = "none";
+    fake.deleteRowFails = true;
+    await import(/* @vite-ignore */ probe);
+    expect(vi.mocked(console.error).mock.calls.join(" ")).toMatch(/Teardown left behind: /);
+    expect(vi.mocked(console.log).mock.calls.join(" ")).not.toContain("Probe users, teams and rows removed");
     expect(process.exitCode).toBe(1);
   });
 });

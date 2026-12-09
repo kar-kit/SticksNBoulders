@@ -362,17 +362,18 @@ Function's `HEALTH_CONSENT_GATE` variable is `on`, or cannot be read, unless
 `SNB_RESTORE_WITH_GATE_ON=yes` is set in the shell (`appwrite/backup/restore-gate.ts`; the plan
 prints the gate's state and writes nothing either way).
 
-**The gate goes back on only after the row and file counts match the dump. Draining the executions
-first lowers the odds of a mismatch; it is not the check.** A bulk restore queues one execution per
+**The gate goes back on only after the row and file counts match the dump and the sync's dry run has
+nothing to change. Draining the executions first lowers the odds of a mismatch; it is not the check.** A bulk restore queues one execution per
 row and per file, and [Inference] the Functions worker can run behind the restore. [Inference] The
 Function reads `HEALTH_CONSENT_GATE` from its variables when an execution *runs*, not when it was
 queued, so an execution still waiting when you flip the variable would run with the gate on and
 judge a restored row (round-4 N4). Whether it does is [Unverified] (it depends on how 1.9.6 hands
 variables to a warm runtime). The drain checks below lean on that and on an execution-list filter
-that is also [Unverified], so neither can be the thing that says it is safe. The primary backstop is
-the row-count comparison under "Verify nothing was judged": a row the Function judged is a missing
-row, and a count is a count whatever the runtime did. Do the drain first, then the comparison, and
-trust the comparison.
+that is also [Unverified], so neither can be the thing that says it is safe. The backstop is the pair
+under "Verify nothing was judged", and it needs both halves: the count comparison catches an
+execution that DELETED something (a count is a count whatever the runtime did), and the `health:sync`
+dry run catches one that withheld or held something (counts do not move for those). Do the drain
+first, then both checks, and trust them over the drain.
 
 1. Drain, as a precaution. In the Appwrite Console, Functions, validate-row, Executions: filter by status. There must be
    no `waiting` and no `processing` execution. Or ask the API for them (the same key the scripts
@@ -387,23 +388,40 @@ trust the comparison.
 3. Only then run the sync and the verification below, and turn the gate on once the counts match.
    A drain that reads clean never replaces the count comparison.
 
-**Verify nothing was judged (the primary backstop).** Before the gate goes on, and again a few
-minutes after: the live row counts must equal the dump's, because a gate-on execution that ran late
-shows up as a missing row, and `npm run health:sync` (the dry run) must report nothing to change for
-athletes who hold the consent. For the tables the gate can delete from:
+**Verify nothing was judged (both checks, before the gate goes on and again a few minutes after).**
 
-```bash
-for t in bodyweight_entries set_comments health_holds; do
-  echo "$t dump: $(jq '.rows | length' .appwrite-backup/<timestamp>/tables/$t.json)"
-done
-# live: Console, Databases, <table>, the total at the foot of the list (or a limit(1) list's `total`);
-# files: jq 'length' .appwrite-backup/<timestamp>/files.json against the three buckets' totals.
-```
+1. **Counts, which catch deletions only.** A gate-on execution that ran late and DELETED a restored
+   row or file shows up as a live count below the dump's. For the tables and buckets the gate can
+   delete from (`bodyweight_entries`, `set_comments`, and the three health buckets):
 
-The numbers match right after a restore into an empty instance. They differ legitimately only for
-rows written between the dump and the restore. A live count lower than the dump's, for a table or
-bucket the gate judges, means an execution ran with the gate on: restore that table or bucket again
-(a restore skips what is there), and do not turn the gate on until they match.
+   ```bash
+   B=.appwrite-backup/<timestamp>
+   for t in bodyweight_entries set_comments health_holds; do
+     echo "$t dump: $(jq '.rows | length' $B/tables/$t.json)"
+   done
+   # files.json lists every bucket's files, avatars included: count the three health buckets only.
+   for b in set_videos set_video_posters set_video_proxies; do
+     echo "$b dump: $(jq --arg b $b '[.[] | select(.bucketId == $b)] | length' $B/files.json)"
+   done
+   # live rows: Console, Databases, <table>, the total at the foot of the list.
+   # live files, same key as the drain check above (nothing is printed but the total):
+   for b in set_videos set_video_posters set_video_proxies; do
+     echo "$b live: $(curl -s -G "$NEXT_PUBLIC_APPWRITE_ENDPOINT/storage/buckets/$b/files" -H "X-Appwrite-Project: $NEXT_PUBLIC_APPWRITE_PROJECT_ID" -H "X-Appwrite-Key: $APPWRITE_API_KEY" --data-urlencode 'queries[]={"method":"limit","values":[1]}' | jq .total)"
+   done
+   ```
+
+   A live count lower than the dump's means an execution ran with the gate on: restore that table or
+   bucket again (a restore skips what is there). A `health_holds` count HIGHER than the dump's is also
+   a finding: an execution moved a note or a clip pointer into a hold. The numbers match right after a
+   restore into an empty instance and differ legitimately only for rows and files written between the
+   dump and the restore.
+2. **`npm run health:sync` (the dry run), which catches the rest.** What the counts do not see: a
+   weigh-in, reply or clip that was only re-stamped (withheld, count unchanged), and the notes and clip
+   pointers on `sets`, `sessions` and `sick_days` that were moved into `health_holds` (those three
+   tables are not compared at all). The dry run must report nothing to change for athletes who hold the
+   consent.
+
+Do not turn the gate on until both are clean.
 
 **Dates on restored rows.** The restore does not send the dump's `$createdAt` and `$updatedAt`
 by default. [Unverified] that Appwrite 1.9.6 accepts them in `data` on a server-side create, and if

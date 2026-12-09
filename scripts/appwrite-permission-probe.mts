@@ -17,6 +17,7 @@ import { Client, ID, Query, Storage, TablesDB, Teams, Users, type Models } from 
 import { createServerClient } from "../appwrite/server-client";
 import { serverAppwriteConfig } from "../appwrite/env";
 import { dedupeSdkWarnings } from "../appwrite/dedupe-sdk-warning";
+import { probeOutcome } from "./appwrite-permission-probe-outcome";
 import { circleTeamId, CIRCLE_ROLES } from "../appwrite/documents/circle";
 import {
   accessCodePermissions,
@@ -104,6 +105,7 @@ teams.create = (async (params: { teamId: string }) => {
   return team;
 }) as unknown as typeof teams.create;
 
+const strays: string[] = [];
 try {
   // --- cast -------------------------------------------------------------
   const joey = await mkUser("joey", "Joey Pang");
@@ -521,7 +523,6 @@ try {
     // --- teardown -------------------------------------------------------
     // Each removal is its own try, so one that fails (or a row the probe
     // already deleted, which is a 404) does not strand the rest.
-    const strays: string[] = [];
     const remove = async (what: string, fn: () => Promise<unknown>) => {
       try {
         await fn();
@@ -551,10 +552,8 @@ try {
   }
 
 
-const failed = results.filter((r) => !r.ok);
-console.log(
-  failed.length === 0
-    ? `\n${results.length}/${results.length} passed. Probe users, teams and rows removed.`
-    : `\n${failed.length} FAILED: ${failed.map((f) => f.label).join("; ")}`,
-);
-process.exitCode = failed.length === 0 ? 0 : 1;
+// The teardown's leftovers count: this line used to overwrite the exit code the
+// teardown set, so a run that left rows behind exited 0 (round-6 R6-2).
+const outcome = probeOutcome(results, strays);
+console.log(outcome.line);
+process.exitCode = outcome.exitCode;
