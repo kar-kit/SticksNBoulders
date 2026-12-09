@@ -24,6 +24,7 @@ import { schema } from "../appwrite/schema";
 import { dumpInstance } from "../appwrite/backup/dump";
 import { backupDirName, writeBackup } from "../appwrite/backup/files";
 import { appwriteSource } from "./backup-driver";
+import { readResetInventory } from "./appwrite-inventory";
 
 dedupeSdkWarnings();
 
@@ -39,12 +40,9 @@ const functions = new Functions(client);
 console.log(`${confirmed ? "Resetting" : "Planning reset of"} ${config.endpoint}`);
 console.log(`  project ${config.projectId}, database ${schema.id}\n`);
 
-const databases = await db.list();
-const exists = databases.databases.some((d) => d.$id === schema.id);
-
-const tables = exists ? (await db.listTables({ databaseId: schema.id })).tables : [];
-const buckets = (await storage.listBuckets()).buckets;
-const fns = (await functions.list()).functions;
+// Read in full: every Appwrite list answers 25 unless asked for more, and a
+// table left out here is left out of the backup below as well.
+const { tables, buckets, fns } = await readResetInventory(db, storage, functions, schema.id);
 
 if (tables.length === 0 && buckets.length === 0 && fns.length === 0) {
   console.log("Nothing to reset.");
