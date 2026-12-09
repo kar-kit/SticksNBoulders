@@ -285,8 +285,8 @@ const SECTIONS: LegalSection[] = [
           </LI>
         </UL>
         <P>
-          Several of these are US companies. Where personal data goes to the US we rely on{" "}
-          <Gap>the transfer mechanism for each provider: UK extension to the Data Privacy Framework, or the UK addendum to standard clauses</Gap>.
+          Several of these are US companies, so some of your personal data is processed in the US or can be reached from
+          there. We are confirming the legal safeguard for each provider and will name it here before this policy is final.
         </P>
       </>
     ),
