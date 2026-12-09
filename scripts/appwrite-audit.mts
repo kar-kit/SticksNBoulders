@@ -108,6 +108,7 @@ import {
   type ResourceRule,
 } from "../appwrite/audit/rules";
 import { adminAccessTables, issueAccessCode } from "../appwrite/documents/access-code-admin";
+import { adminEarlyAccessTables, recordEarlyAccessRequest } from "../appwrite/documents/early-access-admin";
 import { POST as circleRoute } from "../app/api/circle/route";
 import { POST as inviteRoute } from "../app/api/invite/route";
 import { POST as linkRoute } from "../app/api/link/route";
@@ -387,6 +388,20 @@ try {
   targets.access_codes = accessCode.code;
   createdRows.push({ table: "access_codes", id: accessCode.code });
   check("issueAccessCode writes a code naming A's coach (access_codes write)", !!accessCode.code);
+
+  // v30: an early-access request. Also no route a session can call: the public
+  // route and the dashboard use early-access-admin.ts with the API key, so the
+  // fixture goes through the same helper, under an address on example.com.
+  const lead = await recordEarlyAccessRequest(adminEarlyAccessTables(admin), D, {
+    email: `audit-${stamp}@example.com`,
+    athletes: null,
+    source: "audit",
+    consentVersion: "audit",
+    consentText: "Audit fixture.",
+  });
+  targets.early_access_requests = lead.record.id;
+  createdRows.push({ table: "early_access_requests", id: lead.record.id });
+  check("recordEarlyAccessRequest stores a request (early_access_requests write)", lead.created);
 
   // The link, redeemed by the athlete.
   const linked = await callRoute(linkRoute as Handler, "/api/link", A, { code });
@@ -985,6 +1000,9 @@ try {
     // v29: a code is an account. One a session could mint is a door it could
     // open, so no actor's create may land, the named coach's included.
     await forged(ruleFor("access_codes"), actor, "access_codes", `AUD-A${ACTORS.indexOf(actor)}${stamp.slice(-6)}`, { coach_id: ID.unique(), created_at: now(), expires_at: new Date(Date.now() + 86_400_000).toISOString(), status: "active", uses: 0 }, readableByEveryone(), `createRow minting an access code, ${EVERYONE}`);
+    // v30: a request a session could write is an address it could make the
+    // dashboard email, so no actor's create may land.
+    await forged(ruleFor("early_access_requests"), actor, "early_access_requests", `audit-ea${ACTORS.indexOf(actor)}${stamp.slice(-6)}`, { email: `forged-${ACTORS.indexOf(actor)}-${stamp}@example.com`, source: "audit", created_at: now(), consent_version: "audit", consent_text: "Forged." }, readableByEveryone(), `createRow storing a request, ${EVERYONE}`);
     await forged(ruleFor("coach_athlete_links"), actor, "coach_athlete_links", ID.unique(), { coach_id: forgerId(actor), athlete_id: actor === "coach" ? B.id : A.id, status: "active", linked_at: now() }, readableByEveryone(), "createRow granting themselves a coach link");
     // Programming for A, written by anyone but the route. Every table of it.
     const programBase = { coach_id: forgerId(actor), athlete_id: A.id };
@@ -1276,6 +1294,8 @@ try {
       // v29: re-pointing a code at another coach would link its claimant to
       // somebody's roster; the label is the column that differs per actor.
       access_codes: { label: tag },
+      // v30: the error class is a column any actor could write a different value to.
+      early_access_requests: { email_error: `hijacked-${n}` },
       // F27: re-pointing A's device is how a hijacker would read A's lock screen.
       push_subscriptions: { endpoint: `https://fcm.googleapis.com/fcm/send/hijacked-${n}` },
       // v28: rewriting the version is how a hijacker would make A's acceptance

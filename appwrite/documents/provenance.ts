@@ -97,6 +97,10 @@ export function expectedStamp(tableId: string, row: Row): string[] | null {
         // Names nobody to stamp for: the policy is empty. A scan that finds a
         // grant on one of these rows has found a row written around the helper.
         return POLICIES.access_codes();
+      case "early_access_requests":
+        // As for access_codes: nobody to stamp for, and any grant on a row is a
+        // row written around the helper.
+        return POLICIES.early_access_requests();
       case "api_tokens":
       case "api_requests":
         return POLICIES[tableId]({ ownerId: str(row, "owner_id") });

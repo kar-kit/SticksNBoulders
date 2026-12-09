@@ -29,6 +29,7 @@ import {
   apiTokenPermissions,
   consentPermissions,
   accessCodePermissions,
+  earlyAccessPermissions,
   commentPermissions,
   reactionPermissions,
   referenceMaxPermissions,
@@ -2075,6 +2076,101 @@ export async function recordConsent(deps: WriteDeps, actor: Actor, input: Record
     },
     permissions: consentPermissions({ userId: actor.userId }),
   });
+}
+
+/* -------------------------------------------------------------------------
+ * Early-access requests (schema v30)
+ *
+ * Server-only, like access codes. Written by POST /api/request-access and the
+ * tailnet dashboard through appwrite/documents/early-access-admin.ts, which is
+ * the only caller. Nobody's session reads or writes the table.
+ * ---------------------------------------------------------------------- */
+
+export type EarlyAccessEmailStatus = "pending" | "sent" | "failed";
+
+export interface CreateEarlyAccessInput {
+  /** Derived from the address by earlyAccessRowId, so one address is one row. */
+  rowId: string;
+  /** Already normalised and validated by parseLead. */
+  email: string;
+  athletes: "1-5" | "6-15" | "16-30" | "30+" | null;
+  source: string;
+  /** The version id and words the form showed (lib/marketing/leads.ts). */
+  consentVersion: string;
+  consentText: string;
+}
+
+const EARLY_ACCESS_SOURCE = /^[a-z][a-z-]{0,23}$/;
+
+/**
+ * Stores a request. A 409 here is NOT a failure: the row id comes from the
+ * address, so a conflict means this address has asked before, and the caller
+ * reads the existing row instead (early-access-admin.ts). Optional columns are
+ * left out rather than written as null, so the row is exactly what was asked
+ * for. Both email states start as "pending"; they move only through
+ * setEarlyAccessEmailState.
+ */
+export async function createEarlyAccessRequest(deps: WriteDeps, input: CreateEarlyAccessInput) {
+  if (input.email.length === 0 || input.email.length > 254) throw new Error("createEarlyAccessRequest: bad email length");
+  if (!EARLY_ACCESS_SOURCE.test(input.source)) throw new Error("createEarlyAccessRequest: bad source");
+  if (input.consentVersion.length === 0 || input.consentVersion.length > 16) {
+    throw new Error("createEarlyAccessRequest: bad consent version");
+  }
+  if (input.consentText.length === 0 || input.consentText.length > 300) {
+    throw new Error("createEarlyAccessRequest: bad consent text");
+  }
+  return deps.writer.createRow({
+    databaseId: deps.databaseId,
+    tableId: "early_access_requests",
+    rowId: input.rowId,
+    data: {
+      email: input.email,
+      ...(input.athletes !== null && { athletes: input.athletes }),
+      source: input.source,
+      created_at: iso(deps.now()),
+      consent_version: input.consentVersion,
+      consent_text: input.consentText,
+      reply_status: "pending",
+      notify_status: "pending",
+      email_attempts: 0,
+    },
+    permissions: earlyAccessPermissions(),
+  });
+}
+
+export interface EarlyAccessEmailPatch {
+  reply?: EarlyAccessEmailStatus;
+  notify?: EarlyAccessEmailStatus;
+  /** A short class of the last failure, or null once nothing is failing. */
+  error?: string | null;
+  attempts?: number;
+}
+
+/**
+ * Records where the two emails got to. A status moving to "sent" stamps its own
+ * time. Only the columns named are touched.
+ */
+export async function setEarlyAccessEmailState(deps: WriteDeps, rowId: string, patch: EarlyAccessEmailPatch) {
+  const at = iso(deps.now());
+  return deps.writer.updateRow({
+    databaseId: deps.databaseId,
+    tableId: "early_access_requests",
+    rowId,
+    data: {
+      ...(patch.reply !== undefined && { reply_status: patch.reply }),
+      ...(patch.reply === "sent" && { reply_at: at }),
+      ...(patch.notify !== undefined && { notify_status: patch.notify }),
+      ...(patch.notify === "sent" && { notify_at: at }),
+      ...(patch.error !== undefined && { email_error: patch.error === null ? null : patch.error.slice(0, 40) }),
+      ...(patch.attempts !== undefined && { email_attempts: patch.attempts }),
+    },
+    permissions: earlyAccessPermissions(),
+  });
+}
+
+/** Deletes a request: the erasure route for a person who asks to come off the list. */
+export async function deleteEarlyAccessRequest(deps: WriteDeps, rowId: string) {
+  return deps.writer.deleteRow({ databaseId: deps.databaseId, tableId: "early_access_requests", rowId });
 }
 
 export { circleTeamId };

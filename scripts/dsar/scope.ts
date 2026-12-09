@@ -90,6 +90,12 @@ export function erasureRules(consents: ConsentErasure): Readonly<Record<string, 
     // belongs to the issuer: erasing a coach must not erase the record that a
     // third person was let in, and erasing a claimant must not reopen the code.
     access_codes: { coach_id: "anonymise", claimed_by: "anonymise" },
+    // v30. No person column: a request for early access is keyed by an email
+    // address, not by an account, so no user id finds it and an account erasure
+    // leaves it alone on purpose (a coach who asked for access and a coach with
+    // an account are not necessarily the same address). Erasing one is the
+    // dashboard's Delete button, docs/early-access.md.
+    early_access_requests: {},
     coach_athlete_links: { athlete_id: "delete", coach_id: "delete" },
     push_subscriptions: { user_id: "delete" },
     api_tokens: { owner_id: "delete" },
@@ -139,6 +145,7 @@ export const ERASE_ORDER: readonly string[] = [
   "exercises",
   "invite_codes",
   "access_codes",
+  "early_access_requests",
   "coach_athlete_links",
   "push_subscriptions",
   "api_requests",
