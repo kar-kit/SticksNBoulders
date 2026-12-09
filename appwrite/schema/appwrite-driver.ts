@@ -1,9 +1,19 @@
 import { Storage, TablesDB, type Client } from "node-appwrite";
 import type { SchemaDriver } from "./driver";
 import type { CurrentState, NumericColumnSpec } from "./plan";
+import { listAll } from "./list-all";
 import type { BucketSpec, ColumnSpec, IndexSpec, TableSpec } from "./types";
 
 const INDEX_TYPE = { key: "key", unique: "unique", fulltext: "fulltext" } as const;
+
+/**
+ * Appwrite lists answer 25 items unless asked for more. A table's columns and
+ * indexes arrive embedded in the table, and nobody has checked that the server
+ * embeds more than a first page of them, so a table at that size is read again
+ * through its own paged list rather than trusted. No table is that wide today
+ * (the widest has 20 columns, 4 indexes); this is for the day one is.
+ */
+const DEFAULT_PAGE = 25;
 
 /** Appwrite builds columns in the background; this is how long we wait. */
 const COLUMN_READY_TIMEOUT_MS = 30_000;
@@ -25,7 +35,7 @@ export function createAppwriteDriver(client: Client): SchemaDriver {
   /** Buckets live beside the database rather than inside it, so they are read
    *  separately -- and a missing database must not hide an existing bucket. */
   const readBuckets = async () => {
-    const { buckets } = await storage.listBuckets();
+    const buckets = await listAll("buckets", (queries) => storage.listBuckets({ queries }), (r) => r.buckets);
     return buckets.map((b) => ({
       id: b.$id,
       permissions: b.$permissions ?? [],
@@ -40,21 +50,39 @@ export function createAppwriteDriver(client: Client): SchemaDriver {
 
   return {
     async readState(databaseId) {
-      const databases = await db.list();
-      const databaseExists = databases.databases.some((d) => d.$id === databaseId);
+      const databases = await listAll("databases", (queries) => db.list({ queries }), (r) => r.databases);
+      const databaseExists = databases.some((d) => d.$id === databaseId);
       if (!databaseExists) {
         return { databaseExists: false, tables: [], buckets: await readBuckets() };
       }
 
-      const tables = await db.listTables({ databaseId });
-      return {
-        databaseExists: true,
-        buckets: await readBuckets(),
-        tables: tables.tables.map((t) => ({
+      const tables = await listAll("tables", (queries) => db.listTables({ databaseId, queries }), (r) => r.tables);
+      const buckets = await readBuckets();
+      const rows: CurrentState["tables"] = [];
+      for (const t of tables) {
+        const embeddedColumns = (t.columns ?? []) as Array<Record<string, unknown>>;
+        const embeddedIndexes = (t.indexes ?? []) as Array<Record<string, unknown>>;
+        const columns =
+          embeddedColumns.length < DEFAULT_PAGE
+            ? embeddedColumns
+            : ((await listAll(
+                `columns of ${t.$id}`,
+                (queries) => db.listColumns({ databaseId, tableId: t.$id, queries }),
+                (r) => r.columns,
+              )) as Array<Record<string, unknown>>);
+        const indexes =
+          embeddedIndexes.length < DEFAULT_PAGE
+            ? embeddedIndexes
+            : ((await listAll(
+                `indexes of ${t.$id}`,
+                (queries) => db.listIndexes({ databaseId, tableId: t.$id, queries }),
+                (r) => r.indexes,
+              )) as Array<Record<string, unknown>>);
+        rows.push({
           id: t.$id,
           permissions: t.$permissions ?? [],
           rowSecurity: Boolean(t.rowSecurity),
-          columns: (t.columns ?? []).map((c: Record<string, unknown>) => ({
+          columns: columns.map((c) => ({
             key: String(c.key),
             type: String(c.type),
             required: Boolean(c.required),
@@ -64,14 +92,15 @@ export function createAppwriteDriver(client: Client): SchemaDriver {
             min: bound(c.min),
             max: bound(c.max),
           })),
-          indexes: (t.indexes ?? []).map((i: Record<string, unknown>) => ({
+          indexes: indexes.map((i) => ({
             key: String(i.key),
             type: String(i.type),
             columns: (i.columns ?? i.attributes ?? []) as string[],
             orders: (i.orders ?? undefined) as (string | null)[] | undefined,
           })),
-        })),
-      } satisfies CurrentState;
+        });
+      }
+      return { databaseExists: true, buckets, tables: rows } satisfies CurrentState;
     },
 
     async createDatabase(databaseId, name) {
@@ -203,8 +232,12 @@ export function createAppwriteDriver(client: Client): SchemaDriver {
       const deadline = Date.now() + COLUMN_READY_TIMEOUT_MS;
       const pending = new Set(keys);
       while (pending.size > 0) {
-        const columns = await db.listColumns({ databaseId, tableId });
-        for (const column of columns.columns as Array<Record<string, unknown>>) {
+        const columns = await listAll(
+          `columns of ${tableId}`,
+          (queries) => db.listColumns({ databaseId, tableId, queries }),
+          (r) => r.columns,
+        );
+        for (const column of columns as Array<Record<string, unknown>>) {
           if (!pending.has(String(column.key))) continue;
           const status = String(column.status);
           if (status === "available") pending.delete(String(column.key));
