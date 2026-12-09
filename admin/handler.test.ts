@@ -5,9 +5,11 @@ import { request as httpRequest } from "node:http";
 import type { Server } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AccessCodeView, PersonView } from "../appwrite/documents/access-code-admin";
+import { LEAD_ID as REAL_LEAD_ID, type LeadRecord } from "../appwrite/documents/early-access-admin";
 import {
   BIND_ADDRESS,
   MAX_BODY_BYTES,
+  PENDING_GRACE_MS,
   contentSecurityPolicy,
   createAdminHandler,
   createAdminServer,
@@ -16,7 +18,9 @@ import {
   type AdminCore,
   type AdminDeps,
   type AdminRequest,
+  type EmailPreviews,
 } from "./handler";
+import type { LeadsCore, ResendOutcome } from "./leads";
 
 const REAL_HTML = readFileSync(new URL("./index.html", import.meta.url), "utf8");
 
@@ -52,6 +56,36 @@ const codeView = (over: Partial<AccessCodeView> = {}): AccessCodeView => ({
   ...over,
 });
 
+const LEAD_A = `ea_${"a".repeat(32)}`;
+const NOW = Date.parse("2026-12-09T12:00:00.000Z");
+
+const leadRecord = (over: Partial<LeadRecord> = {}): LeadRecord => ({
+  id: LEAD_A,
+  email: "asha@example.test",
+  athletes: "6-15",
+  source: "hero",
+  createdAt: "2026-12-09T10:00:00.000Z",
+  consentVersion: "2026-12-09",
+  replyStatus: "sent",
+  replyAt: "2026-12-09T10:00:05.000Z",
+  notifyStatus: "sent",
+  notifyAt: "2026-12-09T10:00:05.000Z",
+  emailError: null,
+  attempts: 1,
+  ...over,
+});
+
+function fakeLeads(over: Partial<LeadsCore> = {}) {
+  const leads = {
+    listLeads: vi.fn(async () => ({ leads: [leadRecord()], total: 1 })),
+    resendLeadEmails: vi.fn(async (): Promise<ResendOutcome> => ({ status: "done", lead: leadRecord() })),
+    deleteLead: vi.fn(async () => "deleted" as "deleted" | "not-found"),
+    emailSetup: vi.fn((): ReturnType<LeadsCore["emailSetup"]> => ({ configured: true })),
+    ...over,
+  };
+  return leads satisfies LeadsCore;
+}
+
 function fakeCore(over: Partial<AdminCore> = {}) {
   const core = {
     listCoaches: vi.fn(async () => [
@@ -62,6 +96,7 @@ function fakeCore(over: Partial<AdminCore> = {}) {
     listPeople: vi.fn(async () => [person()]),
     issueAccessCode: vi.fn(async () => ({ code: "EA-4F7K2X9M", expiresAt: "2026-12-14T10:00:00.000Z" })),
     revokeAccessCode: vi.fn(async () => "revoked" as "revoked" | "already-claimed" | "not-found"),
+    leads: fakeLeads(),
     ...over,
   };
   return core satisfies AdminCore;
@@ -635,4 +670,294 @@ describe("server.mts", () => {
     // It never got as far as listening.
     expect(result.stdout).not.toContain("listening");
   }, 90_000);
+});
+
+describe("the early-access requests", () => {
+  const withNow = (core = fakeCore()) => setup({ now: () => NOW }, core);
+
+  it("lists them with exactly the whitelisted fields, so an extra column from the layer below stays inside", async () => {
+    const leaky = { ...leadRecord(), ip: "203.0.113.9", userAgent: "x", consentText: "full text" };
+    const core = fakeCore({ leads: fakeLeads({ listLeads: vi.fn(async () => ({ leads: [leaky as LeadRecord], total: 1 })) }) });
+    const { handle } = withNow(core);
+    const res = await handle(get("/api/leads"));
+
+    expect(res.status).toBe(200);
+    const data = JSON.parse(res.body);
+    expect(Object.keys(data.leads[0]).sort()).toEqual(
+      ["athletes", "attempts", "consentVersion", "createdAt", "email", "emailError", "emailNotSent", "id", "notifyAt", "notifyStatus", "replyAt", "replyStatus", "source"],
+    );
+    for (const secret of ["203.0.113.9", "userAgent", "full text"]) expect(res.body).not.toContain(secret);
+    expect(data.total).toBe(1);
+    expect(data.emailSetup).toEqual({ configured: true });
+  });
+
+  it("keeps their addresses out of the overview, which is where the people and codes are", async () => {
+    const { handle } = withNow();
+    const res = await handle(get("/api/overview"));
+    expect(res.body).not.toContain("asha@example.test");
+  });
+
+  it("flags a failed email, and a pending one only once it has had time to send", async () => {
+    const fresh = leadRecord({ id: `ea_${"1".repeat(32)}`, replyStatus: "pending", notifyStatus: "pending", createdAt: new Date(NOW - PENDING_GRACE_MS + 5_000).toISOString() });
+    const stale = leadRecord({ id: `ea_${"2".repeat(32)}`, replyStatus: "pending", notifyStatus: "sent", createdAt: new Date(NOW - PENDING_GRACE_MS - 5_000).toISOString() });
+    const failed = leadRecord({ id: `ea_${"3".repeat(32)}`, notifyStatus: "failed", emailError: "rejected" });
+    const sent = leadRecord({ id: `ea_${"4".repeat(32)}` });
+    const core = fakeCore({ leads: fakeLeads({ listLeads: vi.fn(async () => ({ leads: [fresh, stale, failed, sent], total: 4 })) }) });
+    const { handle } = withNow(core);
+    const flags = (JSON.parse((await handle(get("/api/leads"))).body).leads as Array<{ id: string; emailNotSent: boolean }>).map((l) => l.emailNotSent);
+    expect(flags).toEqual([false, true, true, false]);
+  });
+
+  it("says which Resend settings are missing, by name, when the process cannot send", async () => {
+    const core = fakeCore({ leads: fakeLeads({ emailSetup: vi.fn(() => ({ configured: false, missing: ["RESEND_API_KEY", "EARLY_ACCESS_FROM"] })) }) });
+    const { handle } = withNow(core);
+    expect(JSON.parse((await handle(get("/api/leads"))).body).emailSetup).toEqual({ configured: false, missing: ["RESEND_API_KEY", "EARLY_ACCESS_FROM"] });
+  });
+
+  it("answers a failed read with a generic 502 and logs the class only", async () => {
+    const boom = Object.assign(new Error("secret filter email=asha@example.test"), { code: 500, type: "general_unknown" });
+    const core = fakeCore({ leads: fakeLeads({ listLeads: vi.fn(async () => { throw boom; }) }) });
+    const { handle, log } = withNow(core);
+    const res = await handle(get("/api/leads"));
+    expect(res.status).toBe(502);
+    expect(res.body).not.toContain("asha@example.test");
+    expect(log.mock.calls.flat().join("\n")).not.toContain("asha@example.test");
+  });
+
+  describe("resend", () => {
+    it("passes the id to the core and returns the row as it now is", async () => {
+      const after = leadRecord({ replyStatus: "sent", notifyStatus: "sent" });
+      const core = fakeCore({ leads: fakeLeads({ resendLeadEmails: vi.fn(async () => ({ status: "done", lead: after }) as ResendOutcome) }) });
+      const { handle } = withNow(core);
+      const res = await handle(post(`/api/leads/${LEAD_A}/resend`, {}));
+      expect(res.status).toBe(200);
+      expect(core.leads.resendLeadEmails).toHaveBeenCalledWith(LEAD_A);
+      expect(JSON.parse(res.body).lead.emailNotSent).toBe(false);
+    });
+
+    it("answers 503 with the names of what is missing when the process has no email settings", async () => {
+      const core = fakeCore({ leads: fakeLeads({ resendLeadEmails: vi.fn(async () => ({ status: "not-configured", missing: ["RESEND_API_KEY"] }) as ResendOutcome) }) });
+      const { handle } = withNow(core);
+      const res = await handle(post(`/api/leads/${LEAD_A}/resend`, {}));
+      expect(res.status).toBe(503);
+      expect(JSON.parse(res.body).missing).toEqual(["RESEND_API_KEY"]);
+    });
+
+    it("answers 404 for a request that is gone", async () => {
+      const core = fakeCore({ leads: fakeLeads({ resendLeadEmails: vi.fn(async () => ({ status: "not-found" }) as ResendOutcome) }) });
+      expect((await withNow(core).handle(post(`/api/leads/${LEAD_A}/resend`, {}))).status).toBe(404);
+    });
+
+    it.each(["ea_short", `EA_${"a".repeat(32)}`, `ea_${"g".repeat(32)}`, "x"])("refuses %s as an id before the core hears of it", async (id) => {
+      const { handle, core } = withNow();
+      expect((await handle(post(`/api/leads/${id}/resend`, {}))).status).toBe(400);
+      expect(core.leads.resendLeadEmails).not.toHaveBeenCalled();
+    });
+
+    it("answers a thrown error with a generic 502", async () => {
+      const core = fakeCore({ leads: fakeLeads({ resendLeadEmails: vi.fn(async () => { throw new Error("asha@example.test"); }) }) });
+      const res = await withNow(core).handle(post(`/api/leads/${LEAD_A}/resend`, {}));
+      expect(res.status).toBe(502);
+      expect(res.body).not.toContain("asha@example.test");
+    });
+  });
+
+  describe("delete", () => {
+    it("deletes and says so, or says it was already gone", async () => {
+      const core = fakeCore();
+      const { handle } = withNow(core);
+      expect((await handle(post(`/api/leads/${LEAD_A}/delete`, {}))).status).toBe(200);
+      expect(core.leads.deleteLead).toHaveBeenCalledWith(LEAD_A);
+      (core.leads.deleteLead as ReturnType<typeof vi.fn>).mockResolvedValueOnce("not-found");
+      expect((await handle(post(`/api/leads/${LEAD_A}/delete`, {}))).status).toBe(404);
+    });
+
+    it("refuses a malformed id and a state change without the page's headers", async () => {
+      const { handle, core } = withNow();
+      expect((await handle(post("/api/leads/nope/delete", {}))).status).toBe(400);
+      expect((await handle(post(`/api/leads/${LEAD_A}/delete`, {}, { "x-snb-admin": undefined }))).status).toBe(403);
+      expect((await handle(post(`/api/leads/${LEAD_A}/delete`, {}, { origin: "https://evil.example" }))).status).toBe(403);
+      expect((await handle(post(`/api/leads/${LEAD_A}/delete`, {}, { "tailscale-user-login": "someone@else.test" }))).status).toBe(403);
+      expect(core.leads.deleteLead).not.toHaveBeenCalled();
+    });
+
+    it("is POST only, and the list is GET only", async () => {
+      const { handle } = withNow();
+      expect((await handle(get(`/api/leads/${LEAD_A}/delete`))).status).toBe(405);
+      expect((await handle(get(`/api/leads/${LEAD_A}/resend`))).status).toBe(405);
+      expect((await handle(post("/api/leads", {}))).status).toBe(405);
+    });
+  });
+
+  it("uses the same id shape as the table module", () => {
+    expect(REAL_LEAD_ID.test(LEAD_A)).toBe(true);
+    // The handler keeps its own copy (it must not import the module that builds an Appwrite client); this pins the two together.
+    const handlerSource = readFileSync(new URL("./handler.ts", import.meta.url), "utf8");
+    expect(handlerSource).toContain(`const LEAD_ID = ${REAL_LEAD_ID.toString()};`);
+  });
+});
+
+describe("the email template preview", () => {
+  const EMAILS_HTML = readFileSync(new URL("./emails.html", import.meta.url), "utf8");
+  const GIF = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0, 255, 128]);
+
+  const render = vi.fn((id: string, scheme: "light" | "dark" | null) =>
+    id === "auto-reply" || id === "notification"
+      ? { subject: `Subject of ${id}`, html: `<html><body>${id} ${scheme ?? "auto"}</body></html>`, text: `Plain ${id}` }
+      : null,
+  );
+  const asset = vi.fn((name: string) => (name === "hero.gif" ? { type: "image/gif", bytes: GIF } : null));
+  const emails: EmailPreviews = {
+    html: EMAILS_HTML,
+    templates: [
+      { id: "auto-reply", title: "Auto-reply", audience: "Them", schemes: ["dark"], preheader: "Pre", note: "Note" },
+      { id: "notification", title: "Notification", audience: "You", schemes: ["light", "dark"], preheader: "Pre2", note: "Note2" },
+    ],
+    render,
+    asset,
+  };
+
+  it("is not there when no previews were supplied", async () => {
+    const { handle } = setup();
+    for (const path of ["/emails", "/api/emails", "/emails/frame/auto-reply/dark", "/emails/text/auto-reply", "/emails/assets/hero.gif"]) {
+      expect((await handle(get(path))).status).toBe(404);
+    }
+  });
+
+  it("serves the page with a CSP that hashes its script and style and lets it frame only itself", async () => {
+    const { handle } = setup({ emails });
+    const res = await handle(get("/emails"));
+    expect(res.status).toBe(200);
+    expect(res.body).toBe(EMAILS_HTML);
+    const csp = res.headers["Content-Security-Policy"];
+    expect(csp).toBe(contentSecurityPolicy(EMAILS_HTML, { frames: true }));
+    expect(csp).toContain("frame-src 'self'");
+    expect(csp).toContain("frame-ancestors 'none'");
+    expect(csp).not.toContain("unsafe-inline");
+    expect(res.headers["X-Frame-Options"]).toBe("DENY");
+    expect(contentSecurityPolicy(REAL_HTML)).not.toContain("frame-src");
+  });
+
+  it("lists the templates with their subjects for the page", async () => {
+    const { handle } = setup({ emails });
+    const data = JSON.parse((await handle(get("/api/emails"))).body);
+    expect(data.templates.map((t: { id: string; subject: string; schemes: string[] }) => [t.id, t.subject, t.schemes])).toEqual([
+      ["auto-reply", "Subject of auto-reply", ["dark"]],
+      ["notification", "Subject of notification", ["light", "dark"]],
+    ]);
+  });
+
+  it("serves a rendered email for framing by this origin only, under a CSP that allows its inline style and own assets and no script", async () => {
+    const { handle } = setup({ emails });
+    const res = await handle(get("/emails/frame/notification/dark"));
+    expect(res.status).toBe(200);
+    expect(res.body).toContain("notification dark");
+    expect(render).toHaveBeenLastCalledWith("notification", "dark");
+    expect(res.headers["X-Frame-Options"]).toBe("SAMEORIGIN");
+    const csp = res.headers["Content-Security-Policy"];
+    expect(csp).toContain("style-src 'unsafe-inline'");
+    expect(csp).toContain("img-src 'self'");
+    expect(csp).toContain("font-src 'self'");
+    expect(csp).toContain("frame-ancestors 'self'");
+    expect(csp).toContain("default-src 'none'");
+    expect(csp).not.toMatch(/script-src/);
+    expect(csp).not.toMatch(/'unsafe-eval'/);
+
+    await handle(get("/emails/frame/notification/auto"));
+    expect(render).toHaveBeenLastCalledWith("notification", null);
+  });
+
+  it("404s an unknown template or scheme, and anything that is not a plain template name", async () => {
+    const { handle } = setup({ emails });
+    for (const path of [
+      "/emails/frame/nope/dark",
+      "/emails/frame/auto-reply/sepia",
+      "/emails/frame/auto-reply",
+      "/emails/frame/..%2Fx/dark",
+      "/emails/text/nope",
+      "/emails/text/auto-reply/extra",
+    ]) {
+      expect((await handle(get(path))).status, path).toBe(404);
+    }
+  });
+
+  it("serves the plain-text part as text", async () => {
+    const { handle } = setup({ emails });
+    const res = await handle(get("/emails/text/auto-reply"));
+    expect(res.status).toBe(200);
+    expect(res.headers["Content-Type"]).toContain("text/plain");
+    expect(res.body).toBe("Plain auto-reply");
+  });
+
+  it("serves a whitelisted asset as bytes with its type, and 404s everything else", async () => {
+    const { handle } = setup({ emails });
+    const res = await handle(get("/emails/assets/hero.gif"));
+    expect(res.status).toBe(200);
+    expect(res.headers["Content-Type"]).toBe("image/gif");
+    expect(res.headers["Content-Type"]).not.toContain("text");
+    expect(res.bytes).toEqual(GIF);
+    expect(res.body).toBe("");
+    for (const path of ["/emails/assets/other.gif", "/emails/assets/../server.mts", "/emails/assets/%2e%2e/x", "/emails/assets/fonts/../../x", "/emails/assets/a/b/c.gif", "/emails/assets/"]) {
+      expect((await handle(get(path))).status, path).toBe(404);
+    }
+    expect(asset).not.toHaveBeenCalledWith(expect.stringContaining(".."));
+  });
+
+  it("is behind the same checks as everything else", async () => {
+    const { handle } = setup({ emails });
+    for (const path of ["/emails", "/emails/frame/auto-reply/dark", "/emails/assets/hero.gif", "/api/emails"]) {
+      expect((await handle(get(path, { host: "evil.example" }))).status, path).toBe(403);
+      expect((await handle(get(path, { "tailscale-user-login": "someone@else.test" }))).status, path).toBe(403);
+      expect((await handle(post(path, {}))).status, path).toBe(405);
+    }
+  });
+
+  it("has no way to send: no route, no button, no form", () => {
+    expect(EMAILS_HTML).not.toMatch(/method:\s*["']POST/i);
+    expect(EMAILS_HTML).not.toMatch(/<form\b/i);
+    expect(EMAILS_HTML).not.toMatch(/\/api\/leads/);
+  });
+
+  describe("the page itself", () => {
+    it("has one script and one style, nothing inline, no markup built from server text, no external origin", () => {
+      expect(EMAILS_HTML.match(/<script\b/g)).toHaveLength(1);
+      expect(EMAILS_HTML.match(/<style\b/g)).toHaveLength(1);
+      expect(EMAILS_HTML).not.toMatch(/<script[^>]*\ssrc=/);
+      expect(EMAILS_HTML).not.toMatch(/\son[a-z]+\s*=/i);
+      expect(EMAILS_HTML).not.toMatch(/\sstyle\s*=/i);
+      expect(EMAILS_HTML).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
+      expect(EMAILS_HTML).not.toMatch(/https?:\/\//);
+    });
+
+    it("frames the email in a sandbox that allows no scripts", () => {
+      const tag = /<iframe\b[^>]*>/.exec(EMAILS_HTML)?.[0] ?? "";
+      expect(tag).toContain('sandbox="allow-same-origin"');
+    });
+  });
+
+  it("sends an asset's bytes over a real socket without mangling them", async () => {
+    const { handle } = setup({ emails });
+    const server = createAdminServer(handle);
+    try {
+      const port = await listenLoopback(server, 0);
+      const got = await new Promise<{ status: number; type: string | undefined; bytes: Buffer }>((resolve, reject) => {
+        const req = httpRequest(
+          { host: "127.0.0.1", port, path: "/emails/assets/hero.gif", headers: { Host: `127.0.0.1:${port}`, "Tailscale-User-Login": LOGIN } },
+          (res) => {
+            const chunks: Buffer[] = [];
+            res.on("data", (c: Buffer) => chunks.push(c));
+            res.on("end", () => resolve({ status: res.statusCode ?? 0, type: res.headers["content-type"], bytes: Buffer.concat(chunks) }));
+          },
+        );
+        req.on("error", reject);
+        req.end();
+      });
+      expect(got.status).toBe(200);
+      expect(got.type).toBe("image/gif");
+      expect([...got.bytes]).toEqual([...GIF]);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  });
 });

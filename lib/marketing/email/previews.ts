@@ -1,4 +1,5 @@
 import { renderAutoReply, type RenderedEmail } from "./auto-reply";
+import { AUTO_REPLY, NOTIFICATION } from "./copy";
 import { renderNotification, type NotificationLead } from "./notification";
 
 /**
@@ -20,6 +21,8 @@ export interface PreviewTemplate {
   audience: string;
   /** The schemes the template has a design for. The dashboard disables the others. */
   schemes: readonly Scheme[];
+  /** The hidden line a client shows after the subject in the inbox list. */
+  preheader: string;
   note: string;
 }
 
@@ -29,13 +32,15 @@ export const PREVIEW_TEMPLATES: readonly PreviewTemplate[] = [
     title: "Auto-reply",
     audience: "The person who asked for access",
     schemes: ["dark"],
-    note: "Dark only, like the product. Animated hero, finished first frame.",
+    preheader: AUTO_REPLY.preheader,
+    note: "Like the product. The hero animates, and its first frame is already the finished picture. Replay restarts the animation.",
   },
   {
     id: "notification",
     title: "Notification",
     audience: "Joey, one per request",
     schemes: ["light", "dark"],
+    preheader: NOTIFICATION.preheader,
     note: "Plain, system fonts, no images. Follows the reader's light or dark setting.",
   },
 ];
