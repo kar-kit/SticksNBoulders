@@ -17,7 +17,7 @@ What a stranger sees at the root. Signed-in users and the installed app never se
 
 `POST /api/request-access` takes `{ email, athletes?, source?, website? }`. `website` is a honeypot: filled means a bot, answered as a success and stored as nothing. Invalid email is 400, over five requests per caller per ten minutes is 429, and no sink configured is 503. The form turns a 503 into an email fallback, so nobody hits a dead end.
 
-**Where leads go is the open decision.** `lib/marketing/lead-sink.ts` appends one JSON line to the file named by `SNB_LEADS_FILE`. That works on a host with a disk (forge, a preview). It does not work on Vercel, which has no persistent disk: with the variable unset the route 503s on purpose, so a public deploy fails loudly instead of losing sign-ups. Before this goes live, pick the production sink. The natural one is a server-only Appwrite table (schema v27, `permissions: []`, written through the API key like `push_subscriptions`), which also needs `appwrite:audit` to cover it. Nothing here touches the live schema.
+**Where leads go.** `POST /api/request-access` stores each request as a row in the server-only Appwrite table `early_access_requests` (schema v30, `permissions: []`, written with the API key), sends the person a confirmation and Joey a notification through Resend, and shows the request in the tailnet-only dashboard. How it works, the env vars, the Resend prerequisites, the runbook to turn it on and the rollback are in `docs/early-access.md`. None of it has run against the live project yet. Without Appwrite configuration the route falls back to the file named by `SNB_LEADS_FILE` (a preview or dev machine, no email), and with neither it answers 503 on purpose, so a public deploy fails loudly instead of losing sign-ups.
 
 Privacy: the form promises the address is used only to reply about access. A privacy policy and a data processing position still need to exist before other coaches use the product (Build Plan section 14).
 
@@ -87,7 +87,7 @@ Why the home page is its own route and not a branch in `app/page.tsx`: `/` is pr
 
 The flag is read at build time (`NEXT_PUBLIC_`, and `rewrites()` runs at build), so turning it on is an env change on the Vercel project plus a redeploy. Do that only when the go-live list is done:
 
-- the leads table (the file sink returns 503 on Vercel);
+- the leads table and the Resend setup (`docs/early-access.md`; without a table the route returns 503 on Vercel);
 - Ruairi's consent for his name, photo and comments;
 - the legal fields and the solicitor review (`LEGAL_REVIEWED`);
 - a decision on PR #125, an older landing page;
