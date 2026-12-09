@@ -29,7 +29,7 @@ export const DATABASE_ID = "sticksnboulders";
 export const schema: DatabaseSpec = {
   id: DATABASE_ID,
   name: "SticksNBoulders",
-  version: 31,
+  version: 32,
   tables: [
     {
       id: "profiles",
@@ -1025,6 +1025,63 @@ export const schema: DatabaseSpec = {
         // (appwrite/documents/health-sync.ts `ensureHold`). Cascading a deleted
         // set's holds, and the sync, find them by this.
         { key: "idx_source", type: "key", columns: ["source_table", "source_id"] },
+      ],
+    },
+
+    // v32 (early-access requests from the public page). One table, appended
+    // last and self-contained like v25 to v29: nothing above changed for it, so
+    // applying it rewrites no existing row. docs/early-access.md.
+    {
+      id: "early_access_requests",
+      name: "Early-access requests",
+      purpose:
+        "Someone asked for founding-coach access on the public page: the address they gave, the optional athlete band, which form it came from, when, and the exact promise the form made when they sent it. One row per address: the row id is derived from the address, so a second request from the same address is a conflict, not a second row and not a second email. Also carries where each of the two emails (the auto-reply to them, the notification to Joey) got to, so the dashboard can flag one that did not go and resend it. Written only server side with the API key; no session reads it. Shown to Joey alone, in the tailnet-only dashboard.",
+      rowSecurity: true,
+      // Server-only, and server-only harder than most: this is a list of
+      // strangers' email addresses. No table-level permission and no row grants a
+      // read (policy.ts earlyAccessPermissions), so the public route (create),
+      // the dashboard (read, resend, delete) and nothing else touch it.
+      permissions: [],
+      columns: [
+        // The address as normalised (trimmed, lower-cased) by parseLead. 254 is
+        // the longest an address can be (RFC 5321 path limit). Also the only
+        // contact detail stored: no name, no IP, no user agent.
+        { key: "email", type: "string", size: 254, required: true },
+        // Optional context the form asks for. Dropped, not refused, when the
+        // value is not one of these (leads.ts), so the enum never rejects a row.
+        { key: "athletes", type: "enum", elements: ["1-5", "6-15", "16-30", "30+"], required: false },
+        // Which form on the public site sent it (hero, about, pricing, ...).
+        // Matches the same pattern parseLead enforces: lowercase and hyphens.
+        { key: "source", type: "string", size: 24, required: true },
+        { key: "created_at", type: "datetime", required: true },
+        // The consent record: a version id and the words the form showed. The
+        // text is stored rather than looked up by version so the record stays
+        // true after the form's wording changes. lib/marketing/leads.ts
+        // EARLY_ACCESS_CONSENT is the one source for both the form and this.
+        { key: "consent_version", type: "string", size: 16, required: true },
+        { key: "consent_text", type: "string", size: 300, required: true },
+        // Where each email got to. Optional with a default of "pending" because
+        // Appwrite forbids defaulting a required column; the writer sends
+        // "pending" explicitly. "pending" older than a couple of minutes means
+        // the request died between the write and the send, and the dashboard
+        // treats it as not sent.
+        { key: "reply_status", type: "enum", elements: ["pending", "sent", "failed"], required: false, default: "pending" },
+        { key: "reply_at", type: "datetime", required: false },
+        { key: "notify_status", type: "enum", elements: ["pending", "sent", "failed"], required: false, default: "pending" },
+        { key: "notify_at", type: "datetime", required: false },
+        // A short class of the last failure ("not-configured", "timeout",
+        // "http-422"), never a provider message: those can quote the address.
+        { key: "email_error", type: "string", size: 40, required: false },
+        // Send attempts so far, across the public route and the dashboard's
+        // resend button. Bounds how often a re-submit may retry a failed send.
+        { key: "email_attempts", type: "integer", required: false, default: 0, min: 0, max: 100 },
+      ],
+      indexes: [
+        // The dashboard lists newest first, and the hourly cap counts by time.
+        { key: "idx_created", type: "key", columns: ["created_at"], orders: ["desc"] },
+        // "Which requests have an email that did not go".
+        { key: "idx_reply_status", type: "key", columns: ["reply_status"] },
+        { key: "idx_notify_status", type: "key", columns: ["notify_status"] },
       ],
     },
   ],

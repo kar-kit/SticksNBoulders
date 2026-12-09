@@ -20,8 +20,9 @@ It is not part of the Next app and is not deployed to Vercel.
   only the port is (`SNB_ADMIN_PORT`).
 - Reaches the tailnet through one `tailscale serve` mapping (below). There is no
   password: the tailnet is the authentication.
-- Reads and writes only through `appwrite/documents/access-code-admin.ts`, so
-  the write-helper guard test and the ESLint rule have nothing to object to.
+- Reads and writes only through `appwrite/documents/access-code-admin.ts` and
+  `appwrite/documents/early-access-admin.ts` (the sign-up requests), so the
+  write-helper guard test and the ESLint rule have nothing to object to.
 - Holds the Appwrite API key for as long as it runs, unlike the nightly backup,
   which holds it for a few minutes. That is the reason it is a separate process
   on forge and not a route in the public app: the key never enters the Vercel
@@ -30,6 +31,46 @@ It is not part of the Next app and is not deployed to Vercel.
 `admin/handler.ts` is the request handling with no I/O (tested with fakes),
 `admin/index.html` is the whole UI (one file, vanilla JS, no dependencies), and
 `admin/server.mts` only wires the real Appwrite core to the handler.
+`admin/leads.ts` holds the requests logic (list, resend, delete) behind an
+injected store, mailer and environment, and `admin/emails.html` is the template
+preview page.
+
+## Requests and email templates
+
+The page's first section, **Requests**, lists the people who asked for early
+access through the public form (newest first, at most `SNB_ADMIN_LEAD_LIMIT`,
+default 200, ceiling 500). It is the one place an address appears: the list is
+its own endpoint, `GET /api/leads`, so the overview (codes and people) can still
+promise it never carries one. Each row shows when, the address, athletes, which
+form, and the state of the two emails (the reply to them, the note to Joey).
+
+- **Email not sent** is flagged when either email is `failed`, or `pending` for
+  more than two minutes (the server was cut off before it finished). A count
+  shows above the table.
+- **Resend** (`POST /api/leads/<id>/resend`) sends whichever email is not yet
+  `sent`, records the outcome, and shows what was stored. It needs the Resend
+  settings in *this* process's environment (`RESEND_API_KEY`,
+  `EARLY_ACCESS_FROM`, `EARLY_ACCESS_NOTIFY_TO`, optionally
+  `EARLY_ACCESS_REPLY_TO` and `EARLY_ACCESS_ASSET_BASE`; names only, see
+  `docs/early-access.md`). Without them the list and Delete still work, and the
+  page names what is missing.
+- **Delete** (`POST /api/leads/<id>/delete`) removes the row after a
+  confirmation naming the address. It is also how an erasure request is done.
+
+**Email templates** is at `/emails` (the button at the top right; through
+`tailscale serve` it is `https://<serve-host>:8448/emails`). It renders the real
+templates with sample data: the auto-reply (dark only, like the product) and the
+notification (light and dark), at desktop or phone width, as the email or its
+plain-text part, with the subject and inbox preview line shown. "Replay
+animation" reloads the frame to play the hero and fade-up again; "Open in its
+own tab" is `/emails/frame/<template>/<light|dark>`. The preview serves the hero
+and fonts from the dashboard itself (a closed list under `/emails/assets/`), so
+looking at it fetches nothing from the public site. **It has no send button and
+no route that sends**; a test fails if the page gains a form or a POST.
+
+The rendered email is framed under its own CSP (inline style, same-origin
+images and fonts, no script), in an iframe sandboxed to `allow-same-origin`
+with no scripts.
 
 ## What it checks on every request
 
@@ -54,7 +95,9 @@ Then, for `POST` only (issue and revoke):
 6. Body of at most 4 KB.
 
 Responses never carry an email, phone, preferences, sex, units, avatar,
-training data, user id or coach id. The issue form's coach dropdown is keyed
+training data, user id or coach id. The one deliberate exception is
+`/api/leads`, which carries the address a person gave the sign-up form, and
+nothing else about them (no IP, no user agent: neither is stored). The issue form's coach dropdown is keyed
 by an opaque per-process digest of the id, not the id; the server maps the
 posted key back through the coaches as they are now, and a key it does not
 recognise (a page left open across a restart) is refused as "unknown coach".
@@ -198,9 +241,10 @@ being injected and matches. A 403 there means either serve is
 not injecting it or the value differs: compare with `tailscale whois <your
 tailnet IP>`.
 
-Locally, without Appwrite: `npx tsx admin/ui-check.mts` drives the real page in
-headless Chromium against an in-memory fake and writes screenshots to
-`/tmp/snb-admin-shots`. The handler tests run with the rest of `npm test`
+Locally, without Appwrite: `npx tsx admin/ui-check.mts` drives the real pages
+(requests, templates, codes) in headless Chromium against an in-memory fake and
+writes screenshots to `/tmp/snb-admin-shots`. Its fake mailer records instead of
+sending, so it cannot email anyone. The handler tests run with the rest of `npm test`
 (`npx vitest run admin/` for just these).
 
 ## Unverified

@@ -1,5 +1,8 @@
 import type { AccessCodeView, PersonView } from "../appwrite/documents/access-code-admin";
+import type { LeadRecord } from "../appwrite/documents/early-access-admin";
+import type { Mailer, OutgoingEmail } from "../lib/marketing/email/send";
 import type { AdminCore } from "./handler";
+import { createLeadsCore } from "./leads";
 
 /**
  * An in-memory stand-in for the access-code core, for the browser check
@@ -12,6 +15,17 @@ import type { AdminCore } from "./handler";
  */
 export const TRAP_EMAIL = "trap.person@example.invalid";
 export const TRAP_PHONE = "+447700900123";
+/**
+ * The addresses of the seeded requests. They are meant to be on the Requests
+ * list (it is the one place an address belongs), and the browser check asserts
+ * they are nowhere else.
+ */
+export const LEAD_EMAILS = {
+  sent: "asha.coach@example.invalid",
+  failed: "ben.strength@example.invalid",
+  stale: "cara.lifts@example.invalid",
+  fresh: "dev.barbell@example.invalid",
+} as const;
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -53,7 +67,74 @@ export function createFakeCore(now: () => number = Date.now) {
   ];
 
   let counter = 0;
-  const calls = { issue: [] as unknown[], revoke: [] as string[] };
+  const calls = { issue: [] as unknown[], revoke: [] as string[], mail: [] as OutgoingEmail[], leadDelete: [] as string[] };
+
+  const leadId = (n: number) => `ea_${n.toString(16).padStart(32, "0")}`;
+  const lead = (n: number, over: Partial<LeadRecord>): LeadRecord => ({
+    id: leadId(n),
+    email: LEAD_EMAILS.sent,
+    athletes: "6-15",
+    source: "hero",
+    createdAt: iso(-2 * HOUR),
+    consentVersion: "2026-12-09",
+    replyStatus: "sent",
+    replyAt: iso(-2 * HOUR),
+    notifyStatus: "sent",
+    notifyAt: iso(-2 * HOUR),
+    emailError: null,
+    attempts: 1,
+    ...over,
+  });
+  const leadRows: LeadRecord[] = [
+    lead(1, { email: LEAD_EMAILS.fresh, createdAt: iso(-20_000), replyStatus: "pending", notifyStatus: "pending", replyAt: null, notifyAt: null, attempts: 0, source: "pricing" }),
+    lead(2, { email: LEAD_EMAILS.failed, createdAt: iso(-3 * HOUR), replyStatus: "failed", notifyStatus: "sent", replyAt: null, emailError: "rejected", source: "footer", athletes: null }),
+    lead(3, { email: LEAD_EMAILS.stale, createdAt: iso(-1 * DAY), replyStatus: "pending", notifyStatus: "pending", replyAt: null, notifyAt: null, attempts: 0, source: "about", athletes: "1-5" }),
+    lead(4, {}),
+  ];
+
+  // Resend goes through the real leads core, delivery and templates; only the
+  // wire is fake, and it records instead of sending. Set `mailFails` to make it refuse.
+  const mailState = { fails: false };
+  const mailer: Mailer = async (email) => {
+    calls.mail.push(email);
+    return mailState.fails ? { ok: false, error: "rejected" } : { ok: true, id: `fake-${calls.mail.length}` };
+  };
+  const leads = createLeadsCore({
+    store: {
+      list: async () => ({ leads: leadRows.map((l) => ({ ...l })), total: leadRows.length }),
+      get: async (id) => {
+        const row = leadRows.find((l) => l.id === id);
+        return row ? { ...row } : null;
+      },
+      remove: async (id) => {
+        calls.leadDelete.push(id);
+        const at = leadRows.findIndex((l) => l.id === id);
+        if (at === -1) return "not-found";
+        leadRows.splice(at, 1);
+        return "deleted";
+      },
+      record: async (id, patch) => {
+        const row = leadRows.find((l) => l.id === id);
+        if (!row) return;
+        if (patch.reply) { row.replyStatus = patch.reply; row.replyAt = patch.reply === "sent" ? iso(0) : row.replyAt; }
+        if (patch.notify) { row.notifyStatus = patch.notify; row.notifyAt = patch.notify === "sent" ? iso(0) : row.notifyAt; }
+        if (patch.error !== undefined) row.emailError = patch.error;
+        if (patch.attempts !== undefined) row.attempts = patch.attempts;
+      },
+    },
+    emailConfig: () => ({
+      ok: true,
+      config: {
+        apiKey: "fake-key-not-real",
+        from: "Sticks N Boulders <hello@example.invalid>",
+        notifyTo: "owner@example.invalid",
+        replyTo: "hello@example.invalid",
+        assetBase: "https://example.invalid",
+      },
+    }),
+    mailerFor: () => mailer,
+    log: () => {},
+  });
 
   const core: AdminCore = {
     listCoaches: async () => coaches,
@@ -85,7 +166,8 @@ export function createFakeCore(now: () => number = Date.now) {
       row.status = "revoked";
       return "revoked";
     },
+    leads,
   };
 
-  return { core, calls, codes };
+  return { core, calls, codes, leadRows, mailState, leadId };
 }

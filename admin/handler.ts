@@ -5,6 +5,8 @@ import type {
   AccessStatus,
   PersonView,
 } from "../appwrite/documents/access-code-admin";
+import type { LeadRecord } from "../appwrite/documents/early-access-admin";
+import type { LeadsCore } from "./leads";
 
 /**
  * The request handling for the early-access dashboard, with no I/O of its own.
@@ -41,6 +43,30 @@ export interface AdminCore {
     expiresInDays: number;
   }): Promise<{ code: string; expiresAt: string }>;
   revokeAccessCode(code: string): Promise<"revoked" | "already-claimed" | "not-found">;
+  /** The early-access requests: list, resend the emails, delete. See leads.ts. */
+  leads: LeadsCore;
+}
+
+/**
+ * What the template preview page needs, injected so this file imports nothing
+ * from lib/. The real one is built in server.mts from lib/marketing/email/previews.ts.
+ * Everything it returns is read only: there is no send route, by design.
+ */
+export interface EmailPreviews {
+  /** The /emails page, served verbatim; its inline script and style are hashed into its CSP. */
+  html: string;
+  templates: ReadonlyArray<{
+    id: string;
+    title: string;
+    audience: string;
+    schemes: readonly ("light" | "dark")[];
+    preheader: string;
+    note: string;
+  }>;
+  /** Null for an unknown template. `scheme` null leaves the template's own prefers-color-scheme rules to the browser. */
+  render(id: string, scheme: "light" | "dark" | null): { subject: string; html: string; text: string } | null;
+  /** A whitelisted asset by its path under /emails/assets/, or null. */
+  asset(name: string): { type: string; bytes: Uint8Array } | null;
 }
 
 export interface AdminDeps {
@@ -59,6 +85,10 @@ export interface AdminDeps {
   requiredLogin: string;
   /** Hostnames accepted in the Host header beyond loopback and `*.ts.net`. Lowercase, no port. */
   extraHosts?: string[];
+  /** The template preview. Without it the /emails routes are 404s. */
+  emails?: EmailPreviews;
+  /** For "email not sent" ageing. Defaults to the clock. */
+  now?: () => number;
   log?: (line: string) => void;
 }
 
@@ -75,6 +105,8 @@ export interface AdminResponse {
   status: number;
   headers: Record<string, string>;
   body: string;
+  /** Set for a binary asset (the preview's GIF and fonts); `body` is then empty and this is what is sent. */
+  bytes?: Uint8Array;
 }
 
 /** An issue or revoke request is a few hundred bytes. Anything larger is not from the page. */
@@ -132,7 +164,7 @@ export function maskCode(code: string): string {
  * needs nothing and means an injected <script> (say, from a label that slipped
  * past escaping) simply does not run.
  */
-export function contentSecurityPolicy(html: string): string {
+export function contentSecurityPolicy(html: string, options: { frames?: boolean } = {}): string {
   const hash = (content: string) => `'sha256-${createHash("sha256").update(content).digest("base64")}'`;
   const hashes = (tag: "script" | "style") =>
     [...html.matchAll(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, "g"))].map((m) => hash(m[1]));
@@ -147,6 +179,8 @@ export function contentSecurityPolicy(html: string): string {
     "base-uri 'none'",
     "form-action 'none'",
     "frame-ancestors 'none'",
+    // Only the template preview page frames anything, and only itself.
+    ...(options.frames ? ["frame-src 'self'"] : []),
   ].join("; ");
 }
 
@@ -256,6 +290,38 @@ function codeOut(view: AccessCodeView) {
   };
 }
 
+/**
+ * An address on the screen is the point of the Requests list, so unlike the
+ * people and codes views this one carries it. It is its own endpoint
+ * (/api/leads) so the overview can still promise that no address ever
+ * appears in it. Whitelisted field by field, like the others.
+ */
+function leadOut(lead: LeadRecord, now: number) {
+  const created = Date.parse(lead.createdAt);
+  // A send runs a moment after the form returns, so "pending" for a minute is normal;
+  // pending for longer means the server was cut off before it finished.
+  const stalled = Number.isFinite(created) && now - created > PENDING_GRACE_MS;
+  const notSent = (s: string) => s === "failed" || (s === "pending" && stalled);
+  return {
+    id: lead.id,
+    email: lead.email,
+    athletes: lead.athletes,
+    source: lead.source,
+    createdAt: lead.createdAt,
+    consentVersion: lead.consentVersion,
+    replyStatus: lead.replyStatus,
+    replyAt: lead.replyAt,
+    notifyStatus: lead.notifyStatus,
+    notifyAt: lead.notifyAt,
+    emailError: lead.emailError,
+    attempts: lead.attempts,
+    emailNotSent: notSent(lead.replyStatus) || notSent(lead.notifyStatus),
+  };
+}
+
+/** How long a request may sit with an email "pending" before the dashboard calls it not sent. */
+export const PENDING_GRACE_MS = 2 * 60_000;
+
 type IssueInput = { coachKey: string | null; label?: string; expiresInDays: number };
 
 /** The parsed body of an issue request, or the message that says what was wrong with it. */
@@ -306,6 +372,22 @@ function parseIssue(raw: string): IssueInput | string {
 }
 
 const REVOKE_PATH = /^\/api\/codes\/([^/]+)\/revoke$/;
+/** Kept in step with LEAD_ID in appwrite/documents/early-access-admin.ts; a test pins them together. */
+const LEAD_ID = /^ea_[0-9a-f]{32}$/;
+const LEAD_ACTION_PATH = /^\/api\/leads\/([^/]+)\/(resend|delete)$/;
+const EMAIL_FRAME_PATH = /^\/emails\/frame\/([a-z-]+)\/(light|dark|auto)$/;
+const EMAIL_TEXT_PATH = /^\/emails\/text\/([a-z-]+)$/;
+const EMAIL_ASSET_PATH = /^\/emails\/assets\/((?:fonts\/)?[A-Za-z0-9._-]+)$/;
+/** The rendered email sits in an iframe on /emails, from this same origin and no other. */
+const FRAME_CSP = [
+  "default-src 'none'",
+  "style-src 'unsafe-inline'",
+  "img-src 'self'",
+  "font-src 'self'",
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'self'",
+].join("; ");
 
 /** Builds the handler. Every response, allowed or refused, leaves through here. */
 export function createAdminHandler(deps: AdminDeps): (req: AdminRequest) => Promise<AdminResponse> {
@@ -405,6 +487,142 @@ export function createAdminHandler(deps: AdminDeps): (req: AdminRequest) => Prom
     }
   }
 
+  const now = deps.now ?? Date.now;
+  const emails = deps.emails;
+  const emailsCsp = emails ? contentSecurityPolicy(emails.html, { frames: true }) : "";
+
+  async function leads(): Promise<AdminResponse> {
+    try {
+      const { leads: rows, total } = await core.leads.listLeads();
+      const at = now();
+      return json(200, {
+        leads: rows.map((l) => leadOut(l, at)),
+        total,
+        emailSetup: core.leads.emailSetup(),
+      });
+    } catch (error) {
+      logFailure("leads", error);
+      return fail(502, "could not read from Appwrite");
+    }
+  }
+
+  async function resendLead(id: string): Promise<AdminResponse> {
+    try {
+      const outcome = await core.leads.resendLeadEmails(id);
+      if (outcome.status === "not-found") return json(404, { status: "not-found" });
+      if (outcome.status === "not-configured") {
+        // Names of what is missing, so the page can say which to set. Never values.
+        return json(503, {
+          status: "not-configured",
+          error: "email is not set up in the dashboard process",
+          missing: outcome.missing,
+        });
+      }
+      log(`lead resend -> reply=${outcome.lead.replyStatus} notify=${outcome.lead.notifyStatus}`);
+      return json(200, { status: "done", lead: leadOut(outcome.lead, now()) });
+    } catch (error) {
+      logFailure("lead resend", error);
+      return fail(502, "could not resend");
+    }
+  }
+
+  async function deleteLead(id: string): Promise<AdminResponse> {
+    try {
+      const result = await core.leads.deleteLead(id);
+      log(`lead delete -> ${result}`);
+      return json(result === "deleted" ? 200 : 404, { status: result });
+    } catch (error) {
+      logFailure("lead delete", error);
+      return fail(502, "could not delete the request");
+    }
+  }
+
+  const schemeOf = (word: string): "light" | "dark" | null => (word === "light" || word === "dark" ? word : null);
+
+  function emailFrame(id: string, word: string): AdminResponse {
+    const mail = emails?.render(id, schemeOf(word));
+    if (!mail) return fail(404, "not found");
+    return {
+      status: 200,
+      headers: {
+        ...SECURITY_HEADERS,
+        // The one page that is framed, and only by this origin.
+        "X-Frame-Options": "SAMEORIGIN",
+        "Content-Type": "text/html; charset=utf-8",
+        "Content-Security-Policy": FRAME_CSP,
+      },
+      body: mail.html,
+    };
+  }
+
+  function emailText(id: string): AdminResponse {
+    const mail = emails?.render(id, null);
+    if (!mail) return fail(404, "not found");
+    return {
+      status: 200,
+      headers: { ...SECURITY_HEADERS, "Content-Type": "text/plain; charset=utf-8" },
+      body: mail.text,
+    };
+  }
+
+  function emailAsset(name: string): AdminResponse {
+    const asset = emails?.asset(name);
+    if (!asset) return fail(404, "not found");
+    return {
+      status: 200,
+      headers: {
+        ...SECURITY_HEADERS,
+        "Content-Type": asset.type,
+        // Assets are static and large next to the rest; the dashboard's blanket no-store would refetch them on every tab.
+        "Cache-Control": "private, max-age=300",
+      },
+      body: "",
+      bytes: asset.bytes,
+    };
+  }
+
+  function emailTemplates(): AdminResponse {
+    return json(200, {
+      templates: (emails?.templates ?? []).map((t) => ({
+        id: t.id,
+        title: t.title,
+        audience: t.audience,
+        schemes: [...t.schemes],
+        preheader: t.preheader,
+        note: t.note,
+        // The subject is on the rendered mail, not the template list.
+        subject: emails?.render(t.id, null)?.subject ?? "",
+      })),
+    });
+  }
+
+  /** The GET routes, by path. Null for a path that is not one. */
+  function readRoute(path: string): (() => AdminResponse | Promise<AdminResponse>) | null {
+    if (path === "/" || path === "/index.html") return page;
+    if (path === "/api/overview") return overview;
+    if (path === "/api/leads") return leads;
+    if (!emails) return null;
+    if (path === "/emails") {
+      return () => ({
+        status: 200,
+        headers: {
+          ...SECURITY_HEADERS,
+          "Content-Type": "text/html; charset=utf-8",
+          "Content-Security-Policy": emailsCsp,
+        },
+        body: emails.html,
+      });
+    }
+    if (path === "/api/emails") return emailTemplates;
+    const frame = EMAIL_FRAME_PATH.exec(path);
+    if (frame) return () => emailFrame(frame[1], frame[2]);
+    const text = EMAIL_TEXT_PATH.exec(path);
+    if (text) return () => emailText(text[1]);
+    const asset = EMAIL_ASSET_PATH.exec(path);
+    if (asset) return () => emailAsset(asset[1]);
+    return null;
+  }
+
   return async function handle(req: AdminRequest): Promise<AdminResponse> {
     const { headers, method, path } = req;
 
@@ -420,16 +638,17 @@ export function createAdminHandler(deps: AdminDeps): (req: AdminRequest) => Prom
     // 2. Routes. Anything that is not a known path is a 404 whatever the method,
     // so a probe learns nothing about which verbs exist.
     const revokeMatch = REVOKE_PATH.exec(path);
+    const leadMatch = LEAD_ACTION_PATH.exec(path);
     const isIssue = path === "/api/codes";
-    const isRead = path === "/" || path === "/index.html" || path === "/api/overview";
-    if (!isIssue && !revokeMatch && !isRead) {
+    const read = readRoute(path);
+    if (!isIssue && !revokeMatch && !leadMatch && !read) {
       if (path === "/favicon.ico") return { status: 204, headers: { ...SECURITY_HEADERS }, body: "" };
       return fail(404, "not found");
     }
 
-    if (isRead) {
+    if (read) {
       if (method !== "GET") return fail(405, "method not allowed", { Allow: "GET" });
-      return path === "/api/overview" ? overview() : page();
+      return read();
     }
 
     // 3. State changes. A custom header forces a CORS preflight the server
@@ -443,6 +662,12 @@ export function createAdminHandler(deps: AdminDeps): (req: AdminRequest) => Prom
     }
     if (Buffer.byteLength(req.body) > MAX_BODY_BYTES) return fail(413, "body too large");
 
+    if (leadMatch) {
+      const id = leadMatch[1];
+      // Ids are `ea_` plus 32 hex characters (appwrite/documents/early-access-admin.ts); anything else cannot be one.
+      if (!LEAD_ID.test(id)) return fail(400, "invalid request id");
+      return leadMatch[2] === "resend" ? resendLead(id) : deleteLead(id);
+    }
     return revokeMatch ? revoke(revokeMatch[1]) : issue(req.body);
   };
 }
@@ -478,8 +703,9 @@ export function nodeListener(
 ): RequestListener {
   return async (req, res) => {
     const send = (r: AdminResponse) => {
-      res.writeHead(r.status, { ...r.headers, "Content-Length": Buffer.byteLength(r.body) });
-      res.end(r.body);
+      const payload = r.bytes ?? r.body;
+      res.writeHead(r.status, { ...r.headers, "Content-Length": Buffer.byteLength(payload) });
+      res.end(payload);
     };
     try {
       const rawUrl = req.url ?? "/";

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useId, useState, type FormEvent } from "react";
-import { ATHLETE_BANDS } from "@/lib/marketing/leads";
+import { ATHLETE_BANDS, EARLY_ACCESS_CONSENT } from "@/lib/marketing/leads";
 import { REQUEST_ACCESS_HREF } from "@/lib/marketing/config";
 
 /**
@@ -11,8 +11,10 @@ import { REQUEST_ACCESS_HREF } from "@/lib/marketing/config";
  * that sizes video storage.
  *
  * The line under the form is the offer, in the same words wherever the form
- * appears, and it names the one use the address is put to: telling the person
- * when places open (their consent to that message is the sign-up itself).
+ * appears, and it names every use the address is put to: a confirmation now and
+ * a message when places open (their consent to those is the sign-up itself).
+ * The words are EARLY_ACCESS_CONSENT, which the server stores with the request,
+ * so what the person read and what the record says cannot drift apart.
  *
  * Three ways it can end, each said plainly: stored, a typo in the address, or
  * the server could not keep it, in which case the person is handed the email
@@ -137,7 +139,7 @@ export function RequestAccessForm({ source, className = "" }: { source: string; 
             .{" "}
           </span>
         )}
-        No card. We will email you once, when founding places open.{" "}
+        {EARLY_ACCESS_CONSENT.text}{" "}
         <Link href="/privacy" className="underline underline-offset-2 hover:text-foreground">
           Privacy Policy
         </Link>

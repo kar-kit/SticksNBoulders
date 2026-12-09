@@ -311,6 +311,26 @@ export const RULES: readonly ResourceRule[] = [
       "one could be spent by whoever read it. The audit's fixture is issued through the helper with coach_id = A's coach.",
   },
   {
+    key: "early_access_requests",
+    kind: "table",
+    resource: "early_access_requests",
+    target: "an early-access request, through recordEarlyAccessRequest (schema v32)",
+    // Nobody, in every direction. The table is a list of strangers' addresses:
+    // a session that could read it could harvest them, and one that could write
+    // it could make the dashboard email an address of its choosing. The public
+    // route and the dashboard read and write it with the API key.
+    allow: serverOnly(nobody),
+    // No ownerColumn: a request names no account, so there is no user for an
+    // outsider to filter on.
+    invariant: (row) =>
+      ["pending", "sent", "failed"].includes(String(row.reply_status ?? "pending")) &&
+      ["pending", "sent", "failed"].includes(String(row.notify_status ?? "pending"))
+        ? null
+        : "an email status is outside pending, sent and failed",
+    notes:
+      "Server-only in every direction. The fixture is stored through the helper under a fixture address on example.com.",
+  },
+  {
     key: "coach_athlete_links",
     kind: "table",
     resource: "coach_athlete_links",

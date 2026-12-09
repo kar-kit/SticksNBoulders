@@ -82,6 +82,14 @@ export const PERSON_COLUMNS = [
   "claimed_by",
 ] as const;
 
+/**
+ * Tables that hold no account's data and so have no person column, on purpose.
+ * `early_access_requests` (v32) is keyed by an email address on a public form,
+ * not by an account, and no e2e script writes to it. An erasure of one is the
+ * dashboard's Delete button (docs/early-access.md), not a user-id sweep.
+ */
+export const TABLES_WITHOUT_AN_ACCOUNT: readonly string[] = ["early_access_requests"];
+
 /** Columns of `table` that name a person. */
 export function personColumnsOf(table: { columns: readonly { key: string }[] }): string[] {
   const keys = new Set(table.columns.map((c) => c.key));

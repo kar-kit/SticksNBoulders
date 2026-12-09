@@ -34,6 +34,7 @@ export type ServerTable =
   | "consents"
   | "access_codes"
   | "health_holds"
+  | "early_access_requests"
   | ProgramTable;
 
 /** The five tables a program is made of. One policy covers all of them. */
@@ -679,6 +680,21 @@ export function healthHoldPermissions({ athleteId }: RowOwner): string[] {
   return [read(user(requireId(athleteId, "athleteId")))];
 }
 
+/**
+ * A request for early access (schema v32): a stranger's email address, written
+ * by the public route with the API key and read by the tailnet dashboard with
+ * the same key. The key bypasses row permissions, so nothing needs stamping,
+ * and nothing may be: no session may read this list, the person it names
+ * included, and none may write to it, because a row a session could create is
+ * an address it could make the dashboard email.
+ *
+ * Takes no owner for the reason accessCodePermissions takes none: the row is
+ * data about a person, not a grant to them.
+ */
+export function earlyAccessPermissions(): string[] {
+  return [];
+}
+
 /** Every policy in one place, so a table can never be added without one. */
 export const POLICIES = {
   profiles: profilePermissions,
@@ -701,6 +717,7 @@ export const POLICIES = {
   consents: consentPermissions,
   access_codes: accessCodePermissions,
   health_holds: healthHoldPermissions,
+  early_access_requests: earlyAccessPermissions,
   programs: programPermissions,
   program_blocks: programPermissions,
   program_weeks: programPermissions,
@@ -741,5 +758,6 @@ export const SERVER_ONLY_TABLES: readonly ServerTable[] = [
   "consents",
   "access_codes",
   "health_holds",
+  "early_access_requests",
   ...PROGRAM_TABLES,
 ];

@@ -252,7 +252,12 @@ export function fakeNodeAppwrite<T extends object>(actual: T) {
       if (asUser !== null) appwrite.jwtReads.push({ userId: asUser, tableId });
       else appwrite.adminReads.push(tableId);
       const rows = applyQueries(visible, queries).map((row) => ({ ...row }));
-      return { total: rows.length, rows };
+      // Appwrite's `total` counts every row the filters match, not the page it
+      // sent back: the hourly cap on early-access requests reads only that.
+      const unpaged = (queries ?? [])
+        .filter((q) => !/"method":"(limit|offset|cursorAfter|cursorBefore)"/.test(q))
+        .concat(JSON.stringify({ method: "limit", values: [1_000_000] }));
+      return { total: applyQueries(visible, unpaged).length, rows };
     }
     async getRow({ tableId, rowId }: { tableId: string; rowId: string }) {
       const asUser = reader(this.client, "getRow");

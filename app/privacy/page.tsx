@@ -116,11 +116,13 @@ const SECTIONS: LegalSection[] = [
       <>
         <UL>
           <LI>
-            {/* What REQUEST_ACCESS_HREF in lib/marketing/config.ts opens. Change both together. */}
-            <Strong>Waiting list.</Strong> For now, asking for founding-coach access opens an email to us with the subject
-            &ldquo;Founding coach access&rdquo; and a body that asks for your name, how many athletes you coach and your
-            federation, if any. We get the email you send: your email address and whatever you write in it.{" "}
-            <Gap>a waiting-list form is planned; this changes when the table behind it exists</Gap>
+            {/* The sign-up form: docs/early-access.md. The row's columns are appwrite/schema/index.ts, early_access_requests. */}
+            <Strong>Waiting list.</Strong> When you ask for founding-coach access on our website, we store the email address you
+            give, how many athletes you coach if you choose to say, which form on the site you used, the time, and the exact
+            wording of the promise the form showed you when you sent it. This request record does not hold your IP address or
+            your browser; our hosting providers keep ordinary logs, which the section How long we keep it covers. We also keep a
+            note of whether the two emails described below reached you and, if one did not, a short code, such as an
+            error number or &apos;timeout&apos;.
           </LI>
           <LI>
             {/* Apple: lib/auth/session.ts maps `apple: OAuthProvider.Apple`, shown only when
@@ -186,9 +188,10 @@ const SECTIONS: LegalSection[] = [
             and notifications. Basis: contract.
           </LI>
           <LI>
-            <Strong>To tell you when founding places open.</Strong> We use a waiting-list address for that one message, and to
-            answer you if you write. Basis: your consent, which the sign-up itself gives. You can withdraw it at any time by
-            emailing us.
+            <Strong>To confirm your request and tell you when founding places open.</Strong> We email you once straight away
+            to confirm we have it, and once more when founding places open. We use the address for nothing else, apart from emailing ourselves a copy so we know someone asked, and we will
+            reply if you write to us. Basis: your consent, which asking for access gives. You can withdraw it at any time by
+            replying to any email we send you about this, or by emailing {mail}, and we will delete your request.
           </LI>
           <LI>
             <Strong>To keep the service secure and working</Strong>: rate limits, checks that reject forged or malformed data,
@@ -272,11 +275,17 @@ const SECTIONS: LegalSection[] = [
             traffic in transit.
           </LI>
           <LI>
-            <Strong>Resend</Strong> sends account emails, such as password resets.
+            <Strong>Resend</Strong> sends account emails, such as password resets, and the two waiting-list emails described
+            above. When you ask for access, your email address and the text of those emails go to Resend so it can deliver
+            them. Resend keeps its own record of what it sent, for its own stated period. We also email ourselves a copy of
+            each request (the address, how many athletes you coach, the form and the time) so we know someone asked; Resend
+            delivers that copy too, and it sits in our mailbox, hosted by Google (Gmail).{" "}
+            <Gap>where Resend processes this data, the route that protects it when it leaves the UK, and how long Resend keeps its record of sends</Gap>
           </LI>
           <LI>
             {/* docs/push-notifications.md: coaches only; name, up to 140 characters of a reply, or the dates of days marked as not training (never the note). */}
-            <Strong>Google</Strong> (sign-in with Google), and the browser push services
+            <Strong>Google</Strong> (sign-in with Google, and Gmail, which hosts the mailbox that holds our copy of each
+            waiting-list request and the emails you send us), and the browser push services
             of <Strong>Google, Apple, Mozilla and Microsoft</Strong>, which deliver notifications. Sign in with Apple is not
             switched on yet; we will update this policy before it is. Notifications go only to
             coaches. One can carry an athlete&apos;s display name and either up to 140 characters of their reply or the dates
@@ -297,9 +306,11 @@ const SECTIONS: LegalSection[] = [
       <>
         <UL>
           <LI>
-            <Strong>Waiting-list emails</Strong> until founding places have opened and you have been invited, or for 12 months
-            if you are not, or until you ask us to delete it.{" "}
-            <Gap>automatic deletion after 12 months ships after the alpha; until then nothing is deleted automatically</Gap>
+            <Strong>Waiting-list requests</Strong> until founding places have opened and you have been invited, or for 12
+            months if you are not, or until you ask us to delete the request. When you ask, we delete the request and our
+            mailbox copy of it. Resend keeps its own record of the emails it sent, for its own stated period. Backups of the
+            request age out on the fixed schedule in the Backups paragraph below.{" "}
+            <Gap>deletion on request is by hand; automatic deletion after 12 months ships after the alpha, and until then nothing is deleted automatically</Gap>
           </LI>
           <LI>
             <Strong>Account and training data</Strong> for as long as you use your account. If you do not sign in for 24

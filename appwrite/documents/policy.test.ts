@@ -4,6 +4,7 @@ import {
   exercisePermissions,
   invitePermissions,
   accessCodePermissions,
+  earlyAccessPermissions,
   linkPermissions,
   LIBRARY_TEAM_ID,
   POLICIES,
@@ -396,6 +397,7 @@ describe("policy hygiene", () => {
       "coach_athlete_links",
       "comment_reactions",
       "consents",
+      "early_access_requests",
       "exercises",
       "health_holds",
       "invite_codes",
@@ -426,6 +428,7 @@ describe("policy hygiene", () => {
       ...linkPermissions({ coachId: COACH, athleteId: ATHLETE }),
       ...invitePermissions({ coachId: COACH }),
       ...accessCodePermissions(),
+      ...earlyAccessPermissions(),
       ...referenceMaxPermissions({ athleteId: ATHLETE }),
       ...programPermissions({ coachId: COACH, athleteId: ATHLETE }),
       ...programPermissions({ coachId: COACH, athleteId: null }),
@@ -592,6 +595,8 @@ describe("an access code (v29)", () => {
     // session could list is a code it could spend.
     expect(accessCodePermissions()).toEqual([]);
     expect(POLICIES.access_codes).toBe(accessCodePermissions);
+    expect(earlyAccessPermissions()).toEqual([]);
+    expect(POLICIES.early_access_requests).toBe(earlyAccessPermissions);
   });
 
   it("grants no role at all, so nothing can be added by a caller's argument", () => {

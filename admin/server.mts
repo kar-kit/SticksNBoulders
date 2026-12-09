@@ -19,6 +19,14 @@
  * file holds no row mutator and constructs no TablesDB, so the guard test has
  * nothing to object to.
  *
+ * It also serves the early-access requests (the Requests section, with a
+ * Resend button and Delete) and a read-only preview of the two email templates
+ * at /emails. Resend needs the Resend settings in THIS process's environment as
+ * well as the app's: RESEND_API_KEY, EARLY_ACCESS_FROM, EARLY_ACCESS_NOTIFY_TO
+ * (and optionally EARLY_ACCESS_REPLY_TO, EARLY_ACCESS_ASSET_BASE). Without them
+ * the list and Delete still work and Resend says what is missing. See
+ * docs/early-access.md.
+ *
  * Environment (beyond the Appwrite variables the other scripts read):
  *   SNB_ADMIN_PORT          default 8788
  *   SNB_ADMIN_LOGIN         REQUIRED. `Tailscale-User-Login` must equal it; the
@@ -27,8 +35,10 @@
  *   SNB_ADMIN_HOSTS         extra Host names to accept, comma separated
  *                           (loopback and *.ts.net are always accepted)
  *   SNB_ADMIN_PEOPLE_LIMIT  newest N people to list, default 200
+ *   SNB_ADMIN_LEAD_LIMIT    newest N early-access requests to list, default 200 (at most 500)
  */
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { Users } from "node-appwrite";
 import { createServerClient } from "../appwrite/server-client";
 import { serverAppwriteConfig } from "../appwrite/env";
@@ -41,8 +51,25 @@ import {
   listPeople,
   revokeAccessCode,
 } from "../appwrite/documents/access-code-admin";
+import {
+  adminEarlyAccessTables,
+  getEarlyAccessRequest,
+  listEarlyAccessRequests,
+  recordEmailState,
+  removeEarlyAccessRequest,
+} from "../appwrite/documents/early-access-admin";
 import { normaliseAccessCode } from "../lib/access/access-code";
-import { BIND_ADDRESS, createAdminHandler, createAdminServer, listenLoopback, type AdminCore } from "./handler";
+import { emailConfigFromEnv } from "../lib/marketing/email/config";
+import { createResendMailer } from "../lib/marketing/email/send";
+import {
+  BIND_ADDRESS,
+  createAdminHandler,
+  createAdminServer,
+  listenLoopback,
+  type AdminCore,
+} from "./handler";
+import { createEmailPreviews } from "./email-previews";
+import { createLeadsCore } from "./leads";
 
 dedupeSdkWarnings();
 
@@ -69,11 +96,27 @@ if (requiredLogin === "") {
 
 const port = intFromEnv("SNB_ADMIN_PORT", 8788, 1, 65535);
 const peopleLimit = intFromEnv("SNB_ADMIN_PEOPLE_LIMIT", 200, 1, 1000);
+const leadLimit = intFromEnv("SNB_ADMIN_LEAD_LIMIT", 200, 1, 500);
 
 const config = serverAppwriteConfig();
 const client = createServerClient(config);
 const tables = adminAccessTables(client, new Users(client));
 const { databaseId } = config;
+
+const earlyAccess = adminEarlyAccessTables(client);
+const log = (line: string) => console.log(`${new Date().toISOString()} ${line}`);
+
+const leads = createLeadsCore({
+  store: {
+    list: () => listEarlyAccessRequests(earlyAccess, databaseId, { limit: leadLimit }),
+    get: (id) => getEarlyAccessRequest(earlyAccess, databaseId, id),
+    remove: (id) => removeEarlyAccessRequest(earlyAccess, databaseId, id),
+    record: (id, patch) => recordEmailState(earlyAccess, databaseId, id, patch),
+  },
+  emailConfig: () => emailConfigFromEnv(),
+  mailerFor: (apiKey) => createResendMailer({ apiKey }),
+  log,
+});
 
 const core: AdminCore = {
   listCoaches: () => listCoaches(tables, databaseId),
@@ -81,14 +124,19 @@ const core: AdminCore = {
   listPeople: () => listPeople(tables, databaseId, { limit: peopleLimit }),
   issueAccessCode: (input) => issueAccessCode(tables, databaseId, input),
   revokeAccessCode: (code) => revokeAccessCode(tables, databaseId, code),
+  leads,
 };
 
-const log = (line: string) => console.log(`${new Date().toISOString()} ${line}`);
+const emails = createEmailPreviews({
+  html: readFileSync(new URL("./emails.html", import.meta.url), "utf8"),
+  assetDir: fileURLToPath(new URL("../public/email/", import.meta.url)),
+});
 
 const handle = createAdminHandler({
   core,
   html: readFileSync(new URL("./index.html", import.meta.url), "utf8"),
   normaliseCode: normaliseAccessCode,
+  emails,
   requiredLogin,
   extraHosts: (process.env.SNB_ADMIN_HOSTS ?? "")
     .split(",")

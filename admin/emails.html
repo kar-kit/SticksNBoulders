@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>SNB email templates</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0e1013;
+    --surface: #171a20;
+    --surface-2: #1f232b;
+    --line: #2a2f39;
+    --text: #e8eaee;
+    --muted: #9099a8;
+    --accent: #f2b544;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-size: 15px; line-height: 1.45; }
+  header, main { max-width: 1100px; margin: 0 auto; padding: 0 16px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 20px; padding-bottom: 8px; }
+  h1 { font-size: 20px; margin: 0; }
+  h2 { font-size: 16px; margin: 0 0 12px; }
+  section { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin: 16px 0; }
+  .sub { color: var(--muted); font-size: 13px; margin: 0; }
+  a { color: var(--accent); }
+  .linkbtn { font: inherit; color: var(--text); background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; min-height: 40px; display: inline-flex; align-items: center; text-decoration: none; }
+  .linkbtn:hover { border-color: #3b4250; }
+  button.linkbtn { cursor: pointer; }
+  button.linkbtn:disabled { opacity: 0.4; cursor: not-allowed; }
+  a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; margin-bottom: 12px; }
+  .group { display: flex; align-items: center; gap: 8px; }
+  .group > span { color: var(--muted); font-size: 13px; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .seg button { font: inherit; color: var(--text); background: var(--surface-2); border: 0; border-right: 1px solid var(--line); padding: 8px 14px; min-height: 40px; cursor: pointer; }
+  .seg button:last-child { border-right: 0; }
+  .seg button[aria-pressed="true"] { background: var(--accent); color: #1a1405; font-weight: 600; }
+  .seg button:disabled { opacity: 0.4; cursor: not-allowed; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0 0 14px; font-size: 14px; }
+  dt { color: var(--muted); }
+  dd { margin: 0; overflow-wrap: anywhere; }
+  .note { color: var(--muted); font-size: 13px; margin: 0 0 12px; min-height: 1.3em; }
+  .stage { background: #2a2f39; border-radius: 8px; padding: 16px; display: flex; justify-content: center; overflow-x: auto; }
+  iframe { border: 0; background: #fff; width: 760px; max-width: 100%; height: 640px; border-radius: 4px; }
+  iframe.phone { width: 375px; }
+  pre { margin: 0; width: 100%; max-width: 760px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 14px; font: 13px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .flash { margin: 8px 0 0; min-height: 1.3em; font-size: 14px; color: #ff6b6b; }
+  details { margin-top: 4px; }
+  summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; margin-top: 8px; }
+  th { text-align: left; font-weight: 500; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+  td { padding: 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  tr:last-child td { border-bottom: 0; }
+  .tag { color: var(--muted); font-size: 12px; }
+  @media (max-width: 760px) {
+    header { flex-wrap: wrap; }
+    .stage { padding: 8px; }
+    dl { grid-template-columns: 1fr; }
+    dt { margin-top: 6px; }
+    /* The client table is three columns of sentences; on a phone each row becomes a labelled card. */
+    table, tbody, tr, td { display: block; width: 100%; }
+    thead { position: absolute; left: -9999px; }
+    tr { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; margin-bottom: 10px; background: var(--surface-2); }
+    td { border-bottom: 0; padding: 5px 0; }
+    td::before { content: attr(data-label); display: block; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Email templates</h1>
+    <p class="sub">The real templates with sample data. Preview only: nothing is sent from this page and nothing is fetched from the public site.</p>
+  </div>
+  <a class="linkbtn" href="/">Back to requests</a>
+</header>
+<main>
+  <section aria-labelledby="preview-h">
+    <h2 id="preview-h">Preview</h2>
+    <div class="bar">
+      <div class="group"><span>Template</span><div class="seg" id="seg-template" role="group" aria-label="Template"></div></div>
+      <div class="group"><span>Width</span><div class="seg" id="seg-width" role="group" aria-label="Width"></div></div>
+      <div class="group"><span>Colours</span><div class="seg" id="seg-scheme" role="group" aria-label="Colours"></div></div>
+      <div class="group"><span>Show</span><div class="seg" id="seg-view" role="group" aria-label="Show"></div></div>
+      <button type="button" class="linkbtn" id="replay">Replay animation</button>
+      <a class="linkbtn" id="newtab" href="#" target="_blank" rel="noopener noreferrer">Open in its own tab</a>
+    </div>
+    <p class="note" id="scheme-note" role="status"></p>
+    <dl>
+      <dt>Sent to</dt><dd id="m-audience"></dd>
+      <dt>Subject</dt><dd id="m-subject"></dd>
+      <dt>Inbox preview line</dt><dd id="m-preheader"></dd>
+    </dl>
+    <div class="stage">
+      <iframe id="frame" title="Email preview" sandbox="allow-same-origin"></iframe>
+      <pre id="plain" hidden></pre>
+    </div>
+    <p class="flash" id="flash" role="status" aria-live="polite"></p>
+  </section>
+
+  <section aria-labelledby="clients-h">
+    <h2 id="clients-h">Which clients get which version</h2>
+    <p class="sub">Support facts are from caniemail.com's public data (last updated 2026-09-16, read 2026-12-09). The reading of them is mine, and none of it has been tested in a real client. [Unverified]: send the auto-reply to an Apple Mail, a Gmail and an Outlook for Windows account before relying on this.</p>
+    <details open>
+      <summary>Auto-reply</summary>
+      <table>
+        <thead><tr><th>Client</th><th>What they see</th><th>Basis</th></tr></thead>
+        <tbody>
+          <tr>
+            <td data-label="Client">Apple Mail (macOS, iOS), Samsung Email, Thunderbird</td>
+            <td data-label="What they see">Everything: the animated hero, the Archivo and IBM Plex Mono web fonts, and the short fade-up of the text blocks (switched off when the reader has reduced motion on).</td>
+            <td data-label="Basis" class="tag">[Fact] caniemail: GIF, @font-face, @keyframes and prefers-reduced-motion all supported</td>
+          </tr>
+          <tr>
+            <td data-label="Client">Gmail (web and apps), Outlook.com and the new Outlook, Outlook for Mac, iOS and Android, Yahoo and AOL on mobile</td>
+            <td data-label="What they see">The animated hero, set in the fallback fonts (Helvetica or Arial) and with no fade-up. The brand lettering is still correct, because it is drawn inside the GIF.</td>
+            <td data-label="Basis" class="tag">[Fact] GIF supported, @font-face and @keyframes not. [Inference] so they get the hero only</td>
+          </tr>
+          <tr>
+            <td data-label="Client">Yahoo and AOL on the desktop web</td>
+            <td data-label="What they see">Probably the fade-up as well, still in fallback fonts.</td>
+            <td data-label="Basis" class="tag">[Inference] caniemail lists @keyframes as supported there, from 2021 data</td>
+          </tr>
+          <tr>
+            <td data-label="Client">Outlook for Windows (classic, Word engine)</td>
+            <td data-label="What they see">The finished first frame of the hero, held still. Arial throughout, square button corners, layout held to 600px by a table. With a Microsoft 365 account it may play the GIF three times and then stop.</td>
+            <td data-label="Basis" class="tag">[Fact] caniemail: GIF partial, no animation; border-radius not supported. [Inference] frame 0 is the finished scene, so nothing is missing</td>
+          </tr>
+          <tr>
+            <td data-label="Client">Images off, screen readers, plain-text clients</td>
+            <td data-label="What they see">The heading, body text and button are live text, the hero has alt text, and a plain-text part carries the same message (see Show: Plain text).</td>
+            <td data-label="Basis" class="tag">[Fact] the template and its tests; [Unverified] in a real client</td>
+          </tr>
+        </tbody>
+      </table>
+    </details>
+    <details>
+      <summary>Notification</summary>
+      <table>
+        <thead><tr><th>Client</th><th>What they see</th><th>Basis</th></tr></thead>
+        <tbody>
+          <tr>
+            <td data-label="Client">Any client</td>
+            <td data-label="What they see">The same plain page in system fonts with no image, so opening it fetches nothing. It follows the reader's light or dark setting where the client passes it on (Apple Mail, Outlook.com and the Outlook apps, Samsung Email); Gmail and Yahoo show the light version, though Gmail's own dark mode may recolour it.</td>
+            <td data-label="Basis" class="tag">[Fact] caniemail: prefers-color-scheme not supported in Gmail or Yahoo. [Inference] hence the light default there</td>
+          </tr>
+        </tbody>
+      </table>
+    </details>
+  </section>
+</main>
+<script>
+(function () {
+  "use strict";
+
+  var $ = function (id) { return document.getElementById(id); };
+  var WIDTHS = [["desktop", "Desktop"], ["phone", "Phone"]];
+  var VIEWS = [["email", "Email"], ["text", "Plain text"]];
+  var SCHEMES = [["light", "Light"], ["dark", "Dark"]];
+
+  var state = { templates: [], id: null, width: "desktop", scheme: "light", view: "email" };
+
+  function el(tag, text) {
+    var node = document.createElement(tag);
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  // A segmented control: one button per option, aria-pressed marks the current one.
+  function segment(container, options, current, disabledFor, onPick) {
+    container.textContent = "";
+    options.forEach(function (o) {
+      var b = el("button", o[1]);
+      b.type = "button";
+      b.setAttribute("aria-pressed", String(o[0] === current));
+      b.disabled = disabledFor(o[0]);
+      b.addEventListener("click", function () { onPick(o[0]); });
+      container.appendChild(b);
+    });
+  }
+
+  function current() {
+    for (var i = 0; i < state.templates.length; i++) if (state.templates[i].id === state.id) return state.templates[i];
+    return null;
+  }
+
+  function flash(message) { $("flash").textContent = message || ""; }
+
+  async function loadText(id) {
+    $("plain").textContent = "Loading...";
+    try {
+      var res = await fetch("/emails/text/" + encodeURIComponent(id));
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      $("plain").textContent = await res.text();
+    } catch (e) {
+      $("plain").textContent = "";
+      flash("Could not load the plain-text version: " + e.message);
+    }
+  }
+
+  function fitFrame() {
+    var frame = $("frame");
+    try {
+      var doc = frame.contentDocument;
+      if (doc && doc.documentElement) {
+        // A frame's page is never shorter than the frame, so shrink first or a short email keeps the old height.
+        frame.style.height = "120px";
+        frame.style.height = Math.max(240, doc.documentElement.scrollHeight + 8) + "px";
+      }
+    } catch (e) { /* cross-origin: keep the default height */ }
+  }
+
+  function render() {
+    var t = current();
+    if (!t) return;
+    flash("");
+
+    // A template with no design for a scheme does not get a button that pretends otherwise.
+    if (t.schemes.indexOf(state.scheme) === -1) state.scheme = t.schemes[0];
+
+    segment($("seg-template"), state.templates.map(function (x) { return [x.id, x.title]; }), state.id, function () { return false; }, function (id) { state.id = id; render(); });
+    segment($("seg-width"), WIDTHS, state.width, function () { return state.view === "text"; }, function (w) { state.width = w; render(); });
+    segment($("seg-scheme"), SCHEMES, state.scheme, function (s) { return t.schemes.indexOf(s) === -1 || state.view === "text"; }, function (s) { state.scheme = s; render(); });
+    segment($("seg-view"), VIEWS, state.view, function () { return false; }, function (v) { state.view = v; render(); });
+
+    $("scheme-note").textContent = t.schemes.length === 1
+      ? t.title + " is " + t.schemes[0] + " only. " + t.note
+      : t.note;
+    $("m-audience").textContent = t.audience;
+    $("m-subject").textContent = t.subject;
+    $("m-preheader").textContent = t.preheader;
+
+    var path = "/emails/frame/" + encodeURIComponent(t.id) + "/" + state.scheme;
+    $("newtab").href = state.view === "text" ? "/emails/text/" + encodeURIComponent(t.id) : path;
+
+    var frame = $("frame");
+    $("replay").disabled = state.view === "text";
+    frame.className = state.width === "phone" ? "phone" : "";
+    frame.hidden = state.view === "text";
+    $("plain").hidden = state.view !== "text";
+    if (state.view === "text") {
+      loadText(t.id);
+    } else if (frame.getAttribute("data-src") !== path) {
+      frame.setAttribute("data-src", path);
+      frame.src = path;
+    } else {
+      fitFrame();
+    }
+  }
+
+  $("frame").addEventListener("load", fitFrame);
+
+  // The fade-up and the GIF both play once on load, so a second look is a reload of the frame.
+  $("replay").addEventListener("click", function () {
+    var frame = $("frame");
+    var src = frame.getAttribute("data-src");
+    if (!src) return;
+    frame.removeAttribute("src");
+    frame.src = src;
+  });
+
+  (async function init() {
+    try {
+      var res = await fetch("/api/emails");
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      var data = await res.json();
+      state.templates = data.templates;
+      if (!state.templates.length) { flash("No templates are registered."); return; }
+      state.id = state.templates[0].id;
+      state.scheme = state.templates[0].schemes[0];
+      render();
+    } catch (e) {
+      flash("Could not load the templates: " + e.message);
+    }
+  })();
+})();
+</script>
+</body>
+</html>

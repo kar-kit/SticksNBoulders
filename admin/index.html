@@ -62,6 +62,17 @@
   .badge.coach { color: var(--accent); }
   .badge.athlete { color: var(--info); }
   .badge.none { color: var(--warn); }
+  .badge.sent { color: var(--ok); }
+  .badge.pending { color: var(--warn); }
+  .badge.failed, .badge.flag { color: var(--bad); }
+  .badge.flag { background: #2a1a1d; text-transform: none; }
+  .stack { display: grid; gap: 4px; justify-items: start; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .note { margin: 0 0 12px; font-size: 13px; color: var(--muted); }
+  .note.warn { color: var(--bad); }
+  .linkbtn { font: inherit; color: var(--text); background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; min-height: 40px; display: inline-flex; align-items: center; text-decoration: none; }
+  .linkbtn:hover { border-color: #3b4250; }
+  .head-actions { display: flex; gap: 8px; }
   .empty { color: var(--muted); padding: 8px 0; margin: 0; }
 
   @media (max-width: 760px) {
@@ -82,9 +93,25 @@
     <h1>Early-access codes</h1>
     <p class="sub">SticksNBoulders. Codes are single-use and never create an account for anyone.</p>
   </div>
-  <button type="button" id="refresh">Refresh</button>
+  <div class="head-actions">
+    <a class="linkbtn" href="/emails">Email templates</a>
+    <button type="button" id="refresh">Refresh</button>
+  </div>
 </header>
 <main>
+  <section aria-labelledby="leads-h">
+    <h2 id="leads-h">Requests <span class="count" id="leads-count"></span></h2>
+    <p class="note" id="leads-note" role="status" hidden></p>
+    <p class="flash" id="leads-flash" role="status" aria-live="polite"></p>
+    <div class="table-wrap">
+      <table id="leads-table">
+        <thead><tr><th>Requested</th><th>Email</th><th>Athletes</th><th>From</th><th>Emails</th><th></th></tr></thead>
+        <tbody id="leads-body"></tbody>
+      </table>
+    </div>
+    <p class="empty" id="leads-empty" hidden>Nobody has asked for access yet.</p>
+  </section>
+
   <section aria-labelledby="issue-h">
     <h2 id="issue-h">Issue a code</h2>
     <form id="issue-form" autocomplete="off">
@@ -260,6 +287,114 @@
     });
   }
 
+  function leadsFlash(message, kind) {
+    var node = $("leads-flash");
+    node.textContent = message || "";
+    node.className = "flash" + (kind ? " " + kind : "");
+  }
+
+  var SOURCE_LABELS = { hero: "Home, top", footer: "Home, footer", pricing: "Pricing", about: "About", contact: "Contact", site: "Site" };
+
+  function renderLeads(data) {
+    var leads = data.leads;
+    var body = $("leads-body");
+    body.textContent = "";
+    $("leads-count").textContent = leads.length
+      ? "(" + (data.total > leads.length ? leads.length + " of " + data.total : leads.length) + ")"
+      : "";
+    $("leads-empty").hidden = leads.length > 0;
+    $("leads-table").hidden = leads.length === 0;
+
+    var note = $("leads-note");
+    var unsent = leads.filter(function (l) { return l.emailNotSent; }).length;
+    var setup = data.emailSetup;
+    if (!setup.configured) {
+      note.hidden = false;
+      note.className = "note warn";
+      note.textContent = "Email is not set up in this dashboard process, so Resend cannot work from here. Missing: " + setup.missing.join(", ") + ".";
+    } else if (unsent > 0) {
+      note.hidden = false;
+      note.className = "note warn";
+      note.textContent = unsent + (unsent === 1 ? " request has" : " requests have") + " an email that was not sent.";
+    } else {
+      note.hidden = true;
+    }
+
+    leads.forEach(function (l) {
+      var tr = el("tr");
+      tr.setAttribute("data-lead", l.id);
+      tr.appendChild(cell("Requested", when(l.createdAt, true)));
+      tr.appendChild(cell("Email", l.email, "mono"));
+      tr.appendChild(cell("Athletes", l.athletes || dash()));
+      tr.appendChild(cell("From", SOURCE_LABELS[l.source] || l.source));
+
+      var emails = el("div", "stack");
+      emails.appendChild(el("span", "", "Reply to them: "));
+      emails.lastChild.appendChild(badge(l.replyStatus));
+      var second = el("span", "", "Note to you: ");
+      second.appendChild(badge(l.notifyStatus));
+      emails.appendChild(second);
+      if (l.emailNotSent) emails.appendChild(el("span", "badge flag", "email not sent"));
+      if (l.emailError) emails.appendChild(el("span", "abs", "Last error: " + l.emailError));
+      tr.appendChild(cell("Emails", emails));
+
+      var action = el("td");
+      action.setAttribute("data-label", "");
+      var box = el("div", "actions");
+      if (l.replyStatus !== "sent" || l.notifyStatus !== "sent") {
+        var resend = el("button", "", "Resend");
+        resend.type = "button";
+        resend.addEventListener("click", function () { resendLead(l, resend); });
+        box.appendChild(resend);
+      }
+      var del = el("button", "danger", "Delete");
+      del.type = "button";
+      del.addEventListener("click", function () { deleteLead(l, del); });
+      box.appendChild(del);
+      action.appendChild(box);
+      tr.appendChild(action);
+      body.appendChild(tr);
+    });
+  }
+
+  async function resendLead(lead, button) {
+    button.disabled = true;
+    leadsFlash("");
+    var r = await api("/api/leads/" + encodeURIComponent(lead.id) + "/resend", "POST");
+    if (r.ok && r.data && r.data.lead) {
+      var l = r.data.lead;
+      if (l.replyStatus === "sent" && l.notifyStatus === "sent") leadsFlash("Both emails sent to " + l.email + ".", "ok");
+      else leadsFlash("Still not sent" + (l.emailError ? " (" + l.emailError + ")" : "") + ". Check the Resend settings and the sending domain.", "error");
+    } else if (r.status === 503) {
+      leadsFlash("Email is not set up in the dashboard process. Missing: " + ((r.data && r.data.missing) || []).join(", ") + ".", "error");
+    } else if (r.status === 404) {
+      leadsFlash("That request no longer exists.", "error");
+    } else {
+      leadsFlash("Could not resend: " + ((r.data && r.data.error) || "HTTP " + r.status), "error");
+    }
+    await loadLeads();
+  }
+
+  async function deleteLead(lead, button) {
+    // The row is the only copy of what they typed and what they agreed to; there is no undo.
+    if (!window.confirm("Delete the request from " + lead.email + "? This cannot be undone.")) return;
+    button.disabled = true;
+    var r = await api("/api/leads/" + encodeURIComponent(lead.id) + "/delete", "POST");
+    if (r.ok) leadsFlash("Deleted the request from " + lead.email + ".", "ok");
+    else if (r.status === 404) leadsFlash("That request was already gone.", "error");
+    else leadsFlash("Could not delete: " + ((r.data && r.data.error) || "HTTP " + r.status), "error");
+    await loadLeads();
+  }
+
+  async function loadLeads() {
+    var r = await api("/api/leads");
+    if (!r.ok) {
+      leadsFlash("Could not load requests: " + ((r.data && r.data.error) || "HTTP " + r.status), "error");
+      return;
+    }
+    renderLeads(r.data);
+  }
+
   async function load() {
     var r = await api("/api/overview");
     if (!r.ok) {
@@ -269,6 +404,7 @@
     renderCoaches(r.data.coaches);
     renderCodes(r.data.codes);
     renderPeople(r.data.people);
+    await loadLeads();
   }
 
   async function revoke(code, button) {
