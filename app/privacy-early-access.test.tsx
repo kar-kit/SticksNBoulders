@@ -34,4 +34,13 @@ describe("the privacy page describes the early-access sign-up form as built (Mac
     expect(text).toMatch(/We also email ourselves a copy of each request \(the address, how many athletes you coach, the form and the time\) so we know someone asked; Resend delivers that copy too, and it sits in our mailbox\./);
     expect(text).toMatch(/\[To confirm: where Resend processes this data, the route that protects it when it leaves the UK, and how long Resend keeps its record of sends\]/);
   });
+
+  it("keep: the request and the mailbox copy are deleted on request, Resend keeps its own record, backups age out on the existing schedule without a second figure", () => {
+    const text = privacyText();
+    expect(text).toMatch(/Waiting-list requests until founding places have opened and you have been invited, or for 12 months if you are not, or until you ask us to delete the request\. When you ask, we delete the request and our mailbox copy of it\. Resend keeps its own record of the emails it sent, for its own stated period\. Backups of the request age out on the fixed schedule in the Backups paragraph below\./);
+    expect(text).toMatch(/\[To confirm: deletion on request is by hand; automatic deletion after 12 months ships after the alpha/);
+    expect(text).not.toMatch(/cleared on request/);
+    // The backup window is stated once, by its own paragraph.
+    expect(text.match(/within about six weeks/g)?.length ?? 0).toBeLessThanOrEqual(3);
+  });
 });

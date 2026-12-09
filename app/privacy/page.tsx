@@ -304,9 +304,11 @@ const SECTIONS: LegalSection[] = [
       <>
         <UL>
           <LI>
-            <Strong>Waiting-list emails</Strong> until founding places have opened and you have been invited, or for 12 months
-            if you are not, or until you ask us to delete it.{" "}
-            <Gap>automatic deletion after 12 months ships after the alpha; until then nothing is deleted automatically</Gap>
+            <Strong>Waiting-list requests</Strong> until founding places have opened and you have been invited, or for 12
+            months if you are not, or until you ask us to delete the request. When you ask, we delete the request and our
+            mailbox copy of it. Resend keeps its own record of the emails it sent, for its own stated period. Backups of the
+            request age out on the fixed schedule in the Backups paragraph below.{" "}
+            <Gap>deletion on request is by hand; automatic deletion after 12 months ships after the alpha, and until then nothing is deleted automatically</Gap>
           </LI>
           <LI>
             <Strong>Account and training data</Strong> for as long as you use your account. If you do not sign in for 24
