@@ -32,7 +32,7 @@ export const viewport = publicViewport;
  * until Joey decides to offer it.
  *
  * 2026-12-08: the Ending your use paragraph states the backup window, for
- * backups of an account, from lib/legal/backup-window.ts. Because the text changed, TERMS_VERSION moves to 2026-12-08.
+ * backups of an account, from lib/legal/backup-window.ts. Because the text changed, TERMS_VERSION moved to 2026-12-08, and to 2026-12-09 (db6ae98) after the later wording changes.
  *
  * 2026-11-28: Joey's decisions applied (sole trader, 18 and over confirmed by
  * a tick at sign-up with no date of birth). The age sentence is true once the

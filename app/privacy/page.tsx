@@ -61,7 +61,7 @@ export const viewport = publicViewport;
  * window from lib/legal/backup-window.ts and says "backups of your account";
  * the four protected whole-server archives (January 2025, May 2025, 20 and 25
  * September 2026) predate every account and are not backups of anyone's
- * account (docs/backups.md). The version moves to 2026-12-08.
+ * account (docs/backups.md). The version moved to 2026-12-08, and to 2026-12-09 (db6ae98) after the later wording changes.
  *
  * [SME to confirm] the health wording as a whole: that explicit consent is the
  * right basis for bodyweight, notes and video; that holding withdrawn data for
