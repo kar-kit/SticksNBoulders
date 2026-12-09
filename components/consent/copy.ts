@@ -27,7 +27,7 @@ export const HEALTH_COPY = {
   body: "Bodyweight, training notes (including on days you mark as not training), your replies on clips, injury or pain you write, and video can reveal health information.",
   agree: "I agree to SNB storing and showing it to my linked coach",
   optional:
-    "Optional. You can change this any time on Me. If you skip it, bodyweight, notes (including on days you mark as not training), replies and video stay off, and nothing of yours is deleted. If you turn it off later, your coach stops seeing them (they may still have what they saw before) and we hold them for 90 days, then delete them.",
+    "Optional. You can change this any time on Me. If you skip it, bodyweight, notes (including on days you mark as not training), replies and video stay off, and nothing of yours is deleted yet. If you never agree, we plan to delete what is hidden 12 months after we first hid it, and we will email you 30 days before. If you turn it off later, your coach stops seeing them (they may still have what they saw before) and we hold them for 90 days, then delete them.",
   submit: "Continue",
   skip: "Skip for now",
 } as const;

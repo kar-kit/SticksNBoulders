@@ -30,8 +30,8 @@ const COACH = "Your coach may still have what they saw before.";
  */
 const afterwards: Record<Closed, string> = {
   withdrawn: "Nothing is deleted straight away: what is held is deleted 90 days after you turned this off.",
-  never: "Nothing is deleted: what you have stays hidden from your coach until you turn this on or choose to delete it.",
-  outdated: "Nothing is deleted: what you have stays hidden from your coach until you turn this on or choose to delete it.",
+  never: "Nothing is deleted yet: what you have stays hidden from your coach until you turn this on or choose to delete it.",
+  outdated: "Nothing is deleted yet: what you have stays hidden from your coach until you turn this on or choose to delete it.",
 };
 
 const line = (what: string): Record<Closed, string> => ({
@@ -59,7 +59,7 @@ export const HEALTH_SWITCH_COPY = {
     "While this is off you can't add bodyweight, notes (including on days you mark as not training), replies on clips or video, and your coach can't see any you added before. Your coach may still have what they saw earlier. Nothing is deleted when you turn this off: it is held, away from your coach, for 90 days, then deleted. Turn it on again within that time to bring it back.",
   /** Shown while the switch is off because the person never agreed. */
   offEffectNever:
-    "While this is off you can't add bodyweight, notes (including on days you mark as not training), replies on clips or video, and your coach can't see any you added before. Your coach may still have what they saw earlier. Nothing is deleted: what you have stays hidden from your coach until you turn this on, or choose to delete it below.",
+    "While this is off you can't add bodyweight, notes (including on days you mark as not training), replies on clips or video, and your coach can't see any you added before. Your coach may still have what they saw earlier. Nothing is deleted yet: what you have stays hidden from your coach until you turn this on, or choose to delete it below. If you never agree, we plan to delete what is hidden 12 months after we first hid it, and we will email you 30 days before.",
   working: "Updating what your coach can see…",
   doneOff:
     `Done. Your coach can't see your bodyweight, notes (including on days you mark as not training), replies or video in the app. You can still see your own weigh-ins and replies there. Held notes and clips are no longer shown on your sets, sessions and not-training days, but you can ask us for them in your data export. Your coach may still have what they saw before. Everything held is kept for 90 days, then deleted. ${BACKUPS_GONE_SENTENCE} of deletion.`,

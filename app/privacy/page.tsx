@@ -363,8 +363,10 @@ const SECTIONS: LegalSection[] = [
         <P>
           <Strong>If you never agreed, or the wording changed since you did.</Strong> The 90 days start only when you take
           your consent back. If you have not agreed to the current wording, any bodyweight, notes (including notes on days you mark as not training), replies
-          or video you added earlier stay hidden from your coach and are not deleted by us on any timetable. You can delete
-          them yourself with Delete what&apos;s held now, or ask us to, and if you agree they come back.{" "}
+          or video you added earlier stay hidden from your coach. We do not delete them automatically yet. If you never agreed, we plan to delete what is
+          hidden 12 months after we first hid it, and we will email you 30 days before. You can delete them yourself with
+          Delete what&apos;s held now, or ask us to, and if you agree they come back.{" "}
+          <Gap>that deletion is not built yet: it ships after go-live and before the first hidden data turns 12 months old (October 2027); until then nothing of a never-agreed athlete is deleted automatically</Gap>{" "}
           <Gap>solicitor to confirm the basis for keeping health information that is hidden from the coach but not deleted when someone never agreed</Gap>
         </P>
         <P>

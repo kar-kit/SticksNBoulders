@@ -35,8 +35,11 @@ describe("health switch copy", () => {
     expect(BACKUP_WINDOW_SHORT).not.toMatch(/30|14/);
     expect(HEALTH_DELETE_COPY.confirmBody).toContain(`${BACKUPS_GONE_SENTENCE}.`);
     expect(HEALTH_DELETE_COPY.done).toContain(`${BACKUPS_GONE_SENTENCE}.`);
+    // Only the sentences about backups or snapshots: the never-agreed plan's 30-day warning email
+    // (round 5, Joey 2026-12-09) is a different 30 days and must not trip this.
     for (const text of [...all(HEALTH_SWITCH_COPY), ...all(HEALTH_DELETE_COPY), ...all(HEALTH_GATE_COPY)]) {
-      expect(text).not.toMatch(/30 days|thirty days|14 days|fourteen days/i);
+      const backupSentences = text.split(/(?<=[.!?])\s+/).filter((x) => /backup|snapshot/i.test(x));
+      expect(backupSentences.join(" ")).not.toMatch(/30 days|thirty days|14 days|fourteen days/i);
     }
   });
 
@@ -57,7 +60,12 @@ describe("health switch copy", () => {
       expect(HEALTH_GATE_COPY[key].outdated).not.toMatch(/90 days/);
       expect(HEALTH_GATE_COPY[key].withdrawn).toMatch(/deleted 90 days after you turned this off/);
     }
-    expect(HEALTH_COPY.optional).toMatch(/nothing of yours is deleted/);
+    expect(HEALTH_COPY.optional).toMatch(/nothing of yours is deleted yet/);
+    // Round 5 (Joey, 2026-12-09): the never-agreed plan is stated, as a plan, wherever "nothing is deleted" is said.
+    const plan = /we plan to delete what is hidden 12 months after we first hid it, and we will email you 30 days before/;
+    expect(HEALTH_COPY.optional).toMatch(plan);
+    expect(HEALTH_SWITCH_COPY.offEffectNever).toMatch(/Nothing is deleted yet/);
+    expect(HEALTH_SWITCH_COPY.offEffectNever).toMatch(plan);
   });
 
   it("gives every closed line the caveat that the coach may still have what they saw", () => {
