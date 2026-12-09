@@ -1,10 +1,11 @@
 /**
  * Public-page facts that are decisions, not code. Change them here, once.
  *
- * Prices are Build Plan section 13 as of 2026-11-27: founding rate held while the
- * subscription runs without a break (Terms, Fees), list price after. [Unverified] until the coach platform Ruairi named
- * as the ~GBP 100 anchor has been identified and its real price checked, which
- * is why no page quotes a competitor price.
+ * No price, founding-price lock or athlete cap is public until the public launch
+ * (Joey, 2026-12-09), so this file holds none and no page or test may print one.
+ * The Terms (Fees) say only that the price is told to the coach in writing before
+ * the first charge. No page quotes a competitor price either: the coach platform
+ * Ruairi named as the anchor has not been identified or its price checked.
  */
 import { HEALTH_CONSENT_VERSION, PRIVACY_VERSION, TERMS_VERSION } from "@/lib/legal/versions";
 
