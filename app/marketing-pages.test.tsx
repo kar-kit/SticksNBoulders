@@ -155,7 +155,7 @@ describe("the legal pages", () => {
     expect(text).toMatch(/We hold them, away from your coach, for 90 days after you took your consent back, and then delete them from the live service/);
     // Only a withdrawal starts the clock. Never-agreed data: a stated plan, not yet built (round 5, Joey 2026-12-09).
     expect(text).toMatch(/The 90 days start only when you take your consent back/);
-    expect(text).toMatch(/stay hidden from your coach\. We do not delete them automatically yet\. If you never agreed, we plan to delete what is hidden 12 months after we first hid it, and we will email you 30 days before/);
+    expect(text).toMatch(/stay hidden from your coach\. We do not delete them automatically yet\. If you never agree, or do not agree to a new version, we plan to delete what is hidden 12 months after we first hid it, and we will email you 30 days before/);
     expect(text).toMatch(/that deletion is not built yet: it ships after go-live and before the first hidden data turns 12 months old \(October 2027\)/);
     expect(text).not.toMatch(/not deleted by us on any timetable/);
     expect(text).toMatch(/Backups of your account taken before the deletion still hold the data until they expire/);

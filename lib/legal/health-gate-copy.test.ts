@@ -62,7 +62,7 @@ describe("health switch copy", () => {
     }
     expect(HEALTH_COPY.optional).toMatch(/nothing of yours is deleted yet/);
     // Round 5 (Joey, 2026-12-09): the never-agreed plan is stated, as a plan, wherever "nothing is deleted" is said.
-    const plan = /we plan to delete what is hidden 12 months after we first hid it, and we will email you 30 days before/;
+    const plan = /If you never agree, or do not agree to a new version, we plan to delete what is hidden 12 months after we first hid it, and we will email you 30 days before/;
     expect(HEALTH_COPY.optional).toMatch(plan);
     expect(HEALTH_SWITCH_COPY.offEffectNever).toMatch(/Nothing is deleted yet/);
     expect(HEALTH_SWITCH_COPY.offEffectNever).toMatch(plan);
