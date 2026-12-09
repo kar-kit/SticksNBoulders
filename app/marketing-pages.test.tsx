@@ -163,6 +163,12 @@ describe("the legal pages", () => {
     expect(text).not.toMatch(/the app does not show them to you/);
   });
 
+  it("print the controller's postal address in full, as Joey gave it on 2026-12-09 (street, Covent Garden, postcode), with London as the postal town", () => {
+    const { container } = render(PAGES.privacy());
+    const text = (container.textContent ?? "").replace(/\s+/g, " ");
+    expect(text).toContain("71-75 Shelton Street, Covent Garden, London WC2H 9JQ");
+  });
+
   it("build the backup window from the one constant, say it for backups of an account, and claim no 30 or 14 days", () => {
     for (const page of [PAGES.privacy, PAGES.terms]) {
       const { container, unmount } = render(page());

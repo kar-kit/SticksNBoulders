@@ -71,7 +71,7 @@ export const viewport = publicViewport;
  * the backup tail after deletion (lib/legal/backup-window.ts) is acceptable.
  *
  * 2026-12-09 (W5, Joey's words to Manager 2): the Art 13 facts Joey confirmed
- * are in. Postal address is LEGAL.address (relay address, no postcode yet),
+ * are in. Postal address is LEGAL.address (relay address, with postcode),
  * ICO is "registration pending" (LEGAL.icoNumber = "pending"), the Appwrite
  * server is in the UK. The wording versions did not move: copy-only change.
  * Still Gaps, on purpose: the Appwrite Cloud region, and the transfer
