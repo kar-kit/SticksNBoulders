@@ -208,7 +208,8 @@ describe("the legal pages", () => {
     for (const page of [PAGES.terms, PAGES.privacy]) {
       const { container, unmount } = render(page());
       const text = (container.textContent ?? "").replace(/\s+/g, " ");
-      expect(text).not.toMatch(/£\s?\d/);
+      // The Terms' liability cap (£100 if nothing was paid) is a contract term, not a price, so only the old price figures are forbidden.
+      expect(text).not.toMatch(/£\s?(29|39)\b|\b(29|39)\s?(pounds|GBP)|£\s?\d+\s?(a|per|\/)\s?month/i);
       expect(text).not.toMatch(/\bup to \d+ athletes|\b\d+ athletes per coach/i);
       expect(text).not.toMatch(/price stays at|for as long as their subscription runs/i);
       unmount();
