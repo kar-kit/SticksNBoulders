@@ -11,7 +11,7 @@ What a stranger sees at the root. Signed-in users and the installed app never se
 | Motion graphic | `components/marketing/hero-progression.tsx` | Pure SVG and CSS, generated from constants so line, boulder and counter stay in step. The base styles are the finished frame; animation only runs under `prefers-reduced-motion: no-preference`. |
 | Device frames | `components/marketing/device-frames.tsx` | Laptop (16:10) and phone (390:844) bodies around real screenshots. |
 | Screenshots | `public/marketing/*.webp` | Real screens, invented data. Regenerate with `scripts/marketing-shots` (below). |
-| Prices, caps, contact | `lib/marketing/config.ts` | Decisions, not code. |
+| Contact, VAT line, reviewed counts | `lib/marketing/config.ts` | Decisions, not code. No price or athlete cap lives here (see the 2026-12-09 decisions below). |
 
 ## Sign-up
 
@@ -124,7 +124,7 @@ Turning on the legal pages alone needs: the sign-up tick for 18 and over merged 
 
 ## Decisions of 2026-12-09 (Joey, relayed by Manager 3)
 
-- **Pricing stays hidden until the public launch.** The real founding offer is not £29 / £39 / 30 athletes. The Terms (Fees) therefore name no price, no founding-price lock and no athlete cap (`app/terms/page.tsx`; a test fails if a figure comes back). The marketing pages and `lib/marketing/config.ts` still hold the old figures and are handled on another branch; `copy-claims.test.ts` and its comment still describe the Terms' removed lock sentence.
+- **Pricing stays hidden until the public launch.** The real founding offer is not £29 / £39 / 30 athletes. The Terms (Fees) therefore name no price, no founding-price lock and no athlete cap (`app/terms/page.tsx`; a test fails if a figure comes back). The marketing pages and config carry none either (branch `hide-pricing`): they say one price per coach, told in writing before the first charge, you can leave before then at no cost, and athletes never pay. `FOUNDING_PRICE`, `LIST_PRICE` and `ATHLETE_CAP` are gone from config; tests in `app/marketing-pages.test.tsx` and `lib/marketing/copy-claims.test.ts` fail if a pound amount (the Terms' own liability cap excepted, on the Terms only) or an athlete cap comes back. "Founding places" stays only as the waiting-list label. The FAQ no longer says video is included in the price; it points to the Privacy Policy for how long clips are kept (the policy's 90-day deletion is marked not built yet).
 - **"Push notification on every clip" stays** (`components/marketing/marketing-page.tsx`). The Terms cover that the notification depends on the athlete's consent.
 - **The About page text was approved by Ruairi in person.** [Unverified] beyond Joey's word; no written record yet.
 
