@@ -35,17 +35,17 @@ afterEach(() => {
 async function open() {
   render(<CallInSick athleteId="joey" hasCoach />);
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-  await user.click(screen.getByRole("button", { name: /Call in sick/ }));
-  return { user, sheet: screen.getByRole("dialog", { name: "Call in sick" }) };
+  await user.click(screen.getByRole("button", { name: /Mark days as not training/ }));
+  return { user, sheet: screen.getByRole("dialog", { name: "Mark days as not training" }) };
 }
 
 describe("the call-in sheet and the consent", () => {
   it("open: the note field is the field it always was, and the note is sent", async () => {
     ui.current = { status: "open" };
     const { user, sheet } = await open();
-    await user.type(within(sheet).getByLabelText(/Note for your coach/), "Flu");
-    await user.click(within(sheet).getByRole("button", { name: "Call in sick" }));
-    expect(mine.value.callIn).toHaveBeenCalledWith(expect.objectContaining({ note: "Flu" }));
+    await user.type(within(sheet).getByLabelText(/Note for your coach/), "Away");
+    await user.click(within(sheet).getByRole("button", { name: "Mark as not training" }));
+    expect(mine.value.callIn).toHaveBeenCalledWith(expect.objectContaining({ note: "Away" }));
     expect(document.querySelector("[data-health-gate]")).toBeNull();
   });
 
@@ -54,7 +54,7 @@ describe("the call-in sheet and the consent", () => {
     const { user, sheet } = await open();
     expect(within(sheet).queryByLabelText(/Note for your coach/)).not.toBeInTheDocument();
     expect(within(sheet).getByRole("status")).toHaveTextContent(HEALTH_GATE_COPY.sickNote[reason]);
-    await user.click(within(sheet).getByRole("button", { name: "Call in sick" }));
+    await user.click(within(sheet).getByRole("button", { name: "Mark as not training" }));
     expect(mine.value.callIn).toHaveBeenCalledWith(expect.objectContaining({ note: "" }));
   });
 });

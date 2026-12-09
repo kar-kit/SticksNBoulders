@@ -53,23 +53,23 @@ export function CallInSick({ athleteId, hasCoach }: { athleteId: string | null; 
   return (
     <>
       {now ? (
-        <section aria-label="Off sick" className="flex flex-col gap-3 rounded-card border border-border bg-surface p-4">
+        <section aria-label="Not training" className="flex flex-col gap-3 rounded-card border border-border bg-surface p-4">
           <div className="flex items-center justify-between gap-3">
             <p className="m-0 text-body font-semibold">
-              {now.endsOn === today ? "Off sick today" : `Off sick until ${sickRangeLabel(now.endsOn, now.endsOn)}`}
+              {now.endsOn === today ? "Not training today" : `Not training until ${sickRangeLabel(now.endsOn, now.endsOn)}`}
             </p>
             {sick.pending ? <PendingDot /> : null}
           </div>
           {now.note ? <p className="m-0 text-ui text-muted">{now.note}</p> : null}
           <p className="m-0 text-ui text-muted">Your coach knows. Nothing in your program has moved.</p>
           <Button variant="secondary" block onClick={() => void sick.end(today)}>
-            I&rsquo;m better
+            Back to training
           </Button>
         </section>
       ) : next ? (
-        <section aria-label="Sick, coming up" className="flex flex-col gap-3 rounded-card border border-border bg-surface p-4">
+        <section aria-label="Not training, coming up" className="flex flex-col gap-3 rounded-card border border-border bg-surface p-4">
           <div className="flex items-center justify-between gap-3">
-            <p className="m-0 text-body font-semibold">Sick {sickRangeLabel(next.startsOn, next.endsOn)}</p>
+            <p className="m-0 text-body font-semibold">Not training {sickRangeLabel(next.startsOn, next.endsOn)}</p>
             {sick.pending ? <PendingDot /> : null}
           </div>
           {next.note ? <p className="m-0 text-ui text-muted">{next.note}</p> : null}
@@ -84,11 +84,11 @@ export function CallInSick({ athleteId, hasCoach }: { athleteId: string | null; 
         onClick={() => setOpen(true)}
         className="flex min-h-[44px] items-center justify-between rounded-control border border-border bg-surface px-[14px] text-left text-body active:bg-surface-2"
       >
-        <span className="font-semibold">{now || next ? "Add days" : "Call in sick"}</span>
-        <span className="text-ui text-muted-2">{now || next ? "Sick again" : "Tell your coach"}</span>
+        <span className="font-semibold">{now || next ? "Add days" : "Mark days as not training"}</span>
+        <span className="text-ui text-muted-2">{now || next ? "Not training again" : "Tell your coach"}</span>
       </button>
 
-      <ModalSheet label="Call in sick" onDismiss={() => setOpen(false)}>
+      <ModalSheet label="Mark days as not training" onDismiss={() => setOpen(false)}>
         {open ? (
           <CallInForm
             defaultStart={startsOn}
@@ -109,7 +109,7 @@ function draftProblem(startsOn: string, endsOn: string): string | null {
   if (!isDayKey(startsOn) || !isDayKey(endsOn)) return "Pick both days.";
   if (endsOn < startsOn) return "The last day cannot be before the first.";
   if (inclusiveDays(startsOn, endsOn) > SICK_MAX_DAYS) {
-    return `A call-in covers up to ${SICK_MAX_DAYS} days. For longer, talk to your coach.`;
+    return `Up to ${SICK_MAX_DAYS} days at a time. For longer, talk to your coach.`;
   }
   return null;
 }
@@ -135,11 +135,11 @@ function CallInForm({
   const noteOff = GATE_ON && isClosed(health) ? health.reason : null;
 
   return (
-    <section aria-label="Call in sick" className="flex flex-none flex-col gap-4 p-4">
+    <section aria-label="Mark days as not training" className="flex flex-none flex-col gap-4 p-4">
       <header className="flex flex-col gap-1">
-        <h2 className="m-0 text-title font-semibold">Call in sick</h2>
+        <h2 className="m-0 text-title font-semibold">Mark days as not training</h2>
         <p className="m-0 text-ui text-muted">
-          Your coach is told straight away. Nothing in your program moves, and you can end it whenever you are better.
+          Your coach is told straight away. Nothing in your program moves, and you can end it whenever you are ready.
         </p>
       </header>
 
@@ -184,12 +184,17 @@ function CallInForm({
       ) : (
         <div className="flex flex-col gap-1">
           <FieldLabel htmlFor="sick-note">Note for your coach (optional)</FieldLabel>
+          {GATE_ON ? (
+            <p className="m-0 text-ui text-muted">
+              Your coach sees this note only while you share health information with them (Me, under Privacy).
+            </p>
+          ) : null}
           <TextField
             id="sick-note"
             value={note}
             maxLength={SICK_NOTE_MAX}
             onChange={(event) => setNote(event.target.value)}
-            placeholder="Flu, back Thursday"
+            placeholder="Back Thursday"
             autoComplete="off"
           />
         </div>
@@ -211,7 +216,7 @@ function CallInForm({
             void onSubmit({ startsOn, endsOn, note: noteOff ? "" : note });
           }}
         >
-          Call in sick
+          Mark as not training
         </Button>
         <Button variant="ghost" block onClick={onCancel}>
           Cancel
