@@ -10,8 +10,9 @@
  * proves Appwrite honours the stamps. What is left, and what only a browser
  * can show: a new account walks the three steps in /welcome and the rows land
  * with the server's time; an existing account meets the re-consent screen on
- * top of the page it opened, including a deep link, and stays there after
- * accepting; going offline takes the screen away and coming back brings it
+ * top of the page it opened, including a deep link, is then offered the
+ * health question once (skippable, a tick written as reconsent) and stays on
+ * its page after; going offline takes the screen away and coming back brings it
  * back; and the switch on Me withdraws health as a new row.
  *
  * Creates its own accounts (consent-*@example.com) and removes them, their
@@ -135,13 +136,19 @@ try {
     check("with the re-consent screen over it", await visible(page, TERMS_COPY.reconsentHeading));
     await tickTerms(page);
     await page.getByRole("heading", { name: TERMS_COPY.reconsentHeading }).waitFor({ state: "detached", timeout: 15000 }).catch(() => {});
-    check("which goes once accepted", !(await page.getByRole("heading", { name: TERMS_COPY.reconsentHeading }).isVisible()));
+    check("the required step goes once accepted", !(await page.getByRole("heading", { name: TERMS_COPY.reconsentHeading }).isVisible()));
+    check("and the health question follows on the same screen, unticked", (await visible(page, HEALTH_COPY.heading)) && !(await page.getByRole("checkbox", { name: HEALTH_COPY.agree }).isChecked()));
+    check("nothing about health is recorded yet", !(await consentsOf(existing.$id)).some((r) => r.kind === "health"));
+    await page.getByRole("button", { name: HEALTH_COPY.skip }).click();
+    await page.getByRole("heading", { name: HEALTH_COPY.heading }).waitFor({ state: "detached", timeout: 15000 }).catch(() => {});
+    check("skipping closes it", !(await page.getByRole("heading", { name: HEALTH_COPY.heading }).isVisible()));
     check("leaving them on Today", page.url().endsWith("/today"));
     const rows = await consentsOf(existing.$id);
-    check("recorded as reconsent", rows.length === 3 && rows.every((r) => r.source === "reconsent"));
+    check("recorded as reconsent, and nothing for health", rows.length === 3 && rows.every((r) => r.source === "reconsent"));
     await page.reload();
     await page.waitForTimeout(2000);
     check("and is not asked again on the next open", !(await page.getByRole("heading", { name: TERMS_COPY.reconsentHeading }).isVisible()));
+    check("health included", !(await page.getByRole("heading", { name: HEALTH_COPY.heading }).isVisible()));
 
     console.log("\nMe, Privacy");
     await page.goto(`${BASE}/me`);
@@ -176,7 +183,13 @@ try {
     check("the re-consent screen shows over the linked page", await visible(page, TERMS_COPY.reconsentHeading));
     await tickTerms(page);
     await page.getByRole("heading", { name: TERMS_COPY.reconsentHeading }).waitFor({ state: "detached", timeout: 15000 }).catch(() => {});
+    check("and the health question follows", await visible(page, HEALTH_COPY.heading));
+    await page.getByRole("checkbox", { name: HEALTH_COPY.agree }).check();
+    await page.getByRole("button", { name: HEALTH_COPY.submit }).click();
+    await page.getByRole("heading", { name: HEALTH_COPY.heading }).waitFor({ state: "detached", timeout: 15000 }).catch(() => {});
     check("and accepting leaves them on that page", page.url().endsWith("/today/feedback"));
+    const linkerHealth = (await consentsOf(deepLinker.$id)).filter((r) => r.kind === "health");
+    check("a ticked health consent is one reconsent row", linkerHealth.length === 1 && linkerHealth[0].granted === true && linkerHealth[0].source === "reconsent");
   }
 
   // --- offline -----------------------------------------------------------
