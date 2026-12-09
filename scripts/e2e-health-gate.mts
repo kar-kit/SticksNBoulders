@@ -40,6 +40,10 @@
  *     `$createdAt` can make. [Unverified] that Appwrite honours one: the
  *     section checks, and prints NOT RUN (never PASS) if it does not.
  *
+ * Exit codes: 0 every check passed, 1 any failure (or the run stopped early),
+ * 2 the preflight found the server or schema not ready, 3 nothing failed but
+ * some checks are NOT RUN (the summary says "N passed, M not run").
+ *
  * Every assertion about what a coach sees uses the coach's own session and
  * the browser SDK, the way a client that skips the UI would.
  *
@@ -57,6 +61,7 @@ import { circleTeamId } from "../appwrite/documents/circle";
 import { bodyweightPermissions, consentPermissions, sessionPermissions, setPermissions, videoPermissions } from "../appwrite/documents/policy";
 import { HEALTH_CONSENT_VERSION, PRIVACY_VERSION, TERMS_VERSION } from "../lib/legal/versions";
 import { HEALTH_SWITCH_COPY } from "../lib/legal/health-gate-copy";
+import { healthGateSummary } from "./e2e-health-gate-summary";
 
 dedupeSdkWarnings();
 
@@ -389,13 +394,6 @@ try {
   }
 }
 
-const failed = results.filter((ok) => !ok).length;
-console.log(
-  failed === 0 && !failure
-    ? `\n${results.length}/${results.length} passed. Throwaway accounts, rows and files removed.`
-    : `\n${failed} of ${results.length} FAILED${failure ? " and the run stopped early" : ""}.`,
-);
-if (notRun.length > 0) {
-  console.log(`${notRun.length} check(s) NOT RUN, so not passed: ${notRun.join("; ")}.`);
-}
-process.exitCode = failed === 0 && !failure ? 0 : 1;
+const summary = healthGateSummary(results, notRun, Boolean(failure));
+for (const line of summary.lines) console.log(line);
+process.exitCode = summary.exitCode;
