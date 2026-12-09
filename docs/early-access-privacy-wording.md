@@ -114,4 +114,12 @@ Mr. Mackey's round 7 (`mackey-round-7-pr155-f0a1085.md`, Major 1, Major 2, Minor
 - **Gaps.** The "a waiting-list form is planned" Gap is gone (the form is built). The retention Gap is narrowed to "deletion on request is by hand; automatic deletion after 12 months ships after the alpha, and until then nothing is deleted automatically". The Resend Gap is new. Gap count on /privacy: 15 before, 15 after.
 - **Version.** No bump: go-live is 2026-12-09 and the privacy label already equals it (Mackey Q4). If go-live slips past today, bump `PRIVACY_VERSION` only, to the real date.
 
+Mr. Mackey's round 8 (`mackey-round-8-pr155-b7aa97e.md`, Minors A, B, C) added three final edits, applied the same day:
+
+- **A.** The Why bullet says "We use the address for nothing else, apart from emailing ourselves a copy so we know someone asked, and we will reply if you write to us." The copy was only disclosed under processors before.
+- **B.** The Collect bullet says a failed email leaves "a short code, such as an error number or 'timeout'", not a quoted "rejected". The row stores `http-<status>`, `timeout`, `network`, `bad-header` or `not-configured` (`lib/marketing/email/send.ts`, `deliver.ts`).
+- **C.** The Resend bullet says the copy "sits in our mailbox with our email provider". No provider is named: Joey has not said which hosts the notify address. [Unverified] until he does; then name it or keep the generic words.
+
+Resend's region is deliberately NOT stated. A sending region (Joey's screenshot shows eu-west-1) is not proof of where the whole record is processed, so the Resend Gap stays exactly as it was. Mr. Mackey asks for no further edit to `app/privacy/page.tsx` or `EARLY_ACCESS_CONSENT` after this head without her re-review, because the version label cannot tell two texts apart; record the commit SHA of the final text in the evidence file.
+
 Tests: `app/privacy-early-access.test.tsx` pins each replaced string and fails on any bracketed text on /privacy that is not a rendered Gap.

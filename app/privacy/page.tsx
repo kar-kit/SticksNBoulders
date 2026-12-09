@@ -121,8 +121,8 @@ const SECTIONS: LegalSection[] = [
             give, how many athletes you coach if you choose to say, which form on the site you used, the time, and the exact
             wording of the promise the form showed you when you sent it. This request record does not hold your IP address or
             your browser; our hosting providers keep ordinary logs, which the section How long we keep it covers. We also keep a
-            note of whether the two emails described below reached you and, if one did not, a short reason such as
-            &ldquo;rejected&rdquo; or &ldquo;timeout&rdquo;.
+            note of whether the two emails described below reached you and, if one did not, a short code, such as an
+            error number or &apos;timeout&apos;.
           </LI>
           <LI>
             {/* Apple: lib/auth/session.ts maps `apple: OAuthProvider.Apple`, shown only when
@@ -189,7 +189,7 @@ const SECTIONS: LegalSection[] = [
           </LI>
           <LI>
             <Strong>To confirm your request and tell you when founding places open.</Strong> We email you once straight away
-            to confirm we have it, and once more when founding places open. We use the address for nothing else, and we will
+            to confirm we have it, and once more when founding places open. We use the address for nothing else, apart from emailing ourselves a copy so we know someone asked, and we will
             reply if you write to us. Basis: your consent, which asking for access gives. You can withdraw it at any time by
             replying to any email we send you about this, or by emailing {mail}, and we will delete your request.
           </LI>
@@ -279,7 +279,7 @@ const SECTIONS: LegalSection[] = [
             above. When you ask for access, your email address and the text of those emails go to Resend so it can deliver
             them. Resend keeps its own record of what it sent, for its own stated period. We also email ourselves a copy of
             each request (the address, how many athletes you coach, the form and the time) so we know someone asked; Resend
-            delivers that copy too, and it sits in our mailbox.{" "}
+            delivers that copy too, and it sits in our mailbox with our email provider.{" "}
             <Gap>where Resend processes this data, the route that protects it when it leaves the UK, and how long Resend keeps its record of sends</Gap>
           </LI>
           <LI>
