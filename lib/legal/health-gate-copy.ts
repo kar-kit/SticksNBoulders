@@ -56,21 +56,21 @@ export const HEALTH_GATE_COPY = {
 export const HEALTH_SWITCH_COPY = {
   /** Shown while the switch is off because the person turned it off. */
   offEffect:
-    "While this is off you can't add bodyweight, notes, sick-day notes, replies on clips or video, and your coach can't see any you added before. Your coach may still have what they saw earlier. Nothing is deleted when you turn this off: it is held, away from your coach, for 90 days, then deleted. Turn it on again within that time to bring it back.",
+    "While this is off you can't add bodyweight, notes (including on days you mark as not training), replies on clips or video, and your coach can't see any you added before. Your coach may still have what they saw earlier. Nothing is deleted when you turn this off: it is held, away from your coach, for 90 days, then deleted. Turn it on again within that time to bring it back.",
   /** Shown while the switch is off because the person never agreed. */
   offEffectNever:
-    "While this is off you can't add bodyweight, notes, sick-day notes, replies on clips or video, and your coach can't see any you added before. Your coach may still have what they saw earlier. Nothing is deleted: what you have stays hidden from your coach until you turn this on, or choose to delete it below.",
+    "While this is off you can't add bodyweight, notes (including on days you mark as not training), replies on clips or video, and your coach can't see any you added before. Your coach may still have what they saw earlier. Nothing is deleted: what you have stays hidden from your coach until you turn this on, or choose to delete it below.",
   working: "Updating what your coach can see…",
   doneOff:
-    `Done. Your coach can't see your bodyweight, notes, sick-day notes, replies or video in the app. You can still see your own weigh-ins and replies there. Held notes and clips are no longer shown on your sets, sessions and sick days, but you can ask us for them in your data export. Your coach may still have what they saw before. Everything held is kept for 90 days, then deleted. ${BACKUPS_GONE_SENTENCE} of deletion.`,
-  doneOn: "Done. Your coach can see your bodyweight, notes, sick-day notes, replies and video again.",
+    `Done. Your coach can't see your bodyweight, notes (including on days you mark as not training), replies or video in the app. You can still see your own weigh-ins and replies there. Held notes and clips are no longer shown on your sets, sessions and not-training days, but you can ask us for them in your data export. Your coach may still have what they saw before. Everything held is kept for 90 days, then deleted. ${BACKUPS_GONE_SENTENCE} of deletion.`,
+  doneOn: "Done. Your coach can see your bodyweight, notes (including on days you mark as not training), replies and video again.",
   incomplete: "Saved, but we haven't finished updating what your coach can see. We'll keep trying.",
   syncFailed: "Saved, but we couldn't update what your coach can see yet. Check your connection and open this page again.",
 } as const;
 
 /**
  * Me, Privacy: "Delete what's held now". Shown only while health information is
- * off. Deletes the athlete's held bodyweight, notes, sick-day notes, replies
+ * off. Deletes the athlete's held bodyweight, notes (including on days you mark as not training), replies
  * and clips for good, before any 90 days are up (docs/health-consent-gate.md,
  * "The hold limit"). For someone who never agreed it is the only way held data
  * is deleted.
@@ -79,7 +79,7 @@ export const HEALTH_DELETE_COPY = {
   button: "Delete what's held now",
   confirmTitle: "Delete your held health information?",
   confirmBody:
-    `This permanently deletes the bodyweight entries, notes, sick-day notes, replies and video clips that are held while health information is off. It can't be undone, and turning health information back on will not bring them back. ${BACKUPS_GONE_SENTENCE}.`,
+    `This permanently deletes the bodyweight entries, notes (including on days you mark as not training), replies and video clips that are held while health information is off. It can't be undone, and turning health information back on will not bring them back. ${BACKUPS_GONE_SENTENCE}.`,
   confirm: "Delete for good",
   cancel: "Keep them",
   done: `Done. What was held has been deleted. ${BACKUPS_GONE_SENTENCE}.`,

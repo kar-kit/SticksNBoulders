@@ -24,10 +24,10 @@ export const TERMS_COPY = {
 
 export const HEALTH_COPY = {
   heading: "Health information",
-  body: "Bodyweight, training notes, sick-day notes, your replies on clips, injury or pain you write, and video can reveal health information.",
+  body: "Bodyweight, training notes (including on days you mark as not training), your replies on clips, injury or pain you write, and video can reveal health information.",
   agree: "I agree to SNB storing and showing it to my linked coach",
   optional:
-    "Optional. You can change this any time on Me. If you skip it, bodyweight, notes, sick-day notes, replies and video stay off, and nothing of yours is deleted. If you turn it off later, your coach stops seeing them (they may still have what they saw before) and we hold them for 90 days, then delete them.",
+    "Optional. You can change this any time on Me. If you skip it, bodyweight, notes (including on days you mark as not training), replies and video stay off, and nothing of yours is deleted. If you turn it off later, your coach stops seeing them (they may still have what they saw before) and we hold them for 90 days, then delete them.",
   submit: "Continue",
   skip: "Skip for now",
 } as const;
@@ -44,7 +44,7 @@ export const PRIVACY_COPY = {
   age: "18 or over",
   health: "Health information",
   healthHint:
-    "Bodyweight, notes on sets, sessions and sick days, your replies on clips, and video. Your coach sees these only while this is on. The fact that you marked days as not training, and your coach's own comments, are not part of this switch.",
+    "Bodyweight, notes on sets, sessions and days you mark as not training, your replies on clips, and video. Your coach sees these only while this is on. The fact that you marked days as not training, and your coach's own comments, are not part of this switch.",
   outdated: "The wording changed since you agreed. Turn it on again to agree to the new version.",
   unavailable: "Couldn’t load your privacy choices. Check your connection.",
   failed: "Couldn’t save that. Check your connection and try again.",

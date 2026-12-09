@@ -43,6 +43,10 @@ describe("the call-in sheet and the consent", () => {
   it("open: the note field is the field it always was, and the note is sent", async () => {
     ui.current = { status: "open" };
     const { user, sheet } = await open();
+    // The note's line says who sees it, and neither the line nor the placeholder suggests an illness.
+    expect(within(sheet).getByText(/Your coach sees this note only while you share health information with them/)).toBeInTheDocument();
+    expect(within(sheet).getByLabelText(/Note for your coach/)).toHaveAttribute("placeholder", "Back Thursday");
+    expect(sheet.textContent).not.toMatch(/\bsick|\bflu\b|\bill(ness)?\b/i);
     await user.type(within(sheet).getByLabelText(/Note for your coach/), "Away");
     await user.click(within(sheet).getByRole("button", { name: "Mark as not training" }));
     expect(mine.value.callIn).toHaveBeenCalledWith(expect.objectContaining({ note: "Away" }));

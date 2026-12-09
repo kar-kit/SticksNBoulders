@@ -27,7 +27,7 @@ describe("health switch copy", () => {
     // (the privacy page, docs/health-consent-gate.md and the bodyweight screen agree).
     expect(HEALTH_SWITCH_COPY.doneOff).not.toMatch(/won't see them there either/);
     expect(HEALTH_SWITCH_COPY.doneOff).toMatch(/You can still see your own weigh-ins and replies/);
-    expect(HEALTH_SWITCH_COPY.doneOff).toMatch(/Held notes and clips are no longer shown on your sets, sessions and sick days/);
+    expect(HEALTH_SWITCH_COPY.doneOff).toMatch(/Held notes and clips are no longer shown on your sets, sessions and not-training days/);
     expect(HEALTH_SWITCH_COPY.doneOff).toMatch(/may still have what they saw before/);
   });
 
@@ -45,8 +45,8 @@ describe("health switch copy", () => {
     expect(HEALTH_COPY.optional).toMatch(/hold them for 90 days, then delete them/);
   });
 
-  it("says plainly that sick-day notes and the athlete's replies are part of the switch, and the call-in and a coach's comments are not", () => {
-    expect(PRIVACY_COPY.healthHint).toMatch(/notes on sets, sessions and sick days, your replies on clips/);
+  it("says plainly that notes on not-training days and the athlete's replies are part of the switch, and the days marked as not training and a coach's comments are not", () => {
+    expect(PRIVACY_COPY.healthHint).toMatch(/notes on sets, sessions and days you mark as not training, your replies on clips/);
     expect(PRIVACY_COPY.healthHint).toMatch(/marked days as not training, and your coach's own comments, are not part of this switch/);
   });
 

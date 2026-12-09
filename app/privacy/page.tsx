@@ -137,7 +137,7 @@ const SECTIONS: LegalSection[] = [
           </LI>
           <LI>
             <Strong>Training.</Strong> Sessions and sets with load, reps, RPE and flags, notes you write, estimated and
-            recorded maxes, custom exercises, bodyweight entries, and days you call in sick, with an optional note.
+            recorded maxes, custom exercises, bodyweight entries, and days you mark as not training, with an optional note.
           </LI>
           <LI>
             <Strong>Video.</Strong> Clips you attach to a set. They show whoever is in the shot and can include your voice.
@@ -166,7 +166,7 @@ const SECTIONS: LegalSection[] = [
           the people listed in section 4 and never use it for advertising.
         </P>
         <P>
-          We treat your bodyweight, your notes on sets, sessions and sick days, your replies on clips, and your video as
+          We treat your bodyweight, your notes on sets, sessions and days you mark as not training, your replies on clips, and your video as
           health information. You can only use them once you have agreed to that separately, and you can take your
           agreement back at any time on Me, under Privacy. The fact that you marked days as not training, with their dates, and your
           coach&apos;s own comments are not covered by that agreement: they carry on reaching you and your coach after you
@@ -198,7 +198,7 @@ const SECTIONS: LegalSection[] = [
             <Strong>To answer your messages.</Strong> Basis: legitimate interest, or contract if you are a customer.
           </LI>
           <LI>
-            <Strong>Health information you choose to record</Strong>: your bodyweight, notes (including sick-day notes), replies
+            <Strong>Health information you choose to record</Strong>: your bodyweight, notes (including notes on days you mark as not training), replies
             on clips and video. Basis: your explicit consent, which is separate from the Terms and optional. If you take it
             back, your coach stops seeing that information, you cannot add more, and what is already stored is held and
             then deleted, as set out under How long we keep it.
@@ -223,8 +223,7 @@ const SECTIONS: LegalSection[] = [
           <LI>
             <Strong>Your coach</Strong>, once you have entered their invite code and confirmed. They can see {COACH_SEES}, and
             the replies and reactions you leave on their comments. They can also {COACH_CAN_SET}. The confirmation screen
-            shows you the same list before you link. If you turn health information off, your bodyweight, notes (including sick-day
-            notes), replies on clips and videos stop being shown to them; that you marked days as not training, and their own comments, do not.{" "}
+            shows you the same list before you link. If you turn health information off, your bodyweight, notes (including notes on days you mark as not training), replies on clips and videos stop being shown to them; that you marked days as not training, and their own comments, do not.{" "}
             {/* appwrite/documents/policy.ts stamps custom exercises for the coach's circle, but
                 docs/permission-audit.md does not check that read, so COACH_SEES does not claim it yet. */}
             <Gap>whether your coach can also see your custom exercises</Gap>
@@ -352,18 +351,18 @@ const SECTIONS: LegalSection[] = [
             the DSAR export (scripts/dsar/scope.ts, health_holds) and in the nightly dump (it is a schema table). */}
         <P>
           <Strong>Health information you have turned off.</Strong> When you take back your health consent, your coach can no
-          longer see your bodyweight entries, your notes on sets, sessions and sick days, your replies on clips, or your
+          longer see your bodyweight entries, your notes on sets, sessions and days you mark as not training, your replies on clips, or your
           video clips in the app. We do not delete them at that moment. We hold them, away from your coach, for 90 days after
           you took your consent back, and then delete them from the live service. While they are held your coach cannot read
           any of it. You can still see your own weigh-ins and replies in the app. Your notes and clips are no longer shown on
-          your sets, sessions and sick days, but they are kept where only you and the people who run the service can read
+          your sets, sessions and not-training days, but they are kept where only you and the people who run the service can read
           them, and they are included if you ask us for a copy of your data. If you turn health information back on within the 90 days they come back.
           To delete them sooner, use Delete what&apos;s held now on Me, under Privacy (it appears while health information
           is off), or email us. Deleting is permanent.
         </P>
         <P>
           <Strong>If you never agreed, or the wording changed since you did.</Strong> The 90 days start only when you take
-          your consent back. If you have not agreed to the current wording, any bodyweight, notes, sick-day notes, replies
+          your consent back. If you have not agreed to the current wording, any bodyweight, notes (including notes on days you mark as not training), replies
           or video you added earlier stay hidden from your coach and are not deleted by us on any timetable. You can delete
           them yourself with Delete what&apos;s held now, or ask us to, and if you agree they come back.{" "}
           <Gap>solicitor to confirm the basis for keeping health information that is hidden from the coach but not deleted when someone never agreed</Gap>

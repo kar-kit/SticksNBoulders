@@ -140,7 +140,7 @@ describe("the legal pages", () => {
     expect(text).toMatch(/shown to your linked coach/);
   });
 
-  it("describe the health hold as built: hidden from the coach, held 90 days after a withdrawal only, in backups and the export, sick-day notes and replies covered, the call-in not", () => {
+  it("describe the health hold as built: hidden from the coach, held 90 days after a withdrawal only, in backups and the export, notes on not-training days and replies covered, the days marked as not training not", () => {
     const { container } = render(PAGES.privacy());
     const text = (container.textContent ?? "").replace(/\s+/g, " ");
     expect(text).not.toMatch(/only records the withdrawal|does not yet stop using the data/i);
@@ -153,7 +153,7 @@ describe("the legal pages", () => {
     // Joey, 8 Dec 2026: sick-day notes and replies are covered; the call-in and a coach's comments are not.
     expect(text).not.toMatch(/Sick-day notes and comments on clips are not covered/);
     expect(text).not.toMatch(/sick-day notes and comments on clips do not/);
-    expect(text).toMatch(/your notes on sets, sessions and sick days, your replies on clips/);
+    expect(text).toMatch(/your notes on sets, sessions and days you mark as not training, your replies on clips/);
     expect(text).toMatch(/The fact that you marked days as not training, with their dates, and your coach's own comments are not covered/);
     expect(text).toMatch(/Delete what's held now/);
     // Round-2 finding 6: say what the app really does. The athlete still sees their
