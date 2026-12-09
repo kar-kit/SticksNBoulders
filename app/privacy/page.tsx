@@ -235,9 +235,10 @@ const SECTIONS: LegalSection[] = [
           <LI>
             {/* The admin-key log: ~/personal/snb-ops/with-snb-env.sh writes admin-access.log, since 2026-11-28. */}
             <Strong>The people who run the service.</Strong> The operator can reach all data in order to run, secure and
-            support it. I use AI coding tools to develop and maintain the service, and while they work they can see the data
-            they are working on. Each use of the admin key is logged.{" "}
-            <Gap>the AI provider&apos;s name and terms (Joey to confirm), and a solicitor to say whether it is a processor</Gap>
+            support it. No feature of the service uses AI. I use an AI coding tool, Claude Code from Anthropic, to develop and
+            maintain it, and while it works it can see the data it is working on, including live data it can reach through
+            the admin key and a database connection set up for my coding tools. Each use of the admin key is logged.{" "}
+            <Gap>the terms or plan the tool is used under (Joey to confirm), and a solicitor to say whether the provider is a processor</Gap>
           </LI>
         </UL>
         <P>
