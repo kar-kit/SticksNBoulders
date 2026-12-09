@@ -15,6 +15,7 @@
 import { AppwriteException, Query, Storage, TablesDB, Teams, Users, type Models } from "node-appwrite";
 import { TransientDownloadError, type BucketSource } from "../appwrite/backup/bucket";
 import { cursorSafe, type BackupSource, type PageStart } from "../appwrite/backup/dump";
+import { listAll } from "../appwrite/schema/list-all";
 import { blobPath } from "../appwrite/backup/files";
 import { uploadSequentially, type UploadOptions } from "./chunked-upload";
 import { isToleratedMissingTable } from "./optional-tables";
@@ -128,8 +129,14 @@ export function appwriteSource(
     },
 
     async memberships(teamId) {
-      const result = await teams.listMemberships({ teamId, queries: [Query.limit(100)] });
-      return result.memberships.map((m) => ({
+      // Paged: a circle is small, but a backup that stops at 100 members is a
+      // backup that quietly drops the 101st, and nothing would say so.
+      const found = await listAll(
+        `memberships of ${teamId}`,
+        (queries) => teams.listMemberships({ teamId, queries }),
+        (r) => r.memberships,
+      );
+      return found.map((m) => ({
         userId: m.userId,
         roles: m.roles,
         confirmed: m.confirm,

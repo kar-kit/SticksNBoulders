@@ -682,3 +682,19 @@ describe("sameInstant (the e2e:backup dated-restore verdict)", () => {
     expect(sameInstant("2026-01-02T03:04:05.000Z", 1767323045000)).toBe(false);
   });
 });
+
+describe("memberships", () => {
+  it("reads every member of a team, not just the first page of 100", async () => {
+    const all = Array.from({ length: 230 }, (_, i) => ({ userId: `u${i}`, roles: ["athlete"], confirm: true }));
+    const { teams, source } = fakes();
+    teams.listMemberships.mockImplementation(async (params: { queries?: string[] }) => {
+      const q = parsed(params.queries ?? []);
+      const limit = Number(q.find((x) => x.method === "limit")?.values?.[0] ?? 25);
+      const offset = Number(q.find((x) => x.method === "offset")?.values?.[0] ?? 0);
+      return { total: all.length, memberships: all.slice(offset, offset + limit) };
+    });
+    const got = await source.memberships("circle_big");
+    expect(got).toHaveLength(230);
+    expect(got.at(-1)?.userId).toBe("u229");
+  });
+});
