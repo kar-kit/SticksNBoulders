@@ -21,6 +21,8 @@ Each coach has per-type switches, **New clips** and **Athlete replies**,
 stored on each device row and applied to all of that coach's devices. The
 call-in sick event of F31 has none; see docs/call-in-sick.md.
 
+**A change to push wording needs the notify Function redeployed.** The title and body are built inside the Function (`functions/notify/src/main.ts` imports `lib/push/dispatch`, which imports `lib/push/message.ts`), and the bundle is what runs. A Vercel deploy alone changes only `public/sw.js` (the collapsed title) and leaves the first-notification title as the Function last shipped it. After changing `lib/push/message.ts`, run `npm run appwrite:functions` (see "Wording bumps" in docs/health-consent-gate.md for the order) and check the deployment is the new one.
+
 ## Pieces
 
 | Piece | Where |

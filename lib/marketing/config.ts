@@ -102,10 +102,9 @@ export const LEGAL = {
   entityName: "Joey Pang, a sole trader trading as Sticks N Boulders" as string | null,
   /**
    * Postal address for notices (Joey, 2026-12-09: the relay address, street
-   * 71-75 Shelton Street, town "Covent Garden", postcode WC2H 9JQ). "London"
-   * is an inference, not Joey's word: it is the Royal Mail postal town for
-   * WC2H. [SME to confirm] that the ICO and a notices address may be a relay
-   * address.
+   * 71-75 Shelton Street, town "Covent Garden", postcode WC2H 9JQ; Joey
+   * confirmed "London" as the city the same day). [SME to confirm] that the
+   * ICO and a notices address may be a relay address.
    */
   address: "71-75 Shelton Street, Covent Garden, London WC2H 9JQ" as string | null,
   /**
