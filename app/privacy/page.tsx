@@ -279,12 +279,13 @@ const SECTIONS: LegalSection[] = [
             above. When you ask for access, your email address and the text of those emails go to Resend so it can deliver
             them. Resend keeps its own record of what it sent, for its own stated period. We also email ourselves a copy of
             each request (the address, how many athletes you coach, the form and the time) so we know someone asked; Resend
-            delivers that copy too, and it sits in our mailbox with our email provider.{" "}
+            delivers that copy too, and it sits in our mailbox, hosted by Google (Gmail).{" "}
             <Gap>where Resend processes this data, the route that protects it when it leaves the UK, and how long Resend keeps its record of sends</Gap>
           </LI>
           <LI>
             {/* docs/push-notifications.md: coaches only; name, up to 140 characters of a reply, or the dates of days marked as not training (never the note). */}
-            <Strong>Google</Strong> (sign-in with Google), and the browser push services
+            <Strong>Google</Strong> (sign-in with Google, and Gmail, which hosts the mailbox that holds our copy of each
+            waiting-list request), and the browser push services
             of <Strong>Google, Apple, Mozilla and Microsoft</Strong>, which deliver notifications. Sign in with Apple is not
             switched on yet; we will update this policy before it is. Notifications go only to
             coaches. One can carry an athlete&apos;s display name and either up to 140 characters of their reply or the dates

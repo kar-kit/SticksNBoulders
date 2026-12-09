@@ -31,7 +31,7 @@ describe("the privacy page describes the early-access sign-up form as built (Mac
   it("processors: Resend sends the account emails and the two waiting-list emails, keeps its own record, and the open facts are a plain Gap", () => {
     const text = privacyText();
     expect(text).toMatch(/Resend sends account emails, such as password resets, and the two waiting-list emails described above\. When you ask for access, your email address and the text of those emails go to Resend so it can deliver them\. Resend keeps its own record of what it sent, for its own stated period\./);
-    expect(text).toMatch(/We also email ourselves a copy of each request \(the address, how many athletes you coach, the form and the time\) so we know someone asked; Resend delivers that copy too, and it sits in our mailbox with our email provider\./);
+    expect(text).toMatch(/We also email ourselves a copy of each request \(the address, how many athletes you coach, the form and the time\) so we know someone asked; Resend delivers that copy too, and it sits in our mailbox, hosted by Google \(Gmail\)\./);
     expect(text).toMatch(/\[To confirm: where Resend processes this data, the route that protects it when it leaves the UK, and how long Resend keeps its record of sends\]/);
   });
 
@@ -58,5 +58,12 @@ describe("the privacy page describes the early-access sign-up form as built (Mac
     expect(text).toMatch(/To confirm your request and tell you when founding places open\. We email you once straight away to confirm we have it, and once more when founding places open\. We use the address for nothing else, apart from emailing ourselves a copy so we know someone asked, and we will reply if you write to us\. Basis: your consent, which asking for access gives\./);
     expect(text).toMatch(/by replying to any email we send you about this, or by emailing \S+@\S+, and we will delete your request/);
     expect(text).not.toMatch(/replying to either email|that one message/);
+  });
+
+  it("processors: Google is named for hosting the mailbox that holds our copy of each request, sharing the page's existing Google and transfer wording, and the address itself is nowhere on the page for it", () => {
+    const text = privacyText();
+    expect(text).toMatch(/Google \(sign-in with Google, and Gmail, which hosts the mailbox that holds our copy of each waiting-list request\), and the browser push services of Google, Apple, Mozilla and Microsoft/);
+    expect(text).not.toMatch(/gmail\.com/i);
+    expect(text).not.toMatch(/with our email provider/);
   });
 });
