@@ -132,7 +132,11 @@ describe("the legal pages", () => {
     // The Gap about longer host-level backups is a statement now: four protected archives, all older than the first account.
     expect(text).not.toMatch(/whether any host-level backup/);
     expect(text).toMatch(/four whole-server archives, taken in January 2025, May 2025, 20 September 2026 and 25 September 2026/);
-    expect(text).toMatch(/before the earliest account on the service was created \(7 October 2026\)/);
+    // Round 8 (Wendy L23, L24; Joey 2026-12-09): no "earliest account" date, a fifth copy named with an open end date.
+    expect(text).not.toMatch(/earliest account|7 October 2026/);
+    expect(text).toMatch(/A fifth copy, of our database and its settings, was taken on 14 September 2026 before a software upgrade and has no end date yet/);
+    expect(text).toMatch(/\[To confirm: the date this fifth copy will be deleted \(Joey to set\)\]/);
+    expect(text).toMatch(/All five were taken before the first real account was created\. Any earlier account was a test account of mine, with no other person.s data\./);
     // 2026-12-03 (Mr. Mackey): never "offsite" or a second machine, and no encryption claim for the backups.
     expect(text).not.toMatch(/offsite|off-site|second machine|encrypted backups?/i);
     expect(text).toMatch(/no promise that a backup of your data exists/);

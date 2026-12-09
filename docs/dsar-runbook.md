@@ -285,8 +285,10 @@ until their retention runs out:
   2 weeks, measured 2026-12-09), ZFS snapshots of the clip dataset on vault (2 weeks), and the Appwrite VM's
   Docker volumes (the database is MongoDB, `appwrite-mongodb`). Four whole-server
   archives of forge stay protected on vault (January 2025, May 2025, 20 September
-  2026 and 25 September 2026); they predate every account (the earliest was created
-  on 7 Oct 2026 and has since been deleted), so they hold no account's data. Any
+  2026 and 25 September 2026), and a fifth copy (`~/appwrite-backup-pre-1.9.6` on
+  forge, 14 September 2026, no end date yet); all five predate the first real account
+  (16 Oct 2026; any earlier account was Joey's test account), so they hold no other
+  person's data. Any
   one-off archive made after the first account must have an end date or be excluded,
   or the backup-window claim fails (docs/backups.md, section 3a).
 - **Held health data.** An athlete who withdrew their health consent has bodyweight,

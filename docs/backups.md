@@ -262,7 +262,7 @@ user-facing figure changes in one constant.
 | Vault replica of the above | vault replicates `Main/snd-data` and `Main/Server/VM-Backups` to the `MainBackup` pool | Retention is the source's, 2 weeks (measured 2026-12-09: replication tasks 10 and 12 retention SOURCE, snapshot tasks 13 and 14 2 WEEK, 14 snapshots each) | TrueNAS replication and snapshot tasks [Fact: `midclt call replication.query`, `pool.snapshottask.query`, `zfs list -t snapshot` on vault, Mackey, 2026-12-09; the oldest snapshot was 26 Nov on all four datasets] |
 | ZFS snapshots of the clip dataset | vault | 2 weeks | vault's snapshot tasks 13 and 14 [Fact: measured 2026-12-09, as above] |
 | Protected archives | vault, `/mnt/Main/Server/VM-Backups/dump` | none: see the next paragraph | |
-| Pre-upgrade Appwrite copy | forge, `~/appwrite-backup-pre-1.9.6` (config and volumes) | none set; dated 14 Sep 2026 | [Fact: found by Mackey, 2026-12-09, read-only `find`]. [Inference] It predates every account (the earliest was created 7 October 2026), so it holds no account's data, like the four protected archives. Not on this list before. Give it an end date or delete it once Joey confirms it is no longer needed |
+| Pre-upgrade Appwrite copy | forge, `~/appwrite-backup-pre-1.9.6` (config and volumes) | none set; dated 14 Sep 2026 | [Fact: found by Mackey, 2026-12-09, read-only `find`]. [Inference] It predates the first real account (16 October 2026), so it holds no real account's data, like the four protected archives; any earlier account was Joey's test account (Joey, 2026-12-09, [Unverified] beyond his word). The Privacy Policy names it as a fifth copy and renders its end date as an open item (Gap) for Joey to set. Give it an end date, or delete it once Joey confirms it is no longer needed, and then close the Gap |
 
 **What that adds up to** [Inference from the rows above]. Erased data can sit in a
 nightly dump until day 14, in a weekly vzdump (which contains those dumps) for up to
@@ -285,13 +285,17 @@ archive made after the first account was created is still there.
 
 **Protected archives.** Four whole-server archives of forge sit on vault, protected
 (so the weekly job's prune cannot touch them): January 2025, May 2025, 20 September
-2026 and 25 September 2026. They predate every account that has ever existed: the
-earliest account was created on 7 October 2026 (an account since deleted), and the
-live accounts were all created on 16 October 2026 or later [Fact: read-only check of
-the Appwrite users, 8 Dec 2026; the 7 October date is from the reviewer's read]. So none
-holds any account's data, and the Privacy Policy now says exactly that, as a
-statement, in place of the open question "whether any host-level backup is kept longer
-than 30 days" (the answer is yes: these four). That is a fact about those four files,
+2026 and 25 September 2026. They predate the first real account: the live accounts were
+all created on 16 October 2026 or later [Fact: read-only check of the Appwrite users,
+8 Dec 2026]. Any earlier account was a test account of Joey's, with no other person's
+data, and has been deleted (a test clip from mid-September had no real content and is
+gone) [Fact: Joey, 2026-12-09; Unverified beyond his word]. The "earliest account, 7
+October 2026" in earlier drafts of this section and of the policy was a reviewer's read,
+is contradicted by September clip files, and is withdrawn (Wendy L23). So none holds
+another person's data, and the Privacy Policy says that, as a statement, in place of
+the open question "whether any host-level backup is kept longer than 30 days" (the
+answer is yes: these four, and the fifth copy in the table above, named in the policy
+as well, with its end date open: Wendy L24). That is a fact about those four files,
 not a rule. **Any one-off archive, copy or snapshot of the server or its data made after
 the first account existed must be given an end date when it is made (write it in the
 file's notes and in this table), or be excluded from the held-data scope, or it breaks
@@ -302,10 +306,10 @@ first. [SME to confirm] that the policy's wording of the four archives is enough
 Checklist (run it before the consent flag goes on, and when an erasure is confirmed to a
 requester):
 
-- [ ] No archive made on or after 7 Oct 2026 (the earliest account) is older than the
+- [ ] No archive made on or after 16 Oct 2026 (the first real account) is older than the
   window in `lib/legal/backup-window.ts`, and none has no end date. Read-only:
   `ssh vault 'ls -la --time-style=long-iso /mnt/Main/Server/VM-Backups/dump | grep qemu-100'`
-  lists every forge archive with its date; the only ones older than 7 Oct 2026 should be
+  lists every forge archive with its date; the only ones older than 16 Oct 2026 should be
   the four above, and anything newer must appear in the table above with an end date.
 - [ ] The weekly job on atlas keeps 2 (`ssh atlas 'cat /etc/pve/jobs.cfg'`, read-only).
 - [ ] The TrueNAS replication retention for `Main/snd-data` and `Main/Server/VM-Backups`

@@ -390,10 +390,13 @@ const SECTIONS: LegalSection[] = [
           physical server, they would not survive losing it, which is why we promise no backup (see Security below).
         </P>
         <P>
-          <Strong>Archives kept longer.</Strong> Yes, we keep some copies of the whole server for longer than that: four
+          <Strong>Archives kept longer.</Strong> Yes, we keep some copies for longer than that: four
           whole-server archives, taken in January 2025, May 2025, 20 September 2026 and 25 September 2026, are protected from
-          deletion and have no end date. They were all taken before the earliest account on the service was created (7
-          October 2026), so they hold none of your account&apos;s data and are not backups of your account.
+          deletion and have no end date. A fifth copy, of our database and its settings, was taken on 14 September 2026 before a
+          software upgrade and has no end date yet.{" "}
+          <Gap>the date this fifth copy will be deleted (Joey to set)</Gap> All five were taken before the first real account was
+          created. Any earlier account was a test account of mine, with no other person&apos;s data. So they hold none of your
+          account&apos;s data and are not backups of your account.
         </P>
       </>
     ),
