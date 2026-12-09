@@ -112,7 +112,17 @@ export type HealthBucket = (typeof HEALTH_BUCKETS)[number];
 export interface FileScanCursor {
   direction: SyncDirection | "prune";
   buckets: Partial<Record<HealthBucket, string>>;
+  /**
+   * How many times this scan has restarted a bucket on a cursor it could not
+   * confirm (a refused list, or a cursor file that could not be looked up);
+   * absent for none. The server keeps no state between requests, so this is
+   * what bounds those restarts (`MAX_UNCONFIRMED_RESTARTS`).
+   */
+  retries?: number;
 }
+
+/** Restarts on an unconfirmed cursor a scan may carry across requests before it fails loudly instead of looping. */
+export const MAX_UNCONFIRMED_RESTARTS = 2;
 
 const FILE_ID_SHAPE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,35}$/;
 
@@ -129,11 +139,13 @@ export function parseFileScanCursor(input: unknown): FileScanCursor | null {
     if (typeof after !== "string" || (after !== "" && !FILE_ID_SHAPE.test(after))) return null;
     out[bucketId] = after;
   }
+  const { retries } = input as { retries?: unknown };
+  if (retries !== undefined && !(Number.isInteger(retries) && (retries as number) >= 0 && (retries as number) <= MAX_UNCONFIRMED_RESTARTS)) return null;
   // The scan never writes a cursor with nothing left (it writes none), so an
   // empty one is forged: read as a cursor it would make a scan that read
   // nothing report complete.
   if (Object.keys(out).length === 0) return null;
-  return { direction, buckets: out };
+  return { direction, buckets: out, ...(retries ? { retries: retries as number } : {}) };
 }
 
 /** A store's answer when a list cursor names a file that is not there (as against a bucket that is not there). */
@@ -161,6 +173,7 @@ export class FileScan {
   private direction: ScanDirection;
   private todo = new Map<HealthBucket, string>();
   private resumed = new Map<HealthBucket, string>();
+  private retries = 0;
   constructor(max: number | undefined, direction: ScanDirection, resume?: FileScanCursor | null) {
     this.left = max === undefined ? Number.POSITIVE_INFINITY : Math.max(0, max);
     this.direction = direction;
@@ -172,7 +185,9 @@ export class FileScan {
     this.limited = false;
     this.todo.clear();
     this.resumed.clear();
+    this.retries = 0;
     const usable = resume && resume.direction === direction ? resume : null;
+    this.retries = usable?.retries ?? 0;
     for (const bucketId of HEALTH_BUCKETS) {
       const at = usable?.buckets[bucketId];
       if (usable === null) this.todo.set(bucketId, "");
@@ -216,8 +231,22 @@ export class FileScan {
    * not "nothing left": the bucket is read again from its start, never taken
    * as finished. A missing bucket is a different answer and is the store's to
    * give (no files); it never reaches here as an error.
+   *
+   * An empty list for a carried cursor is also what the real end of a bucket
+   * looks like when the ceiling stopped the last request exactly at its last
+   * file, so it is not restarted on sight (that never finishes, round-5 R5-1):
+   * the cursor file is looked up. Gone, the bucket restarts. Still there, with
+   * nothing after it, the bucket is done. A lookup that fails is unconfirmed
+   * and restarts, at most `MAX_UNCONFIRMED_RESTARTS` times across the requests
+   * of one scan, then fails the call rather than loop. The lookup and a restart
+   * are one extra call each, at most once per bucket per request, and are not
+   * charged to the list-call ceiling.
    */
-  async page(store: Pick<HealthSyncStore, "filesPage">, bucketId: HealthBucket, after: string | null): Promise<ListedFile[]> {
+  async page(
+    store: Pick<HealthSyncStore, "filesPage" | "getFilePermissions">,
+    bucketId: HealthBucket,
+    after: string | null,
+  ): Promise<ListedFile[]> {
     if (after === null) return store.filesPage(bucketId, null, FILE_PAGE);
     const carried = this.resumed.get(bucketId) === after;
     if (carried) this.resumed.delete(bucketId);
@@ -225,24 +254,40 @@ export class FileScan {
     try {
       page = await store.filesPage(bucketId, after, FILE_PAGE);
     } catch (error) {
+      if (error instanceof FileCursorNotFound) return this.restart(store, bucketId);
       // A carried-over cursor's refusal cannot be told from a stale cursor, so it restarts.
-      if (carried || error instanceof FileCursorNotFound) return this.restart(store, bucketId);
+      if (carried) return this.restart(store, bucketId, true);
       throw error;
     }
     // Only a carried-over cursor is doubted when it lists nothing: one this
-    // scan wrote itself names a file it just listed. A restart is one extra
-    // list call (not charged to the ceiling) per bucket per call.
-    if (carried && page.length === 0) return this.restart(store, bucketId);
-    return page;
+    // scan wrote itself names a file it just listed.
+    if (!carried || page.length > 0) return page;
+    let there: boolean;
+    try {
+      there = (await store.getFilePermissions(bucketId, after)) !== null;
+    } catch {
+      return this.restart(store, bucketId, true);
+    }
+    return there ? page : this.restart(store, bucketId);
   }
-  private restart(store: Pick<HealthSyncStore, "filesPage">, bucketId: HealthBucket): Promise<ListedFile[]> {
+  private restart(store: Pick<HealthSyncStore, "filesPage">, bucketId: HealthBucket, unconfirmed = false): Promise<ListedFile[]> {
+    if (unconfirmed) {
+      if (this.retries >= MAX_UNCONFIRMED_RESTARTS) {
+        throw new Error(`file scan of ${bucketId}: the carried cursor could not be confirmed after ${this.retries} restarts`);
+      }
+      this.retries += 1;
+    }
     this.todo.set(bucketId, "");
     return store.filesPage(bucketId, null, FILE_PAGE);
   }
   /** Where to carry on, or null when every bucket is done. */
   cursor(): FileScanCursor | null {
     if (this.todo.size === 0) return null;
-    return { direction: this.direction, buckets: Object.fromEntries(this.todo) as FileScanCursor["buckets"] };
+    return {
+      direction: this.direction,
+      buckets: Object.fromEntries(this.todo) as FileScanCursor["buckets"],
+      ...(this.retries > 0 ? { retries: this.retries } : {}),
+    };
   }
 }
 
@@ -255,7 +300,7 @@ export class FileScan {
  * pending, and `scan.cursor()` says where to carry on.
  */
 export async function walkFiles(
-  store: Pick<HealthSyncStore, "filesPage">,
+  store: Pick<HealthSyncStore, "filesPage" | "getFilePermissions">,
   scan: FileScan,
   visit: (bucketId: HealthBucket, page: ListedFile[], after: string | null) => Promise<string | null | "stop">,
 ): Promise<boolean> {

@@ -1,5 +1,5 @@
 import { HealthWorld } from "./health-test-kit";
-import { REQUEST_FILE_PAGES, FILE_PAGE, FileScan, parseFileScanCursor, syncHealthVisibility, planHealthSync, type FileScanCursor } from "./health-sync";
+import { REQUEST_FILE_PAGES, FILE_PAGE, FileScan, MAX_UNCONFIRMED_RESTARTS, parseFileScanCursor, syncHealthVisibility, planHealthSync, type FileScanCursor } from "./health-sync";
 import { pruneHeldHealth } from "./health-prune";
 import { summaryOf, REQUEST_SYNC } from "./consent-admin";
 import { videoPermissions, withheldVideoPermissions } from "./policy";
@@ -199,7 +199,7 @@ describe("a cursor that names a file that is gone (round-5 item 3)", () => {
     bigBucket(w, "set_videos", FILE_PAGE * 2);
     const scan = new FileScan(undefined, "withhold");
     let lists = 0;
-    const counting = { filesPage: (...args: Parameters<typeof w.store.filesPage>) => (lists += 1, w.store.filesPage(...args)) };
+    const counting = { filesPage: (...args: Parameters<typeof w.store.filesPage>) => (lists += 1, w.store.filesPage(...args)), getFilePermissions: w.store.getFilePermissions };
     let after: string | null = null;
     for (let i = 0; i < 5 && scan.pending().includes("set_videos"); i += 1) {
       const page = await scan.page(counting, "set_videos", after);
@@ -217,8 +217,139 @@ describe("a cursor that names a file that is gone (round-5 item 3)", () => {
     const w = new HealthWorld(A, C);
     bigBucket(w, "set_videos", 5);
     const scan = new FileScan(30, "withhold");
-    const down = { filesPage: async () => { throw Object.assign(new Error("down"), { code: 500 }); } };
+    const down = { filesPage: async () => { throw Object.assign(new Error("down"), { code: 500 }); }, getFilePermissions: w.store.getFilePermissions };
     await expect(scan.page(down, "set_videos", "a000002")).rejects.toThrow("down");
+  });
+});
+
+/**
+ * Round-5 R5-1. A carried cursor that is the real last file of a bucket, saved
+ * because the ceiling stopped exactly there, lists empty. Restarting on every
+ * empty page made that scan stop at the same file every request and never
+ * finish. The cursor file is looked up instead.
+ */
+describe("a scan the ceiling stopped exactly at the end of a bucket finishes (R5-1)", () => {
+  const modes = ["refuse", "not-found", "empty"] as const;
+
+  /** Requests until complete, with the calls each one made. */
+  async function requests(w: HealthWorld, max: number) {
+    const calls = { lists: 0, lookups: 0 };
+    const store = {
+      ...w.store,
+      filesPage: (...args: Parameters<typeof w.store.filesPage>) => (calls.lists += 1, w.store.filesPage(...args)),
+      getFilePermissions: (...args: Parameters<typeof w.store.getFilePermissions>) => (calls.lookups += 1, w.store.getFilePermissions(...args)),
+    };
+    let cursor: FileScanCursor | null = null;
+    const perRequest: Array<{ lists: number; lookups: number }> = [];
+    for (let i = 1; i <= max; i += 1) {
+      calls.lists = 0;
+      calls.lookups = 0;
+      const r = await syncHealthVisibility(store, A, { ...REQUEST_SYNC, fileCursor: cursor });
+      perRequest.push({ ...calls });
+      if (r.complete) return { n: i, perRequest };
+      cursor = r.fileCursor;
+    }
+    return { n: null, perRequest };
+  }
+
+  it.each(modes)("three buckets of exactly the ceiling (1,000 each) complete, store answering %s", async (mode) => {
+    const w = new HealthWorld(A, C);
+    w.missingCursor = mode;
+    bigBucket(w, "set_videos", 999); // and the orphan below makes it exactly 1,000
+    for (const bucket of ["set_video_posters", "set_video_proxies"]) bigBucket(w, bucket, 1000);
+    orphan(w, "set_videos", "zz_orphan");
+    const { n } = await requests(w, 8);
+    expect(n).not.toBeNull();
+    expect(w.fileReadableBy("set_videos", "zz_orphan", C)).toBe(false);
+  });
+
+  it("every combination of page-multiple sizes at the ceiling completes, in the requests the file count needs, within the call budget", async () => {
+    const sizes = [0, 100, 900, 1000, 1001, 2900, 3000];
+    for (const a of sizes) for (const b of sizes) for (const c of [0, 1000, 3000]) {
+      const w = new HealthWorld(A, C);
+      bigBucket(w, "set_videos", a);
+      bigBucket(w, "set_video_posters", b);
+      bigBucket(w, "set_video_proxies", c);
+      const { n, perRequest } = await requests(w, 12);
+      expect(n, `sizes ${a}/${b}/${c}`).not.toBeNull();
+      // Every request: at most the ceiling in list calls, plus one restart per bucket; at most one lookup per bucket.
+      for (const call of perRequest) {
+        expect(call.lists).toBeLessThanOrEqual(REQUEST_FILE_PAGES + 3);
+        expect(call.lookups).toBeLessThanOrEqual(3);
+      }
+      // Pages to read: each bucket's full pages plus the short or empty one that ends it.
+      const pages = [a, b, c].reduce((sum, n) => sum + Math.floor(n / FILE_PAGE) + 1, 0);
+      expect(n, `sizes ${a}/${b}/${c}`).toBeLessThanOrEqual(Math.ceil(pages / REQUEST_FILE_PAGES) + 2);
+    }
+  });
+
+  it("a cursor file that is gone still restarts the bucket (the lookup says null)", async () => {
+    const w = new HealthWorld(A, C);
+    w.missingCursor = "empty";
+    bigBucket(w, "set_videos", 30);
+    orphan(w, "set_videos", "a0_orphan");
+    const r = await syncHealthVisibility(w.store, A, { ...REQUEST_SYNC, fileCursor: { direction: "withhold", buckets: { set_videos: "gone_file" } } });
+    expect(r.complete).toBe(true);
+    expect(w.fileReadableBy("set_videos", "a0_orphan", C)).toBe(false);
+  });
+
+  it("the delete (prune) walk finishes at the same boundary", async () => {
+    const w = new HealthWorld(A, C);
+    w.consent("health", true);
+    w.consent("health", false);
+    bigBucket(w, "set_videos", REQUEST_FILE_PAGES * FILE_PAGE - 1); // the orphan makes it exactly the ceiling
+    orphan(w, "set_videos", "zz_orphan", withheldVideoPermissions({ athleteId: A }));
+    let cursor: FileScanCursor | null = null;
+    let complete = false;
+    for (let i = 0; i < 6 && !complete; i += 1) {
+      const r = await pruneHeldHealth(w.store, A, { now: NOW, force: true, budget: REQUEST_SYNC.budget, maxFilePages: REQUEST_FILE_PAGES, fileCursor: cursor });
+      complete = r.complete;
+      cursor = r.fileCursor;
+    }
+    expect(complete).toBe(true);
+    expect(w.files.has("set_videos/zz_orphan")).toBe(false);
+  });
+
+  describe("a lookup that fails", () => {
+    const lookupDown = (w: HealthWorld) => ({
+      filesPage: w.store.filesPage,
+      getFilePermissions: async () => {
+        throw Object.assign(new Error("down"), { code: 500 });
+      },
+    });
+
+    it("restarts the bucket and counts it in the cursor", async () => {
+      const w = new HealthWorld(A, C);
+      bigBucket(w, "set_videos", 250);
+      const scan = new FileScan(30, "withhold", { direction: "withhold", buckets: { set_videos: "a000249" } });
+      const page = await scan.page(lookupDown(w), "set_videos", "a000249");
+      expect(page).toHaveLength(FILE_PAGE); // from the start
+      expect(scan.cursor()).toMatchObject({ retries: 1 });
+    });
+
+    it("is bounded: past the limit the call fails instead of looping", async () => {
+      const w = new HealthWorld(A, C);
+      bigBucket(w, "set_videos", 250);
+      const resume: FileScanCursor = { direction: "withhold", buckets: { set_videos: "a000249" }, retries: MAX_UNCONFIRMED_RESTARTS };
+      const scan = new FileScan(30, "withhold", resume);
+      await expect(scan.page(lookupDown(w), "set_videos", "a000249")).rejects.toThrow(/could not be confirmed/);
+    });
+
+    it("a refused list on a carried cursor is bounded the same way", async () => {
+      const w = new HealthWorld(A, C);
+      bigBucket(w, "set_videos", 250);
+      const refusing = { filesPage: async (_b: string, after: string | null) => (after ? Promise.reject(new Error("no")) : w.store.filesPage("set_videos", null, FILE_PAGE)), getFilePermissions: w.store.getFilePermissions };
+      const resume: FileScanCursor = { direction: "withhold", buckets: { set_videos: "a000249" }, retries: MAX_UNCONFIRMED_RESTARTS };
+      await expect(new FileScan(30, "withhold", resume).page(refusing, "set_videos", "a000249")).rejects.toThrow(/could not be confirmed/);
+    });
+
+    it("the count rides the cursor: parsed back, refused when forged out of range", () => {
+      const ok: FileScanCursor = { direction: "withhold", buckets: { set_videos: "abc" }, retries: 1 };
+      expect(parseFileScanCursor(JSON.parse(JSON.stringify(ok)))).toEqual(ok);
+      for (const retries of [-1, 1.5, "1", MAX_UNCONFIRMED_RESTARTS + 1]) {
+        expect(parseFileScanCursor({ ...ok, retries })).toBeNull();
+      }
+    });
   });
 });
 
