@@ -84,7 +84,8 @@ export interface SickMessageInput {
 }
 
 /**
- * The athlete called in sick (F31). The dates and nothing about why: the note
+ * The athlete called in sick (F31); the coach reads it as "not training"
+ * (Joey, 2026-12-09: a neutral label). The dates and nothing about why: the note
  * is health information and stays in the app, behind the coach's sign-in, not
  * on a lock screen. [SME to confirm] -- whether Ruairi wants the name there at
  * all follows the same question docs/push-notifications.md already asks of
@@ -99,14 +100,14 @@ export function sickMessage(input: SickMessageInput): PushMessage {
     tag: sickTag(input.athleteId),
     key: input.sickId,
     who,
-    title: `${who} called in sick`,
+    title: `${who} is not training`,
     body:
       input.startsOn === input.endsOn
         ? dayLabel(input.startsOn)
         : `${dayLabel(input.startsOn)} to ${dayLabel(input.endsOn)}`,
     url,
     // Several call-ins from one athlete collapse into one, and the Roster
-    // is where everyone who is off sick is marked.
+    // is where everyone who is not training is marked.
     groupUrl: COACH_ROSTER_PATH,
   };
 }
@@ -183,6 +184,6 @@ export function testMessage(now: Date): PushMessage {
  */
 export function collapsedTitle(kind: PushKind, who: string, count: number): string {
   if (count <= 1 || kind === "test") return "";
-  if (kind === "sick") return `${who} called in sick ${count} times`;
+  if (kind === "sick") return `${who} marked ${count} periods as not training`;
   return kind === "clip" ? `${who} uploaded ${count} clips` : `${who} replied ${count} times`;
 }

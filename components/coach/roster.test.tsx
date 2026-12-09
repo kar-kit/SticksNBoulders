@@ -160,7 +160,7 @@ describe("linked athletes", () => {
     expect(item).toHaveAttribute("href", "/coach/review");
   });
 
-  describe("off sick (F31)", () => {
+  describe("not training, from an athlete's call-in (F31)", () => {
     const sick = (athleteId: string, startsOn: string, endsOn: string, note: string | null = null) => ({
       id: `sk-${athleteId}`,
       athleteId,
@@ -178,7 +178,7 @@ describe("linked athletes", () => {
     it("marks an athlete who is sick today in the table, and lists them with their dates and note", async () => {
       store.fetchRoster.mockResolvedValue(data({ sick: [sick("sam", day(-1), day(2), "Flu, back Friday")] }));
       render(<Roster />);
-      const section = await screen.findByRole("region", { name: "Off sick" });
+      const section = await screen.findByRole("region", { name: "Not training" });
       const entry = within(section).getByRole("link", { name: /Sam Okafor/ });
       expect(entry).toHaveAttribute("href", "/coach/athletes/sam");
       expect(entry).toHaveTextContent("Flu, back Friday");
@@ -186,14 +186,14 @@ describe("linked athletes", () => {
 
       const table = screen.getByRole("table", { name: "Athletes" });
       const [joey, sam] = within(table).getAllByRole("row").slice(1);
-      expect(within(sam).getByText("Sick")).toBeInTheDocument();
-      expect(within(joey).queryByText("Sick")).not.toBeInTheDocument();
+      expect(within(sam).getByText("Not training")).toBeInTheDocument();
+      expect(within(joey).queryByText("Not training")).not.toBeInTheDocument();
     });
 
     it("says one day as one day", async () => {
       store.fetchRoster.mockResolvedValue(data({ sick: [sick("joey", day(0), day(0))] }));
       render(<Roster />);
-      const entry = within(await screen.findByRole("region", { name: "Off sick" })).getByRole("link", { name: /Joey Pang/ });
+      const entry = within(await screen.findByRole("region", { name: "Not training" })).getByRole("link", { name: /Joey Pang/ });
       expect(entry.textContent).not.toMatch(/ to /);
     });
 
@@ -201,8 +201,8 @@ describe("linked athletes", () => {
       store.fetchRoster.mockResolvedValue(data({ sick: [sick("sam", day(-5), day(-1))] }));
       render(<Roster />);
       await screen.findByRole("table", { name: "Athletes" });
-      expect(screen.queryByRole("region", { name: "Off sick" })).not.toBeInTheDocument();
-      expect(screen.queryByText("Sick")).not.toBeInTheDocument();
+      expect(screen.queryByRole("region", { name: "Not training" })).not.toBeInTheDocument();
+      expect(screen.queryByText("Not training")).not.toBeInTheDocument();
     });
 
     it("is information, not a to-do: an athlete off sick is not in Needs you", async () => {

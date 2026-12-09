@@ -234,7 +234,7 @@ function NeedsYou({ items }: { items: NeedsYouItem[] }) {
 }
 
 /**
- * F31: who is off sick today, with their dates and the note they left. Absent
+ * F31: who is not training today (an athlete's call-in, shown to the coach as the neutral "Not training"), with their dates and the note they left. Absent
  * when nobody is, rather than an empty heading: it is information, not a to-do,
  * which is why it sits under "Needs you" and not in it. A row links to Athlete
  * View, which carries the same call-in.
@@ -245,7 +245,7 @@ function OffSick({ rows, now }: { rows: RosterRow[]; now: Date }) {
   return (
     <section aria-labelledby="roster-off-sick" className="flex flex-col gap-3">
       <h2 id="roster-off-sick" className="m-0 text-label uppercase tracking-wide text-muted">
-        Off sick
+        Not training
       </h2>
       <ul className="m-0 flex list-none flex-col gap-1 p-0">
         {sick.map((row) => (
@@ -328,7 +328,7 @@ function RosterTable({ rows, sort, onSort }: { rows: RosterRow[]; sort: Sort; on
             <span className="truncate">{row.name}</span>
             {row.sick ? (
               <span className="inline-flex h-5 flex-none items-center rounded-chip border border-accent-line px-1.5 font-mono text-label-xs uppercase">
-                Sick
+                Not training
               </span>
             ) : null}
           </span>

@@ -27,8 +27,8 @@ describe("the Athlete View's call-in sick (F31)", () => {
   it("shows an athlete who is off sick, with the dates and the note they left", async () => {
     store.fetchSickDays.mockResolvedValue([spell(day(-1), day(2), "Flu, back Friday")]);
     render(<AthleteSick athleteId="joey" />);
-    const banner = await screen.findByRole("region", { name: "Sick" });
-    expect(within(banner).getByText("Off sick")).toBeInTheDocument();
+    const banner = await screen.findByRole("region", { name: "Not training" });
+    expect(within(banner).getByText("Not training")).toBeInTheDocument();
     expect(within(banner).getByText(/\d+ \w{3} to \d+ \w{3}/)).toBeInTheDocument();
     expect(within(banner).getByText(/Flu, back Friday/)).toBeInTheDocument();
   });
@@ -36,8 +36,8 @@ describe("the Athlete View's call-in sick (F31)", () => {
   it("shows one still to come as such, not as sick now", async () => {
     store.fetchSickDays.mockResolvedValue([spell(day(3), day(4))]);
     render(<AthleteSick athleteId="joey" />);
-    expect(await screen.findByText("Sick from")).toBeInTheDocument();
-    expect(screen.queryByText("Off sick")).not.toBeInTheDocument();
+    expect(await screen.findByText("Not training from")).toBeInTheDocument();
+    expect(screen.queryByText("Not training")).not.toBeInTheDocument();
   });
 
   it("shows nothing at all for an athlete who is not sick: no banner that says so", async () => {
@@ -63,7 +63,7 @@ describe("the Athlete View's call-in sick (F31)", () => {
   it("does not carry one athlete's banner over to the next", async () => {
     store.fetchSickDays.mockResolvedValueOnce([spell(day(0), day(1), "Flu")]).mockResolvedValueOnce([]);
     const { rerender, container } = render(<AthleteSick athleteId="joey" />);
-    await screen.findByRole("region", { name: "Sick" });
+    await screen.findByRole("region", { name: "Not training" });
     rerender(<AthleteSick athleteId="sam" />);
     await waitFor(() => expect(container).toBeEmptyDOMElement());
   });

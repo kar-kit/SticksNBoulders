@@ -56,7 +56,7 @@ describe("sickMessage (F31)", () => {
   });
 
   it("says who and which days, with the weekday, read in UTC so no zone moves the day", () => {
-    expect(sickMessage(base).title).toBe("Joey called in sick");
+    expect(sickMessage(base).title).toBe("Joey is not training");
     expect(sickMessage(base).body).toBe("Fri 27 Nov");
     expect(sickMessage({ ...base, endsOn: "2026-12-01" }).body).toBe("Fri 27 Nov to Tue 1 Dec");
   });
@@ -68,7 +68,7 @@ describe("sickMessage (F31)", () => {
   });
 
   it("names an athlete with no profile rather than leaving it blank", () => {
-    expect(sickMessage({ ...base, athleteName: null }).title).toBe(`${UNNAMED_ATHLETE} called in sick`);
+    expect(sickMessage({ ...base, athleteName: null }).title).toBe(`${UNNAMED_ATHLETE} is not training`);
   });
 });
 
@@ -117,7 +117,7 @@ describe("collapsedTitle", () => {
   it("counts clips and replies, and leaves a single one to its own title", () => {
     expect(collapsedTitle("clip", "Joey", 3)).toBe("Joey uploaded 3 clips");
     expect(collapsedTitle("reply", "Joey", 2)).toBe("Joey replied 2 times");
-    expect(collapsedTitle("sick", "Joey", 3)).toBe("Joey called in sick 3 times");
+    expect(collapsedTitle("sick", "Joey", 3)).toBe("Joey marked 3 periods as not training");
     expect(collapsedTitle("sick", "Joey", 1)).toBe("");
     expect(collapsedTitle("clip", "Joey", 1)).toBe("");
     expect(collapsedTitle("test", "Joey", 4)).toBe("");

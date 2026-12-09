@@ -168,7 +168,7 @@ describe("dispatch: calling in sick (F31)", () => {
     const result = await dispatch(deps, SICK, sick());
     expect(result).toMatchObject({ action: "sent", kind: "sick", recipients: 1, devices: 1, delivered: 1 });
     expect(sent[0].message).toMatchObject({
-      title: "Joey called in sick",
+      title: "Joey is not training",
       body: "Fri 27 Nov to Sat 28 Nov",
       tag: `sick:${A}`,
       key: "sk-1",
@@ -229,7 +229,7 @@ describe("dispatch: calling in sick (F31)", () => {
     const { sent, deps } = setup();
     deps.reader.getRow = async () => null;
     await dispatch(deps, SICK, sick());
-    expect(sent[0].message.title).toBe("Your athlete called in sick");
+    expect(sent[0].message.title).toBe("Your athlete is not training");
   });
 });
 
