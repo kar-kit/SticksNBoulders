@@ -285,7 +285,7 @@ const SECTIONS: LegalSection[] = [
           <LI>
             {/* docs/push-notifications.md: coaches only; name, up to 140 characters of a reply, or the dates of days marked as not training (never the note). */}
             <Strong>Google</Strong> (sign-in with Google, and Gmail, which hosts the mailbox that holds our copy of each
-            waiting-list request), and the browser push services
+            waiting-list request and the emails you send us), and the browser push services
             of <Strong>Google, Apple, Mozilla and Microsoft</Strong>, which deliver notifications. Sign in with Apple is not
             switched on yet; we will update this policy before it is. Notifications go only to
             coaches. One can carry an athlete&apos;s display name and either up to 140 characters of their reply or the dates
