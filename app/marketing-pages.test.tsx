@@ -199,6 +199,20 @@ describe("the legal pages", () => {
     expect(text).toMatch(/Billing is not switched on yet/);
     expect(text).toMatch(/do not promise the service will be uninterrupted/);
   });
+
+  it("state no price, founding-price lock or athlete cap: no figure is public until the public launch (Joey, 2026-12-09)", () => {
+    for (const page of [PAGES.terms, PAGES.privacy]) {
+      const { container, unmount } = render(page());
+      const text = (container.textContent ?? "").replace(/\s+/g, " ");
+      expect(text).not.toMatch(/£\s?\d/);
+      expect(text).not.toMatch(/\bup to \d+ athletes|\b\d+ athletes per coach/i);
+      expect(text).not.toMatch(/price stays at|for as long as their subscription runs/i);
+      unmount();
+    }
+    const { container } = render(PAGES.terms());
+    const text = (container.textContent ?? "").replace(/\s+/g, " ");
+    expect(text).toMatch(/coaches will pay one price per coach\. We will tell you the date and the price in writing before the first charge/);
+  });
 });
 
 describe("the animated screenshots", () => {

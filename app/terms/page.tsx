@@ -3,12 +3,9 @@ import { BACKUP_WINDOW_LONG } from "@/lib/legal/backup-window";
 import { legalPagesOn } from "@/lib/marketing/flag";
 import Link from "next/link";
 import {
-  ATHLETE_CAP,
   CONTACT_EMAIL,
-  FOUNDING_PRICE,
   LEGAL,
   LEGAL_REVIEWED,
-  LIST_PRICE,
   SITE_NAME,
 } from "@/lib/marketing/config";
 import { pageMetadata, publicViewport } from "@/lib/marketing/seo";
@@ -33,6 +30,9 @@ export const viewport = publicViewport;
  *
  * 2026-12-08: the Ending your use paragraph states the backup window, for
  * backups of an account, from lib/legal/backup-window.ts. Because the text changed, TERMS_VERSION moved to 2026-12-08, and to 2026-12-09 (db6ae98) after the later wording changes.
+ *
+ * 2026-12-09 (Joey): no price is public until the public launch, so Fees names no figure, no
+ * founding-price lock and no athlete cap. Do not add one back without his say.
  *
  * 2026-11-28: Joey's decisions applied (sole trader, 18 and over confirmed by
  * a tick at sign-up with no date of birth). The age sentence is true once the
@@ -168,23 +168,15 @@ const SECTIONS: LegalSection[] = [
       <>
         <P>
           <Strong>Billing is not switched on yet</Strong> and nobody is charged. Athletes never pay. When billing starts,
-          coaches will pay one price per coach: £{FOUNDING_PRICE} a month for founding coaches, £{LIST_PRICE} a month for coaches
-          who join after founding places are gone. We will tell you the date and the price in writing before the first charge,
+          coaches will pay one price per coach. We will tell you the date and the price in writing before the first charge,
           and you can leave before then at no cost.
         </P>
         <UL>
-          <LI>
-            A founding coach&apos;s price stays at £{FOUNDING_PRICE} for as long as their subscription runs without a break.{" "}
-            <Gap>confirm how the lock is recorded, and what counts as a break</Gap>
-          </LI>
-          <LI>
-            The price covers up to {ATHLETE_CAP} athletes per coach. <Gap>confirm the cap and whether it is enforced</Gap>
-          </LI>
           <LI>No VAT is added: I am not VAT registered. If that changes I will tell you before the first charge.</LI>
           <LI>
             Payment provider, cancellation and refunds: <Gap>to be written when billing is built</Gap>
           </LI>
-          <LI>We can change the list price for new customers at any time.</LI>
+          <LI>We can change the price for new customers at any time.</LI>
         </UL>
       </>
     ),
