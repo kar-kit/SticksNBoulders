@@ -1,6 +1,6 @@
 import Image from "next/image";
 import type { ReactNode } from "react";
-import { ATHLETE_CAP, FOUNDING_PRICE, LIST_PRICE, TESTIMONIAL, VAT_NOTE } from "@/lib/marketing/config";
+import { TESTIMONIAL, VAT_NOTE } from "@/lib/marketing/config";
 import type { Faq } from "@/lib/marketing/faq";
 
 /** Pieces every public page is built from. */
@@ -144,24 +144,16 @@ export function Photo({
 export function PricingCards({ stacked = false }: { stacked?: boolean }) {
   return (
     <>
-    <div className={`mt-10 grid gap-5 ${stacked ? "" : "max-w-3xl sm:grid-cols-2"}`}>
+    <div className={`mt-10 grid gap-5 ${stacked ? "" : "max-w-xl"}`}>
       <div className="rounded-card border border-accent-line bg-surface p-7">
         <p className="m-0 font-mono text-meta uppercase tracking-[0.12em] text-accent-fill">Founding coach</p>
         <p className="m-0 mt-4 flex items-baseline gap-2">
-          <span className="text-[56px] font-semibold leading-none tracking-[-0.02em]">£{FOUNDING_PRICE}</span>
-          <span className="text-body text-muted">per month</span>
+          <span className="text-[44px] font-semibold leading-none tracking-[-0.02em]">One price</span>
+          <span className="text-body text-muted">per coach</span>
         </p>
         <p className="m-0 mt-3 text-ui text-muted">
-          Your price stays at £{FOUNDING_PRICE} for as long as you stay subscribed. For the first coaches in, while the product is still being shaped around them.
+          We will tell you the date and the price in writing before the first charge, and you can leave before then at no cost. Athletes never pay. For the first coaches in, while the product is still being shaped around them.
         </p>
-      </div>
-      <div className="rounded-card border border-border bg-surface p-7">
-        <p className="m-0 font-mono text-meta uppercase tracking-[0.12em] text-muted">After launch</p>
-        <p className="m-0 mt-4 flex items-baseline gap-2">
-          <span className="text-[56px] font-semibold leading-none tracking-[-0.02em]">£{LIST_PRICE}</span>
-          <span className="text-body text-muted">per month</span>
-        </p>
-        <p className="m-0 mt-3 text-ui text-muted">The standard price for coaches who join after the founding coaches.</p>
       </div>
     </div>
     <p className="m-0 mt-4 text-ui text-muted">{VAT_NOTE}</p>
@@ -185,7 +177,7 @@ export function Testimonial() {
 }
 
 export const INCLUDED = [
-  `Up to ${ATHLETE_CAP} athletes per coach on one flat price. No per-athlete arithmetic.`,
+  "One flat price per coach. No per-athlete arithmetic.",
   "Program editor: percent, RPE, fixed load and free text in the same session.",
   "Offline athlete logger, with a rest timer and suggested next-set loads.",
   "Video attached to the set, one review queue, threaded replies and push notifications.",

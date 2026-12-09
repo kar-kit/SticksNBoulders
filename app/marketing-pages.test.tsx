@@ -262,6 +262,46 @@ describe("the hero's proof clips", () => {
 
 const flat = (container: HTMLElement) => (container.textContent ?? "").replace(/\s+/g, " ");
 
+describe("no public price or athlete cap (Joey, 2026-12-09: pricing is hidden until the public launch)", () => {
+  // The only pound figure allowed is the Terms' own liability cap, and only on the Terms: it is a contract term, not a price.
+  const TERMS_LIABILITY_CAP = /£100 if they paid nothing/g;
+  const POUND_AMOUNT = /£\s?[1-9]\d*/;
+  const ATHLETE_CAP_CLAIM = /\bup to \d+ athletes|\b\d+[- ]athletes? (per coach|cap|limit|figure)|\bathlete cap\b|\bsize of squad the price is set for/i;
+  const PRICE_LOCK = /price stays at|for as long as you (stay|remain) subscribed|founding price/i;
+
+  for (const name of Object.keys(PAGES) as (keyof typeof PAGES)[]) {
+    it(`the ${name} page states no pound amount, athlete cap or founding-price lock`, () => {
+      const { container } = render(PAGES[name]());
+      let text = flat(container);
+      if (name === "terms") text = text.replace(TERMS_LIABILITY_CAP, "");
+      expect(text).not.toMatch(POUND_AMOUNT);
+      expect(text).not.toMatch(ATHLETE_CAP_CLAIM);
+      expect(text).not.toMatch(PRICE_LOCK);
+    });
+  }
+
+  it("the pricing page and the FAQ say one price per coach, told in writing before the first charge, with no figure", () => {
+    const { container } = render(PAGES.pricing());
+    const text = flat(container);
+    expect(text).toMatch(/we will tell you the date and the price, in writing, before the first charge/i);
+    expect(text).toMatch(/you can leave before then at no cost/i);
+    expect(text).not.toMatch(/video is included in the price/i);
+    expect(FAQS.map((f) => f.a).join(" ")).not.toMatch(POUND_AMOUNT);
+    expect(FAQS.map((f) => f.a).join(" ")).not.toMatch(ATHLETE_CAP_CLAIM);
+  });
+
+  it("the marketing config exports no price or cap", async () => {
+    const config = await import("@/lib/marketing/config");
+    for (const [key, value] of Object.entries(config)) {
+      expect(key).not.toMatch(/PRICE|CAP\b|ATHLETE_CAP/i);
+      if (typeof value === "string") {
+        expect(value).not.toMatch(POUND_AMOUNT);
+        expect(value).not.toMatch(ATHLETE_CAP_CLAIM);
+      }
+    }
+  });
+});
+
 describe("the VAT statement", () => {
   it("is one plain sentence with no dashes", () => {
     expect(VAT_NOTE).toBe("No VAT is added: I am not VAT registered.");

@@ -1,4 +1,4 @@
-import { ATHLETE_CAP, VAT_NOTE } from "./config";
+import { VAT_NOTE } from "./config";
 
 /**
  * Questions a coach asks before handing over a squad. Every answer stays
@@ -16,7 +16,7 @@ export interface Faq {
 export const FAQS: Faq[] = [
   {
     q: "Do my athletes pay?",
-    a: `No. Athletes join with your invite code and use the app free. You pay one price per coach, for up to ${ATHLETE_CAP} athletes. ${VAT_NOTE}`,
+    a: `No. Athletes join with your invite code and use the app free. You pay one price per coach. ${VAT_NOTE}`,
   },
   {
     q: "Is this an AI coach?",
@@ -40,7 +40,7 @@ export const FAQS: Faq[] = [
   },
   {
     q: "How much video can I store?",
-    a: "Video is included in the price. Clips are compressed to 1080p for review. Storage limits are being measured during the beta and will be written down here before anyone is billed.",
+    a: "Clips are compressed to 1080p for review. Storage limits are being measured during the beta and will be written down here before anyone is billed. How long clips are kept is set out in the Privacy Policy.",
   },
   {
     q: "When do founding places open?",

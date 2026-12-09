@@ -2,7 +2,7 @@ import Image from "next/image";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { FAQS } from "@/lib/marketing/faq";
-import { ATHLETE_CAP, FOUNDING_PRICE, SITE_NAME, SITE_URL } from "@/lib/marketing/config";
+import { SITE_NAME, SITE_URL } from "@/lib/marketing/config";
 import {
   Caption,
   Card,
@@ -370,8 +370,7 @@ export function MarketingPage() {
               <h2 className={H2}>One price per coach. Athletes never pay.</h2>
               <PricingCards stacked />
               <p className="m-0 mt-6 text-body text-muted">
-                Up to {ATHLETE_CAP} athletes on a flat price, with programming, logging, video review, bodyweight, DOTS and
-                CSV export all included.{" "}
+                Programming, logging, video review, bodyweight, DOTS and CSV export are all built today.{" "}
                 <Link href="/pricing" className={`text-accent-fill underline underline-offset-2 ${FOCUS}`}>
                   Full pricing and what is included
                 </Link>
@@ -407,7 +406,7 @@ export function MarketingPage() {
               Founding places are for the first coaches in.
             </h2>
             <p className="m-0 mt-4 max-w-xl text-subtitle text-muted">
-              Leave your email and we will tell you when they open. Your price stays at £{FOUNDING_PRICE} for as long as you stay subscribed.
+              Leave your email and we will tell you when they open. We will tell you the price in writing before the first charge, and you can leave before then at no cost.
             </p>
             <div id="join-final" className="scroll-mt-24">
               <RequestAccessForm source="footer" className="mt-8 max-w-xl" />
