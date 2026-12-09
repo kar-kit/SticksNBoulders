@@ -96,14 +96,22 @@ export const LEGAL = {
   /**
    * Who contracts with the customer and is the data controller. Joey's
    * decision (2026-11-28): a sole trader, no company. A sole trader has no
-   * registered office, so `address` stays null until he picks a postal
-   * address for notices.
+   * registered office, so `address` is a postal address for notices: the
+   * relay address Joey chose on 2026-12-09.
    */
   entityName: "Joey Pang, a sole trader trading as Sticks N Boulders" as string | null,
-  /** Registered office or a postal address for notices. */
-  address: null as string | null,
-  /** ICO registration number, if a data protection fee is payable. */
-  icoNumber: null as string | null,
+  /**
+   * Postal address for notices (Joey, 2026-12-09: the relay address). No
+   * postcode yet: Joey gave the street only. [SME to confirm] that the ICO and
+   * a notices address may be a relay address.
+   */
+  address: "71-75 Shelton Street, Covent Garden, London" as string | null,
+  /**
+   * ICO registration number, if a data protection fee is payable. "pending"
+   * until the number arrives (Joey, 2026-12-09: application started); the
+   * page prints "ICO registration pending". Replace with the number itself.
+   */
+  icoNumber: "pending" as string | null,
   /** Where disputes are heard. England and Wales is assumed, not decided. */
   governingLaw: "England and Wales",
 };

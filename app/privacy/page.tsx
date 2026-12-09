@@ -69,6 +69,15 @@ export const viewport = publicViewport;
  * withdrawn, and what that basis is; that "held, readable only by you" is a
  * fair description for a service whose operator can reach all data; and that
  * the backup tail after deletion (lib/legal/backup-window.ts) is acceptable.
+ *
+ * 2026-12-09 (W5, Joey's words to Manager 2): the Art 13 facts Joey confirmed
+ * are in. Postal address is LEGAL.address (relay address, no postcode yet),
+ * ICO is "registration pending" (LEGAL.icoNumber = "pending"), the Appwrite
+ * server is in the UK. The wording versions did not move: copy-only change.
+ * Still Gaps, on purpose: the Appwrite Cloud region, and the transfer
+ * mechanism for each US provider (see the processors section). Do NOT write
+ * "no US provider": Vercel, Google, Apple, Cloudflare, Resend and the browser
+ * push services are US companies.
  */
 
 const mail = (
@@ -254,8 +263,7 @@ const SECTIONS: LegalSection[] = [
             <Strong>Vercel</Strong> hosts this website, and the app&apos;s server code runs on Vercel in London.
           </LI>
           <LI>
-            <Strong>Appwrite</Strong>, our database, sign-in and file storage, currently run by us on our own servers in{" "}
-            <Gap>physical location of the server</Gap>. We plan to move to Appwrite Cloud in 2027, in{" "}
+            <Strong>Appwrite</Strong>, our database, sign-in and file storage, currently run by us on our own servers in the UK. We plan to move to Appwrite Cloud in 2027, in{" "}
             <Gap>region</Gap>; we will update this policy first.
           </LI>
           <LI>
