@@ -38,7 +38,7 @@ Set them before the first build. The three `NEXT_PUBLIC_*` values are inlined in
 | `VAPID_PRIVATE_KEY` | **secret** | Web push: signs every push. Same value as the Function's. |
 | `VAPID_SUBJECT` | yes | Web push: a `mailto:` contact for the push services. |
 | `API_TOKEN_USER_IDS` | no (ids, not secrets) | Read API (F29): comma-separated Appwrite user ids allowed to mint tokens. Empty is nobody. docs/read-api.md |
-| `NEXT_PUBLIC_CONSENT_FLOW` | yes | GDPR consent: the steps in /welcome, the re-consent screen, Me's Privacy row and `POST /api/consent`. Unset in production until schema v28 is applied and the legal pages are live. docs/consent.md |
+| `NEXT_PUBLIC_CONSENT_FLOW` | yes | GDPR consent: the steps in /welcome, the re-consent screen, Me's Privacy row and `POST /api/consent`. Unset in production until schema v28 is applied and the legal pages are live: set `NEXT_PUBLIC_LEGAL_PAGES=on`, redeploy, and check `/terms` and `/privacy` return 200 on the production URL first. docs/consent.md, docs/health-consent-gate.md (step 5a) |
 
 Do not set `SNB_BACKUP_DIR` or `SNB_BACKUP_OFFSITE` on Vercel: they belong to the backup scripts, which run on the machine that holds the backups.
 
@@ -64,4 +64,4 @@ Do not set `SNB_BACKUP_DIR` or `SNB_BACKUP_OFFSITE` on Vercel: they belong to th
 
 - No Vercel project exists yet and no domain is chosen.
 - Appwrite Cloud migration (January 2027): when it happens, change the three `NEXT_PUBLIC_*` values and redeploy.
-- Backups still run from the home machine and are not copied off it (Order 5 follow-up).
+- Backups run nightly on forge and are copied to a second copy on atlas, which is on the same physical server as forge's VM. Every copy that holds account data, with its retention, is listed in docs/backups.md, section 3a (a weekly whole-server backup of forge on atlas and ZFS snapshots of the clip dataset on vault are in it too).

@@ -60,7 +60,7 @@ describe("person columns", () => {
       .filter((t) => personColumnsOf(t).length === 0 && !TABLES_WITHOUT_AN_ACCOUNT.includes(t.id))
       .map((t) => t.id);
     expect(uncovered).toEqual([]);
-    expect(schema.tables.length).toBe(25);
+    expect(schema.tables.length).toBe(26);
     expect(schema.buckets.map((b) => b.id).sort()).toEqual(["avatars", "set_video_posters", "set_video_proxies", "set_videos"]);
   });
 

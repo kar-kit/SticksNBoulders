@@ -1,3 +1,4 @@
+import { HEALTH_CONSENT_VERSION } from "@/lib/legal/versions";
 import { VALIDATED_TABLES } from "../documents/provenance";
 import { DATABASE_ID } from "../schema";
 
@@ -54,6 +55,28 @@ const rowEvents = (op: "create" | "update") => [
  * database would run an execution per removed set, review and weigh-in to do
  * nothing. Both spellings, for the reason `rowEvents` carries both.
  */
+/**
+ * B1 (docs/health-consent-gate.md): a clip or a poster uploaded. The Function
+ * removes one whose athlete does not hold the health consent, but only while
+ * HEALTH_CONSENT_GATE is "on"; off, which is how it is deployed, it answers
+ * "skip" and does nothing. Creates only, in the two buckets an athlete writes
+ * to: the proxy bucket is the worker's, and an update or delete is not news.
+ */
+const healthUploadEvents = ["set_videos", "set_video_posters"].map(
+  (bucket) => `buckets.${bucket}.files.*.create`,
+);
+
+/**
+ * B1: a set or a session deleted while its note or clip was held. The Function
+ * removes the hold and the held files with it (health-gate-fn.ts
+ * `cascadeHeldDelete`). Only with the gate on: one execution per deleted set
+ * is a cost nobody should pay for a gate that is off.
+ */
+const healthCascadeEvents = ["sets", "sessions", "sick_days"].flatMap((table) => [
+  `databases.${DATABASE_ID}.collections.${table}.documents.*.delete`,
+  `databases.${DATABASE_ID}.tables.${table}.rows.*.delete`,
+]);
+
 const commentDeleteEvents = [
   `databases.${DATABASE_ID}.collections.set_comments.documents.*.delete`,
   `databases.${DATABASE_ID}.tables.set_comments.rows.*.delete`,
@@ -80,7 +103,28 @@ const notifyEvents = [
   `databases.${DATABASE_ID}.tables.sick_days.rows.*.create`,
 ];
 
-export const FUNCTIONS: readonly FunctionSpec[] = [
+/**
+ * The Function specs for a deploy.
+ *
+ * B1 (docs/health-consent-gate.md): everything the health gate adds, namely
+ * the upload and delete events, the file scopes and the HEALTH_CONSENT_GATE
+ * variable, is present only when the deploying shell says so. Run
+ * `npm run appwrite:functions` with HEALTH_CONSENT_GATE unset and the specs
+ * are what they were before B1; with `HEALTH_CONSENT_GATE=on` they gain it;
+ * with `=off` the variable is written as "off" (how a gate is switched off
+ * again after it was on). Events and scopes are deploy-time configuration, so
+ * this is the only place they can be conditional.
+ */
+export function buildFunctions(env: Record<string, string | undefined> = process.env): readonly FunctionSpec[] {
+  const gate = env.HEALTH_CONSENT_GATE;
+  const on = gate === "on";
+  // With the gate named, the wording the app asks for travels with it, from
+  // lib/legal/versions.ts, so a wording bump is one redeploy and the Functions
+  // never read a valid new grant as "outdated" (round-2 L3). Unset, nothing
+  // is written: the specs are what they were before B1.
+  const gateVariable: Record<string, string> =
+    gate === "on" || gate === "off" ? { HEALTH_CONSENT_GATE: gate, HEALTH_CONSENT_VERSION } : {};
+  return [
   {
     id: "validate-row",
     name: "validate-row",
@@ -93,15 +137,28 @@ export const FUNCTIONS: readonly FunctionSpec[] = [
       "deleted comment's reactions, which its author has no right to delete themselves.",
     runtime: "node-22",
     dir: "validate-row",
-    events: [...rowEvents("create"), ...rowEvents("update"), ...commentDeleteEvents],
-    // Rows only. It must be able to delete a row and nothing else -- not read a
-    // user, not touch a team, not write a table.
-    scopes: ["rows.read", "rows.write", "documents.read", "documents.write"],
+    events: [
+      ...rowEvents("create"),
+      ...rowEvents("update"),
+      ...commentDeleteEvents,
+      ...(on ? [...healthUploadEvents, ...healthCascadeEvents] : []),
+    ],
+    // Rows. With the health gate on (B1), also files: it re-stamps a clip that
+    // a held row points at and removes one uploaded without consent. Not a
+    // user, not a team.
+    scopes: [
+      "rows.read",
+      "rows.write",
+      "documents.read",
+      "documents.write",
+      ...(on ? ["files.read", "files.write"] : []),
+    ],
     timeoutSeconds: 15,
     variables: {
       // "true" logs the verdict and deletes nothing. The kill switch for a bad
       // policy change: flip it in the console or re-run appwrite:functions.
       VALIDATOR_DRY_RUN: "false",
+      ...gateVariable,
     },
   },
   // Created after validate-row and must stay after it: the worker runs the
@@ -129,7 +186,11 @@ export const FUNCTIONS: readonly FunctionSpec[] = [
     variables: {
       // "true" classifies and logs, sends and writes nothing.
       NOTIFY_DRY_RUN: "false",
+      ...gateVariable,
     },
     secrets: ["NEXT_PUBLIC_VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT"],
   },
-];
+  ];
+}
+
+export const FUNCTIONS: readonly FunctionSpec[] = buildFunctions();

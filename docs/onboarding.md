@@ -113,7 +113,8 @@ private-alpha notice. Every sign-in route already passes through the root and
 so through `/welcome` for a new account, which is why the steps live there and
 nowhere else. Accounts that predate the flag never see `/welcome` again; they
 get the re-consent screen in the athlete and coach layouts instead, which
-never shows offline. With the flag unset this screen is exactly as described
+never shows offline, and which offers the optional health step after the
+required one the first time (docs/consent.md). With the flag unset this screen is exactly as described
 above. See docs/consent.md.
 
 ## Fixed on the way past

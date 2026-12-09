@@ -26,13 +26,19 @@ export interface RestConfig {
 const enc = encodeURIComponent;
 
 /** `queries[i]=<json>`, as the SDK sends a GET. */
-export function restQuery(where: Readonly<Record<string, string | readonly string[]>>, limit: number): string {
+export function restQuery(
+  where: Readonly<Record<string, string | readonly string[]>>,
+  limit: number,
+  order: { orderDesc?: string; orderAsc?: string } = {},
+): string {
   const params = new URLSearchParams();
   let i = 0;
   for (const [attribute, value] of Object.entries(where)) {
     const values = typeof value === "string" ? [value] : [...value];
     params.append(`queries[${i++}]`, JSON.stringify({ method: "equal", attribute, values }));
   }
+  if (order.orderDesc) params.append(`queries[${i++}]`, JSON.stringify({ method: "orderDesc", attribute: order.orderDesc }));
+  if (order.orderAsc) params.append(`queries[${i++}]`, JSON.stringify({ method: "orderAsc", attribute: order.orderAsc }));
   params.append(`queries[${i}]`, JSON.stringify({ method: "limit", values: [limit] }));
   return params.toString();
 }
@@ -57,10 +63,22 @@ export function restTables(config: RestConfig) {
     new Error(`${what}: ${response.status} ${(await response.text()).slice(0, 200)}`);
 
   const writer: RowWriter = {
-    async createRow() {
-      // Nothing a Function does with this creates a row. Refusing beats a
-      // half-tested path that does.
-      throw new Error("rest-tables: createRow is not supported");
+    // B1 (docs/health-consent-gate.md): validate-row holds a row's health
+    // values in `health_holds`, which only the server may create. Every other
+    // Function still never creates a row, and the table below is the one it is
+    // used for.
+    async createRow({ tableId, rowId, data, permissions }) {
+      const response = await f(rows(tableId), {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ rowId, data, ...(permissions ? { permissions } : {}) }),
+      });
+      if (!response.ok) {
+        // A row that is already there: the caller reads it as the conflict it is.
+        const failure = await fail(`create ${tableId}/${rowId}`, response);
+        throw Object.assign(failure, { code: response.status });
+      }
+      return (await response.json()) as { $id: string } & Record<string, unknown>;
     },
     async updateRow({ tableId, rowId, data, permissions }) {
       const response = await f(`${rows(tableId)}/${enc(rowId)}`, {
@@ -81,8 +99,13 @@ export function restTables(config: RestConfig) {
 
   return {
     writer,
-    async listRows(tableId: string, where: Readonly<Record<string, string | readonly string[]>>, limit: number) {
-      const response = await f(`${rows(tableId)}?${restQuery(where, limit)}`, { method: "GET", headers });
+    async listRows(
+      tableId: string,
+      where: Readonly<Record<string, string | readonly string[]>>,
+      limit: number,
+      order: { orderDesc?: string; orderAsc?: string } = {},
+    ) {
+      const response = await f(`${rows(tableId)}?${restQuery(where, limit, order)}`, { method: "GET", headers });
       if (!response.ok) throw await fail(`list ${tableId}`, response);
       const page = (await response.json()) as { rows?: unknown };
       return (Array.isArray(page.rows) ? page.rows : []).filter((r): r is Row => Boolean(r) && typeof r === "object");
@@ -92,6 +115,39 @@ export function restTables(config: RestConfig) {
       if (response.ok) return (await response.json()) as Row;
       if (await isNotFound(response)) return null;
       throw await fail(`get ${tableId}/${rowId}`, response);
+    },
+    /** Re-stamps a file's permissions. "missing" is a file that is not there. */
+    async setFilePermissions(bucketId: string, fileId: string, permissions: string[]): Promise<"ok" | "missing"> {
+      const response = await f(`${config.endpoint}/storage/buckets/${enc(bucketId)}/files/${enc(fileId)}`, {
+        method: "PUT",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ permissions }),
+      });
+      if (response.ok) return "ok";
+      if (await isNotFound(response)) return "missing";
+      throw await fail(`stamp ${bucketId}/${fileId}`, response);
+    },
+    /** Deletes a file. Gone already is gone: two executions for one event both try. */
+    async deleteFile(bucketId: string, fileId: string): Promise<void> {
+      const response = await f(`${config.endpoint}/storage/buckets/${enc(bucketId)}/files/${enc(fileId)}`, {
+        method: "DELETE",
+        headers,
+      });
+      if (response.ok || (await isNotFound(response))) return;
+      throw await fail(`delete ${bucketId}/${fileId}`, response);
+    },
+    /** A file's stamp, or null when the file is not there. */
+    async getFilePermissions(bucketId: string, fileId: string): Promise<string[] | null> {
+      const response = await f(`${config.endpoint}/storage/buckets/${enc(bucketId)}/files/${enc(fileId)}`, {
+        method: "GET",
+        headers,
+      });
+      if (response.ok) {
+        const file = (await response.json()) as { $permissions?: unknown };
+        return Array.isArray(file.$permissions) ? file.$permissions.filter((p): p is string => typeof p === "string") : [];
+      }
+      if (await isNotFound(response)) return null;
+      throw await fail(`get ${bucketId}/${fileId}`, response);
     },
     async fileCreatedAt(bucketId: string, fileId: string): Promise<string | null> {
       const response = await f(`${config.endpoint}/storage/buckets/${enc(bucketId)}/files/${enc(fileId)}`, {

@@ -23,6 +23,19 @@ export interface NotifyReader {
 export interface DispatchDeps extends DeliverDeps {
   reader: NotifyReader;
   now: () => Date;
+  /**
+   * B1 (docs/health-consent-gate.md): whether the athlete holds the health
+   * consent. Given only while HEALTH_CONSENT_GATE is on. A clip is health
+   * data, so a clip notification for an athlete without it is not sent: the
+   * coach cannot see the clip, and a lock screen must not say it exists.
+   * Null (could not be read, or a wording this deploy does not know) is
+   * decided by what the push carries (round-2 L2). A clip push carries the
+   * athlete's name, the exercise and "ready to review": no health text, so it
+   * still sends, as before, because a missed notification is a shrug. A reply
+   * push carries the athlete's own words on the lock screen, which is health
+   * text the sync would hide from the coach, so it fails closed: not sent.
+   */
+  healthConsent?: (athleteId: string) => Promise<boolean | null>;
 }
 
 export type DispatchResult =
@@ -39,6 +52,16 @@ const str = (row: Row | null, key: string): string | null =>
 export async function dispatch(deps: DispatchDeps, event: string, row: Row): Promise<DispatchResult> {
   const classified = classifyEvent(event, row);
   if (classified.kind === "skip") return { action: "skip", reason: classified.reason };
+
+  // A reply is the athlete's own health text too: hidden from the coach, so
+  // not announced to them. A call-in is not gated (its dates are the call-in).
+  if ((classified.kind === "clip" || classified.kind === "reply") && deps.healthConsent) {
+    const held = await deps.healthConsent(classified.athleteId);
+    if (held === false) return { action: "skip", reason: "athlete does not hold the health consent" };
+    if (held === null && classified.kind === "reply") {
+      return { action: "skip", reason: "consent could not be read, and a reply carries the athlete's own words" };
+    }
+  }
 
   if (classified.kind === "clip" && classified.needsFreshFile) {
     const createdAt = await deps.reader.fileCreatedAt("set_videos", classified.videoFileId);

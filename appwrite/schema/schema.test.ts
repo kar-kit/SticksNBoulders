@@ -32,6 +32,7 @@ describe("schema shape", () => {
       "consents",
       "early_access_requests",
       "exercises",
+      "health_holds",
       "invite_codes",
       "prescriptions",
       "profiles",
@@ -196,11 +197,10 @@ describe("invite codes", () => {
 describe("access codes (v29)", () => {
   const column = (key: string) => table("access_codes").columns.find((c) => c.key === key);
 
-  it("is the v29 table, appended after the tables it follows, so applying it rewrote no existing row", () => {
-    expect(schema.version).toBeGreaterThanOrEqual(29);
-    expect(schema.tables.map((t) => t.id).indexOf("access_codes")).toBeGreaterThan(
-      schema.tables.map((t) => t.id).indexOf("prescriptions"),
-    );
+  it("is the table v29 appended, directly before v30's, so applying it rewrites no existing row", () => {
+    expect(schema.version).toBeGreaterThanOrEqual(30);
+    const ids = schema.tables.map((t) => t.id);
+    expect(ids[ids.indexOf("access_codes") + 1]).toBe("health_holds");
   });
 
   it("holds exactly the columns the claim and the dashboard read, and none for the code", () => {
@@ -260,11 +260,11 @@ describe("access codes (v29)", () => {
   });
 });
 
-describe("early-access requests (v30)", () => {
+describe("early-access requests (v32)", () => {
   const column = (key: string) => table("early_access_requests").columns.find((c) => c.key === key);
 
-  it("is schema version 30 and the last table appended, so applying it rewrites no existing row", () => {
-    expect(schema.version).toBe(30);
+  it("is schema version 32 and the last table appended, so applying it rewrites no existing row", () => {
+    expect(schema.version).toBe(32);
     expect(schema.tables.at(-1)?.id).toBe("early_access_requests");
   });
 
@@ -848,7 +848,7 @@ describe("push subscriptions (v25, F27)", () => {
     expect(schema.version).toBeGreaterThanOrEqual(25);
     const ids = schema.tables.map((t) => t.id);
     // Everything before it predates v25; only later versions come after.
-    expect(ids.slice(ids.indexOf("push_subscriptions") + 1)).toEqual(["api_tokens", "api_requests", "sick_days", "consents", "access_codes", "early_access_requests"]);
+    expect(ids.slice(ids.indexOf("push_subscriptions") + 1)).toEqual(["api_tokens", "api_requests", "sick_days", "consents", "access_codes", "health_holds", "early_access_requests"]);
   });
 
   it("carries the owner, the endpoint and its hash, both keys, a label, the two switches and two times", () => {
@@ -940,7 +940,7 @@ describe("sick days (v27, F31)", () => {
     expect(schema.version).toBeGreaterThanOrEqual(27);
     const ids = schema.tables.map((t) => t.id);
     // Only later versions come after it.
-    expect(ids.slice(ids.indexOf("sick_days") + 1)).toEqual(["consents", "access_codes", "early_access_requests"]);
+    expect(ids.slice(ids.indexOf("sick_days") + 1)).toEqual(["consents", "access_codes", "health_holds", "early_access_requests"]);
   });
 
   it("carries the athlete, a run of days, an optional note, a time and an idempotency key", () => {
@@ -984,8 +984,8 @@ describe("consents (v28, GDPR)", () => {
   it("is v28, one new table appended after v27's, so applying it rewrites no existing row", () => {
     expect(schema.version).toBeGreaterThanOrEqual(28);
     const ids = schema.tables.map((t) => t.id);
-    // Only v29 (access_codes) and v30 (early_access_requests) come after it.
-    expect(ids.slice(ids.indexOf("consents") + 1)).toEqual(["access_codes", "early_access_requests"]);
+    // Only v29 (access_codes), v30 (health_holds) and v32 (early_access_requests) come after it.
+    expect(ids.slice(ids.indexOf("consents") + 1)).toEqual(["access_codes", "health_holds", "early_access_requests"]);
   });
 
   it("carries who, what, which wording, yes or no, which screen, and the server's time", () => {
@@ -1016,5 +1016,49 @@ describe("consents (v28, GDPR)", () => {
     for (const t of schema.tables) {
       expect(t.columns.some((c) => /birth|dob|age$/i.test(c.key)), t.id).toBe(false);
     }
+  });
+});
+
+
+describe("health holds (v30, B1)", () => {
+  const holds = () => table("health_holds");
+
+  it("is the table v30 appended (v31 added sick days to its source enum), directly before v32's, so applying it rewrites no existing row", () => {
+    expect(schema.version).toBeGreaterThanOrEqual(31);
+    expect(schema.tables.at(-2)?.id).toBe("health_holds");
+  });
+
+  it("names the three tables a hold can come from", () => {
+    const column = holds().columns.find((c) => c.key === "source_table") as unknown as { elements: string[] };
+    expect(column.elements).toEqual(["sets", "sessions", "sick_days"]);
+  });
+
+  it("is server-only with row security, like consents", () => {
+    expect(holds().permissions).toEqual([]);
+    expect(holds().rowSecurity).toBe(true);
+    expect(SERVER_ONLY_TABLES).toContain("health_holds");
+    expect(USER_WRITABLE_TABLES).not.toContain("health_holds" as never);
+  });
+
+  it("has exactly these columns", () => {
+    expect(columnKeys("health_holds")).toEqual([
+      "athlete_id",
+      "source_table",
+      "source_id",
+      "notes",
+      "video_file_id",
+      "video_poster_id",
+      "video_proxy_id",
+      "held_at",
+    ]);
+    const required = holds().columns.filter((c) => c.required).map((c) => c.key);
+    expect(required).toEqual(["athlete_id", "source_table", "source_id", "held_at"]);
+  });
+
+  it("indexes by athlete and by source, and the source index is not unique because a second hold may follow a first", () => {
+    expect(holds().indexes).toEqual([
+      { key: "idx_athlete", type: "key", columns: ["athlete_id"] },
+      { key: "idx_source", type: "key", columns: ["source_table", "source_id"] },
+    ]);
   });
 });

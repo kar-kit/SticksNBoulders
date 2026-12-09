@@ -1,3 +1,4 @@
+import { Query } from "appwrite";
 import { browserAppwrite } from "@/appwrite/browser-client";
 import { POSTER_BUCKET, posterIdFor } from "@/appwrite/documents/poster";
 import { PROXY_BUCKET, proxyIdFor } from "@/appwrite/documents/proxy";
@@ -46,6 +47,29 @@ export async function deleteClipIfUnused(setId: string, fileId: string): Promise
     // Anything but "not found" is a read that failed -- offline, a lapsed
     // session -- and the queue retries it rather than guessing.
     if (!isNotFound(error)) throw error;
+  }
+  // B1: a clip that a health hold references is the athlete's, kept on purpose
+  // while health information is off (docs/health-consent-gate.md). The set no
+  // longer names it, which is exactly how an unreferenced clip looks, so ask
+  // the holds before treating it as one. Inline flag, so with it unset this is
+  // not in the build.
+  if (process.env.NEXT_PUBLIC_CONSENT_FLOW === "on") {
+    try {
+      const held = await tables.listRows({
+        databaseId,
+        tableId: "health_holds",
+        // Both columns, in the order of the composite index `idx_source`
+        // (source_table, source_id): a query on source_id alone cannot use it.
+        queries: [Query.equal("source_table", "sets"), Query.equal("source_id", setId), Query.limit(25)],
+        ttl: 0,
+      });
+      if ((held.rows as unknown as Array<{ video_file_id?: unknown }>).some((hold) => hold.video_file_id === fileId)) return;
+    } catch (error) {
+      // A read that failed is not "no hold": the queue retries rather than
+      // deleting a clip it could not check. No table yet (v30 not applied) has
+      // no holds.
+      if (!isNotFound(error)) throw error;
+    }
   }
   // The poster (F12) and the proxy (v22) go with their clip. Both ids are
   // derived from the clip's, so nothing extra had to be queued to know them;

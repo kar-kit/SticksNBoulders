@@ -285,7 +285,7 @@ describe("stored stamps", () => {
     // Every table whose stamp is derived from an owner column reports a row
     // missing it. access_codes (v29) has no owner column to derive from: its
     // stamp is empty for every row, so there is nothing for a row to be missing.
-    // early_access_requests (v30) likewise.
+    // early_access_requests (v32) likewise.
     const ownerless = ["access_codes", "early_access_requests"];
     for (const table of STAMPED_TABLES.filter((t) => !ownerless.includes(t))) expect(expectedStamp(table, {})).toBeNull();
     for (const table of ownerless) expect(expectedStamp(table, {})).toEqual([]);

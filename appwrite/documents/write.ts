@@ -2079,7 +2079,7 @@ export async function recordConsent(deps: WriteDeps, actor: Actor, input: Record
 }
 
 /* -------------------------------------------------------------------------
- * Early-access requests (schema v30)
+ * Early-access requests (schema v32)
  *
  * Server-only, like access codes. Written by POST /api/request-access and the
  * tailnet dashboard through appwrite/documents/early-access-admin.ts, which is

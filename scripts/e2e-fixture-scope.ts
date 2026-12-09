@@ -84,7 +84,7 @@ export const PERSON_COLUMNS = [
 
 /**
  * Tables that hold no account's data and so have no person column, on purpose.
- * `early_access_requests` (v30) is keyed by an email address on a public form,
+ * `early_access_requests` (v32) is keyed by an email address on a public form,
  * not by an account, and no e2e script writes to it. An erasure of one is the
  * dashboard's Delete button (docs/early-access.md), not a user-id sweep.
  */

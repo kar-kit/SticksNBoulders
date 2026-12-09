@@ -32,7 +32,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
-import { Query, Storage, TablesDB } from "node-appwrite";
+import { Functions, Query, Storage, TablesDB } from "node-appwrite";
 import { createServerClient } from "../appwrite/server-client";
 import { serverAppwriteConfig } from "../appwrite/env";
 import { dedupeSdkWarnings } from "../appwrite/dedupe-sdk-warning";
@@ -40,12 +40,17 @@ import { isAuthentic } from "../appwrite/documents/provenance";
 import { PROXY_BUCKET } from "../appwrite/documents/proxy";
 import { proxyPermissions } from "../appwrite/documents/policy";
 import { setProxyOnSet } from "../appwrite/documents/proxy-admin";
+import { gateOn } from "../appwrite/documents/health-gate-fn";
+import { adminHealthSyncStore } from "../appwrite/documents/health-sync-admin";
+import { syncHealthVisibility } from "../appwrite/documents/health-sync";
+import { healthAllowed } from "../lib/legal/health-gate";
 import { deletePrunedOriginal, deleteWorkerProxy } from "../appwrite/documents/clip-admin";
 import type { RowWriter } from "../appwrite/documents/row-writer";
 import { PRUNE_AFTER_DAYS } from "../appwrite/backup/prune";
 import { VIDEO_BUCKET } from "../lib/video/bucket";
 import { PROXY_CAP } from "../lib/video/proxy-profile";
 import { appwriteBucketSource, appwriteClipStore } from "./backup-driver";
+import { gateWarningDue, validateRowGateState, workerGateWarning } from "./function-gate";
 import {
   applyPrune,
   applyProxies,
@@ -156,6 +161,40 @@ async function proxyFile(proxyId: string) {
 }
 
 const permissionsFor = (athleteId: string) => proxyPermissions({ athleteId });
+
+// B1 (docs/health-consent-gate.md): with HEALTH_CONSENT_GATE=on in this
+// worker's environment, an athlete who does not hold the health consent gets
+// no proxy, and a withdrawal that lands mid-transcode runs their withdrawal
+// sync again. Unset or off, which is the deployed default, there is no
+// consent question and the worker is what it was.
+const healthStore = gateOn(process.env) ? adminHealthSyncStore(client, config) : null;
+const mayShare = healthStore ? async (athleteId: string) => healthAllowed(await healthStore.consentState(athleteId)) : undefined;
+const reconcile = healthStore
+  ? async (athleteId: string) => {
+      const result = await syncHealthVisibility(healthStore, athleteId);
+      // Said as it is: a sync that returned with failures did not finish
+      // (round-4 N6), and the worker logs it as such.
+      return { complete: result.complete };
+    }
+  : undefined;
+
+// Round-4 (item 8): the consent question above is asked only with
+// HEALTH_CONSENT_GATE=on in THIS process's environment, a second switch beside
+// the Function's. Say so loudly when the Function's is on and this one is not.
+console.log(`  health gate in this worker: ${healthStore ? "on" : "off"}`);
+{
+  const functionGate = await validateRowGateState(new Functions(client));
+  const warning = workerGateWarning(healthStore !== null, functionGate);
+  // The timer runs this every minute: a mismatch is said every time, "could not
+  // read it" on every dry run and, on a real run, once an hour (a key without
+  // the functions scope would otherwise fill the journal, or say nothing).
+  const gateNote = join(STATE_DIR, "gate-note");
+  const lastSaidAt = await readFile(gateNote, "utf8").then(Number, () => null);
+  if (warning && gateWarningDue(functionGate, confirmed, Number.isFinite(lastSaidAt) ? lastSaidAt : null, Date.now())) {
+    console.error(`\n  ${warning}\n`);
+    if (confirmed && functionGate === "unknown") await mkdir(STATE_DIR, { recursive: true }).then(() => writeFile(gateNote, String(Date.now()))).catch(() => {});
+  }
+}
 
 console.log(
   `${confirmed ? "" : "Dry run: "}${pruning ? "pruning originals" : "making clip proxies"} on ${config.endpoint}`,
@@ -388,6 +427,8 @@ const deps: ProxyWorkerDeps = {
     await setProxyOnSet(writer, config.databaseId, input);
   },
   permissionsFor,
+  mayShare,
+  reconcile,
   heldBack: (clipFileId) => !retryFailed && Date.now() - (ledger[clipFileId]?.at ?? 0) < RETRY_AFTER_MS,
   noteFailure: (clipFileId, reason) => {
     ledger[clipFileId] = { at: Date.now(), reason };

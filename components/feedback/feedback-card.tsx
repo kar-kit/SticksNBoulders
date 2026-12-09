@@ -17,6 +17,11 @@ import type { ReactionControls } from "@/lib/review/use-reactions";
 import { Reactable } from "@/components/video/comment-reactions";
 import { formatWeight } from "@/lib/units";
 import { useUnits } from "@/lib/profile/units-context";
+import { isClosed, useHealthConsent } from "@/lib/legal/health-gate-client";
+import { HEALTH_GATE_COPY } from "@/lib/legal/health-gate-copy";
+
+/** The consent flow's flag, written out so the bundler folds it (docs/consent.md). */
+const GATE_ON = process.env.NEXT_PUBLIC_CONSENT_FLOW === "on";
 
 /**
  * One set, what was said about it, and a way to answer.
@@ -194,6 +199,9 @@ function Said({
  * answers the same thread from the clip's own screen.
  */
 export function ReplyBox({ label, onSend }: { label: string; onSend: (body: string) => Promise<boolean> }) {
+  // B1: the athlete's replies are health text; with health information off
+  // there is no box. Constantly open while the consent flow is off.
+  const health = useHealthConsent();
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -215,6 +223,14 @@ export function ReplyBox({ label, onSend }: { label: string; onSend: (body: stri
   };
 
   const remaining = MAX_COMMENT_LENGTH - draft.trim().length;
+
+  if (GATE_ON && isClosed(health)) {
+    return (
+      <p role="status" data-health-gate="replies" className="m-0 text-ui text-muted">
+        {HEALTH_GATE_COPY.replies[health.reason]}
+      </p>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-1.5">

@@ -16,13 +16,15 @@
  * table definitions would give the two a chance to disagree.
  */
 import { resolve } from "node:path";
-import { TablesDB, Teams, Users } from "node-appwrite";
+import { Functions, TablesDB, Teams, Users } from "node-appwrite";
 import { createServerClient } from "../appwrite/server-client";
 import { serverAppwriteConfig } from "../appwrite/env";
 import { dedupeSdkWarnings } from "../appwrite/dedupe-sdk-warning";
 import { fileStoreFor, readBackup, verifyBlobs } from "../appwrite/backup/files";
 import { describeRestore, restoreBackup, validateBackup } from "../appwrite/backup/restore";
-import { appwriteTarget } from "./backup-driver";
+import { restoreGateVerdict, type GateState } from "../appwrite/backup/restore-gate";
+import { appwriteTarget, keepDatesFrom, RESTORE_KEEP_DATES } from "./backup-driver";
+import { validateRowGateState } from "./function-gate";
 
 dedupeSdkWarnings();
 
@@ -69,6 +71,26 @@ if (problems.some((p) => p.severity === "blocking")) {
   process.exit(1);
 }
 
+// Round-2 finding 5: a restore fires a create event for every row and file, and
+// the validate-row Function with its health gate on can delete a withdrawn
+// athlete's weigh-ins, replies and clips on those. Refuse unless it is off.
+const gateState = (): Promise<GateState> => validateRowGateState(new Functions(createServerClient(config)));
+const gate = restoreGateVerdict(await gateState(), process.env);
+console.log(`\n  health gate: ${gate.message}`);
+if (!gate.allow) {
+  if (confirmed) {
+    console.error("\nRefusing to restore. Nothing was written.");
+    process.exit(1);
+  }
+  console.log("  (this plan writes nothing; --yes would refuse)");
+}
+
+console.log(
+  keepDatesFrom(process.env)
+    ? `  dates: ${RESTORE_KEEP_DATES}=yes, so each row is sent with its dumped $createdAt and $updatedAt ([Unverified] that the server accepts them; npm run e2e:backup on the scratch project settles it)`
+    : `  dates: rows are restored with new dates (set ${RESTORE_KEEP_DATES}=yes to send the dumped ones once e2e:backup has shown the server accepts them)`,
+);
+
 if (!confirmed) {
   console.log("\nNothing written. Re-run with --yes to apply.");
   console.log("Run npm run appwrite:setup first if the schema is not already there.");
@@ -81,6 +103,7 @@ const target = appwriteTarget(new TablesDB(client), new Users(client), new Teams
   databaseId: config.databaseId,
   upload: { endpoint: config.endpoint, projectId: config.projectId, apiKey: config.apiKey },
   fileStore,
+  keepDates: keepDatesFrom(process.env),
 });
 
 const report = await restoreBackup(target, backup, (step) => console.log(`  ${step}`));

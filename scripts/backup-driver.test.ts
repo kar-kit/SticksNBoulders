@@ -6,7 +6,7 @@ import { AppwriteException, type Storage, type TablesDB, type Teams, type Users 
 import type { BackupUser } from "../appwrite/backup/types";
 import { restoreBackup } from "../appwrite/backup/restore";
 import { BACKUP_FORMAT_VERSION, type Backup } from "../appwrite/backup/types";
-import { appwriteBucketSource, appwriteSource, appwriteTarget, idleTimeoutMs } from "./backup-driver";
+import { appwriteBucketSource, appwriteSource, appwriteTarget, idleTimeoutMs, keepDatesFrom, RESTORE_KEEP_DATES, sameInstant } from "./backup-driver";
 
 /**
  * The Appwrite half of backup and restore, against hand-rolled SDK fakes.
@@ -20,7 +20,7 @@ import { appwriteBucketSource, appwriteSource, appwriteTarget, idleTimeoutMs } f
 type Q = { method: string; attribute?: string; values?: unknown[] };
 const parsed = (queries: string[]) => queries.map((q) => JSON.parse(q) as Q);
 
-function fakes() {
+function fakes(targetOptions: { keepDates?: boolean } = {}) {
   const db = {
     listRows: vi.fn(),
     createRow: vi.fn(async () => ({})),
@@ -54,6 +54,7 @@ function fakes() {
     target: appwriteTarget(db as unknown as TablesDB, users as unknown as Users, teams as unknown as Teams, {
       databaseId: "main",
       upload: { endpoint: "http://127.0.0.1:85/v1", projectId: "snb", apiKey: "k" },
+      ...targetOptions,
     }),
   };
 }
@@ -72,6 +73,35 @@ const user = (over: Partial<BackupUser> = {}): BackupUser => ({
   registration: "2026-01-01T00:00:00.000Z",
   providers: [],
   ...over,
+});
+
+const tableNotFound = () => new AppwriteException("Table with the requested ID could not be found.", 404, "table_not_found");
+
+describe("appwriteSource and a table schema v30 has but the instance does not yet (B1)", () => {
+  const sourceFor = (tableIds: string[]) => {
+    const { db, users, teams } = fakes();
+    return { db, source: appwriteSource(db as unknown as TablesDB, users as unknown as Users, teams as unknown as Teams, { databaseId: "main", tableIds }) };
+  };
+
+  it("reads health_holds as no rows when the table is not there, so a dump, the orphan sweep and a DSAR do not stop", async () => {
+    const { db, source } = sourceFor(["sets", "health_holds"]);
+    db.listRows.mockRejectedValue(tableNotFound());
+    expect(await source.rowPage("health_holds", null, 100)).toEqual({ total: 0, rows: [] });
+  });
+
+  it("still fails for any other table that is missing", async () => {
+    const { db, source } = sourceFor(["sets", "health_holds"]);
+    db.listRows.mockRejectedValue(tableNotFound());
+    await expect(source.rowPage("sets", null, 100)).rejects.toMatchObject({ code: 404 });
+  });
+
+  it("still fails for health_holds on any other error", async () => {
+    const { db, source } = sourceFor(["health_holds"]);
+    db.listRows.mockRejectedValue(serverError());
+    await expect(source.rowPage("health_holds", null, 100)).rejects.toMatchObject({ code: 500 });
+    db.listRows.mockRejectedValue(new AppwriteException("Row with the requested ID could not be found.", 404, "row_not_found"));
+    await expect(source.rowPage("health_holds", null, 100)).rejects.toMatchObject({ code: 404 });
+  });
 });
 
 describe("appwriteSource (dump)", () => {
@@ -222,6 +252,64 @@ describe("appwriteTarget (restore)", () => {
       data: { load_kg: 180 },
       permissions,
     });
+  });
+
+  it("putRow sends the dump's own dates only when SNB_RESTORE_KEEP_DATES=yes, so a restored row is not created today (round-2 finding 5, round-4 N4)", async () => {
+    const { db, target } = fakes({ keepDates: true });
+    await target.putRow("bodyweight_entries", {
+      $id: "w1",
+      $permissions: [],
+      $createdAt: "2026-09-01T08:00:00.000Z",
+      $updatedAt: "2026-09-02T08:00:00.000Z",
+      data: { weight_kg: 80 },
+    });
+    expect(db.createRow).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { weight_kg: 80, $createdAt: "2026-09-01T08:00:00.000Z", $updatedAt: "2026-09-02T08:00:00.000Z" } }),
+    );
+  });
+
+  it("putRow sends no dates by default, so a server that refuses them cannot break a disaster-recovery restore (round-4 N4)", async () => {
+    const { db, target } = fakes();
+    await target.putRow("bodyweight_entries", {
+      $id: "w1",
+      $permissions: [],
+      $createdAt: "2026-09-01T08:00:00.000Z",
+      $updatedAt: "2026-09-02T08:00:00.000Z",
+      data: { weight_kg: 80 },
+    });
+    expect(db.createRow).toHaveBeenCalledWith(expect.objectContaining({ data: { weight_kg: 80 } }));
+    // Not even when the dump carries them, and not for a keepDates that is anything but true.
+    const off = fakes({ keepDates: false });
+    await off.target.putRow("sets", { $id: "s1", $permissions: [], $createdAt: "2026-09-01T08:00:00.000Z", data: { reps: 5 } });
+    expect(off.db.createRow).toHaveBeenCalledWith(expect.objectContaining({ data: { reps: 5 } }));
+  });
+
+  it("keepDatesFrom is on only for exactly SNB_RESTORE_KEEP_DATES=yes", () => {
+    expect(keepDatesFrom({ [RESTORE_KEEP_DATES]: "yes" })).toBe(true);
+    for (const v of [undefined, "", "1", "true", "YES", " yes", "on"]) expect(keepDatesFrom({ [RESTORE_KEEP_DATES]: v })).toBe(false);
+    expect(keepDatesFrom({})).toBe(false);
+  });
+
+  it("with the dates on, a 400 from the server names them as the likely cause and says how to restore without", async () => {
+    const { db, target } = fakes({ keepDates: true });
+    db.createRow.mockRejectedValueOnce(new AppwriteException("Invalid document structure: Unknown attribute: $createdAt", 400, "document_invalid_structure"));
+    await expect(
+      target.putRow("sets", { $id: "s1", $permissions: [], $createdAt: "2026-09-01T08:00:00.000Z", data: { reps: 5 } }),
+    ).rejects.toThrow(/SNB_RESTORE_KEEP_DATES=yes sends[\s\S]*Unset SNB_RESTORE_KEEP_DATES/);
+  });
+
+  it("a 400 without the dates in play is rethrown untouched (it is about the row, not the dates)", async () => {
+    const { db, target } = fakes();
+    db.createRow.mockRejectedValueOnce(new AppwriteException("Invalid document structure", 400, "document_invalid_structure"));
+    await expect(target.putRow("sets", { $id: "s1", $permissions: [], $createdAt: "2026-09-01T08:00:00.000Z", data: { reps: 5 } })).rejects.toThrow(
+      /^Invalid document structure$/,
+    );
+  });
+
+  it("with the dates on, a 409 is still just existed", async () => {
+    const { db, target } = fakes({ keepDates: true });
+    db.createRow.mockRejectedValueOnce(conflict());
+    await expect(target.putRow("sets", { $id: "s1", $permissions: [], $createdAt: "2026-09-01T08:00:00.000Z", data: {} })).resolves.toBe("existed");
   });
 
   it("counts a 409 as existed, and rethrows anything else rather than calling it existed", async () => {
@@ -569,5 +657,28 @@ describe("appwriteBucketSource downloads", () => {
     expect(idleTimeoutMs({ SNB_BACKUP_IDLE_TIMEOUT_MS: "15000" })).toBe(15_000);
     expect(() => idleTimeoutMs({ SNB_BACKUP_IDLE_TIMEOUT_MS: "soon" })).toThrow(/whole number/);
     expect(() => idleTimeoutMs({ SNB_BACKUP_IDLE_TIMEOUT_MS: "0" })).toThrow(/whole number/);
+  });
+});
+
+describe("sameInstant (the e2e:backup dated-restore verdict)", () => {
+  it("reads the offset form Appwrite 1.9.6 returns as the same instant as the Z form that was sent", () => {
+    expect(sameInstant("2026-01-02T03:04:05.000+00:00", "2026-01-02T03:04:05.000Z")).toBe(true);
+    expect(sameInstant("2026-01-02T03:04:05.000Z", "2026-01-02T03:04:05.000Z")).toBe(true);
+  });
+
+  it("reads another offset for the same moment as the same instant", () => {
+    expect(sameInstant("2026-01-02T04:04:05.000+01:00", "2026-01-02T03:04:05.000Z")).toBe(true);
+  });
+
+  it("a different instant is not the same, down to the millisecond", () => {
+    expect(sameInstant("2026-01-02T03:04:05.001+00:00", "2026-01-02T03:04:05.000Z")).toBe(false);
+    expect(sameInstant("2026-01-03T03:04:05.000+00:00", "2026-01-02T03:04:05.000Z")).toBe(false);
+  });
+
+  it("a value that is not a date is never the same instant, even as itself", () => {
+    expect(sameInstant(undefined, "2026-01-02T03:04:05.000Z")).toBe(false);
+    expect(sameInstant(null, null)).toBe(false);
+    expect(sameInstant("not a date", "not a date")).toBe(false);
+    expect(sameInstant("2026-01-02T03:04:05.000Z", 1767323045000)).toBe(false);
   });
 });

@@ -77,6 +77,25 @@ export interface ProxyWorkerDeps {
   pointSet(input: { rowId: string; athleteId: string; videoFileId: string; videoProxyId: string }): Promise<void>;
   /** `proxyPermissions` for an athlete. Injected so the test and the script share the policy. */
   permissionsFor(athleteId: string): string[];
+  /**
+   * B1 (docs/health-consent-gate.md): whether the athlete may have a shared
+   * proxy now, that is whether they hold the health consent. Absent, which is
+   * the flag-off default, every athlete may and the worker is what it was.
+   * Present, a proxy is neither made, uploaded nor pointed at for an athlete
+   * who does not, and it is asked again right before each write, because a
+   * transcode takes minutes and a withdrawal can land in the middle of one.
+   */
+  mayShare?(athleteId: string): Promise<boolean>;
+  /**
+   * Runs the athlete's withdrawal sync. Called when the consent was lost
+   * after a proxy file had been uploaded (or pointed at) with the full stamp:
+   * the sync that ran at the withdrawal has already gone past it, so this
+   * finishes the job (it re-stamps the file athlete-only and holds the
+   * pointer). Resolves `{ complete: false }` when the sync ran but did not
+   * finish (a failure, a budget); anything else, including nothing, is a
+   * finished sync. Never throws into the loop (a throw is logged).
+   */
+  reconcile?(athleteId: string): Promise<void | { complete: boolean }>;
   /** A clip that failed recently is left until its retry time, so one bad clip is not re-downloaded every minute. */
   heldBack(clipFileId: string): boolean;
   noteFailure(clipFileId: string, reason: string): void;
@@ -182,6 +201,7 @@ export async function applyProxies(plan: Plan, deps: ProxyWorkerDeps): Promise<A
     const now = await deps.getSet(entry.rowId);
     return Boolean(now) && str(now!.video_file_id) === entry.videoFileId && proxyOf(now!) === null;
   };
+  const mayShare = async (athleteId: string) => (deps.mayShare ? deps.mayShare(athleteId) : true);
 
   for (const entry of plan.entries) {
     if (entry.kind === "squatted" || entry.kind === "no-room" || entry.kind === "held-back" || !entry.proxyId) {
@@ -190,7 +210,28 @@ export async function applyProxies(plan: Plan, deps: ProxyWorkerDeps): Promise<A
     }
     const proxyId = entry.proxyId;
     const stamp = deps.permissionsFor(entry.athleteId);
+    /** A proxy file with the full stamp is now in the bucket for this athlete. */
+    let placed = false;
     try {
+      // An athlete who does not hold the health consent gets no proxy: their
+      // footage is being (or has been) withheld, and a proxy stamped with the
+      // circle's read would put it back in reach. Left for when they agree.
+      // Inside the try (round-4 N6): one failed read for one athlete is that
+      // set's failure, not the run's. It is not the clip's fault, so the clip
+      // is not held back for it; the next run asks again.
+      let allowed: boolean;
+      try {
+        allowed = await mayShare(entry.athleteId);
+      } catch (error) {
+        deps.log(`  ${entry.rowId}: the athlete's consent could not be read -- ${message(error)}; no proxy made, left for the next run`);
+        result.failed += 1;
+        continue;
+      }
+      if (!allowed) {
+        deps.log(`  ${entry.rowId}: the athlete does not hold the health consent; no proxy made`);
+        result.skipped += 1;
+        continue;
+      }
       let kind: PlanKind = entry.kind;
       if (kind === "redo") {
         deps.log(`  ${entry.rowId}: an unfinished upload at ${proxyId}; deleting it and starting again`);
@@ -214,13 +255,15 @@ export async function applyProxies(plan: Plan, deps: ProxyWorkerDeps): Promise<A
             result.rejected += 1;
             continue;
           }
-          // Minutes have passed. Do not upload a proxy of a clip the set has dropped.
-          if (!(await stillWants(entry))) {
+          // Minutes have passed. Do not upload a proxy of a clip the set has
+          // dropped, or for an athlete who has withdrawn since.
+          if (!(await stillWants(entry)) || !(await mayShare(entry.athleteId))) {
             deps.log(`  ${entry.rowId}: changed while its proxy was made; not uploaded`);
             result.changed += 1;
             continue;
           }
           try {
+            placed = true;
             await deps.uploadProxy(proxyId, made, stamp);
             result.made += 1;
           } catch (error) {
@@ -254,7 +297,8 @@ export async function applyProxies(plan: Plan, deps: ProxyWorkerDeps): Promise<A
         }
       }
 
-      if (!(await stillWants(entry))) {
+      placed = true; // a "point" entry's file is there with the full stamp too
+      if (!(await stillWants(entry)) || !(await mayShare(entry.athleteId))) {
         deps.log(`  ${entry.rowId}: changed since the plan; not pointed (its proxy file, if any, is the sweep's)`);
         result.changed += 1;
         continue;
@@ -271,6 +315,31 @@ export async function applyProxies(plan: Plan, deps: ProxyWorkerDeps): Promise<A
       deps.log(`  ${entry.rowId}: failed -- ${message(error)}`);
       deps.noteFailure(entry.videoFileId, message(error));
       result.failed += 1;
+    } finally {
+      // The consent may have been withdrawn between the last check and the
+      // write (or while the upload ran). The sync that ran at the withdrawal
+      // is already past this file, so run it again for this athlete.
+      if (placed && deps.reconcile) {
+        // A read that fails is "not known to be shared", not "still shared"
+        // (round-4 N6): the sync decides its direction from the consent table
+        // itself, so running it when the consent was in fact held is harmless
+        // and skipping it when it was withdrawn would leave the file in reach.
+        const shared: boolean | null = await mayShare(entry.athleteId).catch(() => null);
+        if (shared !== true) {
+          const why = shared === null ? "the consent could not be read to check it" : "the athlete withdrew the health consent meanwhile";
+          try {
+            const outcome = await deps.reconcile(entry.athleteId);
+            if (outcome && outcome.complete === false) {
+              // It ran and did not finish: not "was run again" as if it had.
+              deps.log(`  ${entry.rowId}: ${why}; their sync ran but did not finish; health:sync will finish it`);
+            } else {
+              deps.log(`  ${entry.rowId}: ${why}; their withdrawal sync was run again`);
+            }
+          } catch (error) {
+            deps.log(`  ${entry.rowId}: ${why} and the sync failed -- ${message(error)}; health:sync will finish it`);
+          }
+        }
+      }
     }
   }
   return result;

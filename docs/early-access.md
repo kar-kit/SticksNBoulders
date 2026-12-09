@@ -108,7 +108,7 @@ Do these in order. None has been done.
 2. **Schema.** From a machine with the Appwrite env (forge, through the ops
    wrapper), read the plan first:
    `npm run appwrite:setup -- --dry-run`. It should propose one new table,
-   `early_access_requests`, at schema version 30, and change nothing existing. If it
+   `early_access_requests`, at schema version 32, and change nothing existing. If it
    proposes anything else, stop. Then apply: `npm run appwrite:setup`. Then
    `npm run appwrite:audit`, which must pass with the new table covered.
    [Unverified: the dry run and the apply against the live project. Everything

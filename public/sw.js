@@ -254,7 +254,7 @@ function readPushMessage(data) {
 /** Mirrors lib/push/message.ts collapsedTitle; sw-push.test.ts holds them together. */
 function collapsedTitle(kind, who, count) {
   if (count <= 1 || kind === "test") return "";
-  if (kind === "sick") return `${who} called in sick ${count} times`;
+  if (kind === "sick") return `${who} marked ${count} periods as not training`;
   return kind === "clip" ? `${who} uploaded ${count} clips` : `${who} replied ${count} times`;
 }
 

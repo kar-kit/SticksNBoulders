@@ -168,7 +168,7 @@ describe("dispatch: calling in sick (F31)", () => {
     const result = await dispatch(deps, SICK, sick());
     expect(result).toMatchObject({ action: "sent", kind: "sick", recipients: 1, devices: 1, delivered: 1 });
     expect(sent[0].message).toMatchObject({
-      title: "Joey called in sick",
+      title: "Joey is not training",
       body: "Fri 27 Nov to Sat 28 Nov",
       tag: `sick:${A}`,
       key: "sk-1",
@@ -229,7 +229,7 @@ describe("dispatch: calling in sick (F31)", () => {
     const { sent, deps } = setup();
     deps.reader.getRow = async () => null;
     await dispatch(deps, SICK, sick());
-    expect(sent[0].message.title).toBe("Your athlete called in sick");
+    expect(sent[0].message.title).toBe("Your athlete is not training");
   });
 });
 
@@ -276,5 +276,60 @@ describe("deliver", () => {
 
   it("will not target a row missing a field", () => {
     expect(targetOf({ ...device("x", C), auth: "" })).toBeNull();
+  });
+});
+
+
+describe("dispatch and the health-consent gate (B1)", () => {
+  it("without the gate (HEALTH_CONSENT_GATE off) a clip notifies exactly as before", async () => {
+    const { deps, sent } = setup();
+    const result = await dispatch(deps, CREATE, set());
+    expect(result).toMatchObject({ action: "sent", kind: "clip" });
+    expect(sent).toHaveLength(1);
+  });
+
+  it("with the gate on and the consent held, a clip notifies", async () => {
+    const { deps, sent } = setup();
+    const asked: string[] = [];
+    const result = await dispatch({ ...deps, healthConsent: async (id) => (asked.push(id), true) }, CREATE, set());
+    expect(result).toMatchObject({ action: "sent" });
+    expect(asked).toEqual([A]);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("with the gate on and the consent not held, a clip sends nothing and reads no links or devices", async () => {
+    const { deps, sent, db } = setup();
+    const result = await dispatch({ ...deps, healthConsent: async () => false }, CREATE, set());
+    expect(result).toEqual({ action: "skip", reason: "athlete does not hold the health consent" });
+    expect(sent).toEqual([]);
+    expect(db.lists.map((l) => l.tableId)).toEqual([]);
+  });
+
+  it("a consent that could not be read does not stop a clip notification, which carries no health text", async () => {
+    const { deps, sent } = setup();
+    await dispatch({ ...deps, healthConsent: async () => null }, CREATE, set());
+    expect(sent).toHaveLength(1);
+  });
+
+  it("an athlete's reply is hidden from the coach while the consent is not held, so it is not announced either", async () => {
+    const { deps, sent } = setup();
+    const asked = vi.fn(async () => false);
+    const result = await dispatch({ ...deps, healthConsent: asked }, COMMENT, reply());
+    expect(asked).toHaveBeenCalled();
+    expect(result).toMatchObject({ action: "skip" });
+    expect(sent).toHaveLength(0);
+  });
+
+  it("an athlete's reply notifies as before when the consent is held", async () => {
+    const { deps, sent } = setup();
+    await dispatch({ ...deps, healthConsent: async () => true }, COMMENT, reply());
+    expect(sent).toHaveLength(1);
+  });
+
+  it("an athlete's reply is not sent when the consent cannot be read: it carries the athlete's own words (round-2 L2)", async () => {
+    const { deps, sent } = setup();
+    const result = await dispatch({ ...deps, healthConsent: async () => null }, COMMENT, reply());
+    expect(result).toMatchObject({ action: "skip", reason: expect.stringContaining("could not be read") });
+    expect(sent).toHaveLength(0);
   });
 });

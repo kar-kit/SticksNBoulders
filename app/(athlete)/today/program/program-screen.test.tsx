@@ -222,24 +222,24 @@ describe("My Program, with a block", () => {
       createdAt: "2026-10-01T08:00:00.000Z",
     });
 
-    it("labels a past day inside the call-in Sick, not Missed", async () => {
+    it("labels a past day inside the call-in Not training, not Missed", async () => {
       loaded.value = ready(block());
       mySick.value.spells = [spell("2026-10-01", "2026-10-02")];
       const { user } = setup();
       await user.click(screen.getByRole("button", { name: /Week 1/ }));
       const opener = screen.getByRole("button", { name: /Opener/ });
-      expect(within(opener).getByText("Sick")).toBeInTheDocument();
+      expect(within(opener).getByText("Not training")).toBeInTheDocument();
       expect(within(opener).queryByText("Missed")).toBeNull();
     });
 
-    it("labels a day still to come Sick too, and says nothing has moved on opening it", async () => {
+    it("labels a day still to come Not training too, and says nothing has moved on opening it", async () => {
       loaded.value = ready(block());
       mySick.value.spells = [spell("2026-10-09", "2026-10-10")];
       const { user } = setup();
       const bench = screen.getByRole("button", { name: /Bench/ });
-      expect(within(bench).getByText("Sick")).toBeInTheDocument();
+      expect(within(bench).getByText("Not training")).toBeInTheDocument();
       await user.click(bench);
-      expect(screen.getByText(/called in sick for this day/i)).toBeInTheDocument();
+      expect(screen.getByText(/marked this day as not training/i)).toBeInTheDocument();
       // Nothing is paused: it can still be started.
       expect(screen.getByRole("button", { name: "Start this session" })).toBeEnabled();
     });

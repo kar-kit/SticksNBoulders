@@ -16,7 +16,7 @@ export type AthleteBand = (typeof ATHLETE_BANDS)[number];
  * id the stored consent record carries. The form renders this constant and the
  * route stores it with every request, so what a person was told and what the
  * record says cannot drift apart. Change the words and the version together:
- * a row keeps the text it was sent under (schema v30, consent_text).
+ * a row keeps the text it was sent under (schema v32, consent_text).
  *
  * It names every email the address is used for: the confirmation sent at once,
  * and the one when founding places open. Nothing else is promised, and

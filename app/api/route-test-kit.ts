@@ -56,6 +56,8 @@ export const appwrite = {
   jwtReads: [] as Array<{ userId: string; tableId: string }>,
   /** Every table read WITH the API key. */
   adminReads: [] as string[],
+  /** Storage files by "bucket/id", with the permissions stamped on them (B1). */
+  files: new Map<string, { bucketId: string; $id: string; $permissions: string[] }>(),
 };
 
 export function resetAppwrite(): void {
@@ -69,6 +71,7 @@ export function resetAppwrite(): void {
   appwrite.minted = [];
   appwrite.jwtReads = [];
   appwrite.adminReads = [];
+  appwrite.files.clear();
 }
 
 /** Signs a user in and returns the JWT that proves it. */
@@ -292,6 +295,37 @@ export function fakeNodeAppwrite<T extends object>(actual: T) {
     }
   }
 
+  /** Storage, for the files a clip is: only the permission re-stamp and the delete are faked. */
+  class Storage {
+    constructor(private client: Client) {}
+    async updateFile({ bucketId, fileId, permissions }: { bucketId: string; fileId: string; permissions?: string[] }) {
+      admin(this.client, "storage.updateFile");
+      const file = appwrite.files.get(`${bucketId}/${fileId}`);
+      if (!file) throw notFound("file");
+      if (permissions) file.$permissions = permissions;
+      return { ...file };
+    }
+    async getFile({ bucketId, fileId }: { bucketId: string; fileId: string }) {
+      admin(this.client, "storage.getFile");
+      const file = appwrite.files.get(`${bucketId}/${fileId}`);
+      if (!file) throw notFound("file");
+      return { ...file, $permissions: [...file.$permissions] };
+    }
+    async listFiles({ bucketId, queries }: { bucketId: string; queries?: string[] }) {
+      admin(this.client, "storage.listFiles");
+      const rows = [...appwrite.files.values()]
+        .filter((f) => f.bucketId === bucketId)
+        .map((f) => ({ ...f, $permissions: [...f.$permissions] }));
+      const files = applyQueries(rows as Row[], queries);
+      return { total: files.length, files };
+    }
+    async deleteFile({ bucketId, fileId }: { bucketId: string; fileId: string }) {
+      admin(this.client, "storage.deleteFile");
+      appwrite.files.delete(`${bucketId}/${fileId}`);
+      return {};
+    }
+  }
+
   class Teams {
     constructor(private client: Client) {}
     async get({ teamId }: { teamId: string }) {
@@ -353,5 +387,5 @@ export function fakeNodeAppwrite<T extends object>(actual: T) {
     }
   }
 
-  return { ...actual, Client, Account, TablesDB, Teams, Users };
+  return { ...actual, Client, Account, TablesDB, Storage, Teams, Users };
 }

@@ -103,7 +103,7 @@ export function linkConsentSentence(coachName: string): string {
  * a table's read stamp gains or loses the circle.
  */
 export const COACH_SEES =
-  "your sessions and sets with their notes and videos, including everything you logged before linking, your maxes, your bodyweight, any sick days you call in, and your name, photo and sex";
+  "your sessions and sets with their notes and videos, including everything you logged before linking, your maxes, your bodyweight, any days you mark as not training, and your name, photo and sex";
 
 /** What a linked coach can write for the athlete: programs, and reference maxes through /api/reference-max. */
 export const COACH_CAN_SET = "set your training program and your maxes";
@@ -117,7 +117,7 @@ export const COACH_CAN_SET = "set your training program and your maxes";
  */
 export function unlinkConsequenceSentence(coachName: string): string {
   const who = coachName.trim() || "Your coach";
-  return `${who} will no longer see your sessions, sets, videos, maxes, bodyweight, sick days or profile, and won't be able to set your training program or your maxes. Your own training stays exactly as it is.`;
+  return `${who} will no longer see your sessions, sets, videos, maxes, bodyweight, days marked as not training or profile, and won't be able to set your training program or your maxes. Your own training stays exactly as it is.`;
 }
 
 /** "linked 2 Sep", per the blueprint. */

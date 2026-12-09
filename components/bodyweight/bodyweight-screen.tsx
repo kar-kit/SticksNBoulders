@@ -24,6 +24,8 @@ import { DotsBlock } from "@/components/strength/dots-block";
 import { useUnits } from "@/lib/profile/units-context";
 import { loadIn } from "@/lib/units";
 import { BodyweightChart } from "./bodyweight-chart";
+import { isClosed, useHealthConsent } from "@/lib/legal/health-gate-client";
+import { HEALTH_GATE_COPY } from "@/lib/legal/health-gate-copy";
 
 /**
  * The Bodyweight screen.
@@ -42,6 +44,13 @@ import { BodyweightChart } from "./bodyweight-chart";
  * DOTS arrives at Order 37, below the chart, as a number the athlete reads on
  * the way past rather than the reason they opened the screen.
  */
+
+/**
+ * The consent flow's flag, written out so the bundler folds it at build time
+ * (docs/consent.md): with it unset, every branch below that needs it is gone
+ * from the build, and the copy it would show goes with it.
+ */
+const GATE_ON = process.env.NEXT_PUBLIC_CONSENT_FLOW === "on";
 
 type State =
   | { status: "loading" }
@@ -71,6 +80,9 @@ export function BodyweightScreen() {
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // B1: with health information off no new weigh-in can be saved. Constantly
+  // open while the consent flow is off.
+  const health = useHealthConsent();
 
   const load = useCallback(async () => {
     if (!athleteId) return;
@@ -126,9 +138,11 @@ export function BodyweightScreen() {
       const outcome = await logBodyweight(athleteId, parsed, today, unit);
       if (!outcome.ok) {
         setError(
-          outcome.reason === "failed"
+          outcome.reason === "failed" || (outcome.reason === "consent" && !GATE_ON)
             ? "That didn't save. Your number is still here — try again."
-            : weightRejectionMessage(outcome, unit),
+            : outcome.reason === "consent"
+              ? HEALTH_GATE_COPY.bodyweight.withdrawn
+              : weightRejectionMessage(outcome, unit),
         );
         return;
       }
@@ -212,6 +226,15 @@ export function BodyweightScreen() {
           a number you read on the way past, not the reason you opened this. */}
       {athleteId ? <DotsBlock athleteId={athleteId} audience="athlete" /> : null}
 
+      {GATE_ON && isClosed(health) ? (
+        <div role="status" data-health-gate="bodyweight" className="flex flex-col gap-2 rounded-control border border-border px-3 py-2.5">
+          <p className="m-0 text-body">Bodyweight is off</p>
+          <p className="m-0 text-ui text-muted">{HEALTH_GATE_COPY.bodyweight[health.reason]}</p>
+          <Link href="/me" className="text-ui underline underline-offset-2">
+            Open Me
+          </Link>
+        </div>
+      ) : (
       <div className="flex flex-col gap-2">
         <label htmlFor="weight" className="text-ui text-muted">
           {loggedToday ? "Change today's weight" : "Log today's weight"}
@@ -237,11 +260,12 @@ export function BodyweightScreen() {
         </div>
         {error ? <p className="m-0 text-ui text-foreground">{error}</p> : null}
       </div>
+      )}
 
       {entries.length === 0 ? (
         <EmptyState
           title="No weigh-ins yet"
-          body="Your coach can see this. It saves them asking, and it's what a bodyweight-relative score is calculated from."
+          body={GATE_ON && isClosed(health) ? "Nothing is saved while bodyweight is off." : "Your coach can see this. It saves them asking, and it's what a bodyweight-relative score is calculated from."}
         />
       ) : (
         <section className="flex flex-col gap-2">

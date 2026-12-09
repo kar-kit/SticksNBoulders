@@ -136,7 +136,11 @@ export async function submitComment(request: PostCommentRequest): Promise<PostOu
   const createdAt = new Date();
 
   try {
-    await postComment(browserWriteDeps(() => clientCommentId, () => createdAt), actor, {
+    // B1: an athlete's own reply is health text, so the athlete's consent is
+    // asked; a coach's comment is the coach's words and is never gated. The id
+    // is only passed for the athlete (the gate asks about whoever it is given).
+    const gateFor = request.authorId === request.athleteId ? request.authorId : undefined;
+    await postComment(browserWriteDeps(() => clientCommentId, () => createdAt, gateFor), actor, {
       athleteId: request.athleteId,
       setId: request.setId,
       body: checked.body,

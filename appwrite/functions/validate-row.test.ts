@@ -1,7 +1,8 @@
 import { Query } from "node-appwrite";
 import main, { cascadeQuery, isRowNotFound } from "../../functions/validate-row/src/main";
 import { POLICIES } from "../documents/policy";
-import { FUNCTIONS } from "./index";
+import { HEALTH_CONSENT_VERSION } from "@/lib/legal/versions";
+import { FUNCTIONS, buildFunctions } from "./index";
 
 /**
  * The delete call, which no live check caught for a week: validate-row logged
@@ -276,5 +277,228 @@ describe("validate-row's cascade on a comment's delete", () => {
       "databases.sticksnboulders.collections.set_comments.documents.*.delete",
       "databases.sticksnboulders.tables.set_comments.rows.*.delete",
     ]);
+  });
+});
+
+describe("validate-row and the health-consent gate (B1)", () => {
+  const SET_WITH_NOTE = {
+    $id: "set-note",
+    $databaseId: "sticksnboulders",
+    $tableId: "sets",
+    athlete_id: A,
+    notes: "Left knee twinged",
+    video_file_id: null,
+    $permissions: POLICIES.sets({ athleteId: A }),
+  };
+  const WEIGH_IN = {
+    $id: `${A}_20261202`,
+    $databaseId: "sticksnboulders",
+    $tableId: "bodyweight_entries",
+    athlete_id: A,
+    weight_kg: 90,
+    $permissions: POLICIES.bodyweight_entries({ athleteId: A }),
+  };
+  const headers = (event: string) => ({ "x-appwrite-trigger": "event", "x-appwrite-key": "k", "x-appwrite-event": event });
+  const CREATE = "databases.sticksnboulders.tables.sets.rows.set-note.create";
+
+  beforeEach(() => {
+    vi.stubEnv("APPWRITE_FUNCTION_API_ENDPOINT", "http://appwrite/v1");
+    vi.stubEnv("APPWRITE_FUNCTION_PROJECT_ID", "p");
+    vi.stubEnv("VALIDATOR_DRY_RUN", "false");
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it("deploys exactly as it did before B1 unless the deploying shell turns the gate on", () => {
+    const spec = FUNCTIONS.find((f) => f.id === "validate-row")!;
+    expect(spec.variables).toEqual({ VALIDATOR_DRY_RUN: "false" });
+    expect(spec.scopes).toEqual(["rows.read", "rows.write", "documents.read", "documents.write"]);
+    expect(spec.events.some((e) => e.startsWith("buckets."))).toBe(false);
+    expect(spec.events.filter((e) => e.endsWith(".delete"))).toHaveLength(2);
+    const notify = FUNCTIONS.find((f) => f.id === "notify")!;
+    expect(notify.variables).toEqual({ NOTIFY_DRY_RUN: "false" });
+    // Unset: no wording variable either (nothing is what it was before B1).
+    expect(FUNCTIONS.find((f) => f.id === "validate-row")!.variables).not.toHaveProperty("HEALTH_CONSENT_VERSION");
+    expect(notify.scopes).not.toContain("files.write");
+  });
+
+  it("with HEALTH_CONSENT_GATE=on at deploy time it adds uploads, held-delete cascades, file scopes and the variable", () => {
+    const spec = buildFunctions({ HEALTH_CONSENT_GATE: "on" }).find((f) => f.id === "validate-row")!;
+    expect(spec.variables.HEALTH_CONSENT_GATE).toBe("on");
+    // Round-2 L3: the wording is written from lib/legal/versions.ts, to both Functions.
+    expect(spec.variables.HEALTH_CONSENT_VERSION).toBe(HEALTH_CONSENT_VERSION);
+    expect(buildFunctions({ HEALTH_CONSENT_GATE: "on" }).find((f) => f.id === "notify")!.variables.HEALTH_CONSENT_VERSION).toBe(HEALTH_CONSENT_VERSION);
+    expect(spec.events.filter((e) => e.startsWith("buckets."))).toEqual([
+      "buckets.set_videos.files.*.create",
+      "buckets.set_video_posters.files.*.create",
+    ]);
+    expect(spec.events).toEqual(
+      expect.arrayContaining([
+        "databases.sticksnboulders.tables.sets.rows.*.delete",
+        "databases.sticksnboulders.tables.sessions.rows.*.delete",
+        "databases.sticksnboulders.collections.sets.documents.*.delete",
+        "databases.sticksnboulders.collections.sessions.documents.*.delete",
+      ]),
+    );
+    expect(spec.scopes).toEqual(expect.arrayContaining(["files.read", "files.write"]));
+    expect(buildFunctions({ HEALTH_CONSENT_GATE: "on" }).find((f) => f.id === "notify")!.variables.HEALTH_CONSENT_GATE).toBe("on");
+  });
+
+  it("with HEALTH_CONSENT_GATE=off it writes the variable as off and adds nothing else", () => {
+    const spec = buildFunctions({ HEALTH_CONSENT_GATE: "off" }).find((f) => f.id === "validate-row")!;
+    expect(spec.variables.HEALTH_CONSENT_GATE).toBe("off");
+    expect(spec.variables.HEALTH_CONSENT_VERSION).toBe(HEALTH_CONSENT_VERSION);
+    expect(spec.events.some((e) => e.startsWith("buckets."))).toBe(false);
+    expect(spec.scopes).not.toContain("files.write");
+  });
+
+  it("gate off: a set with a note is answered exactly as before and costs no request", async () => {
+    const t = run(new Response(null, { status: 204 }), SET_WITH_NOTE, headers(CREATE));
+    await main(t.ctx);
+    expect(t.fetchMock).not.toHaveBeenCalled();
+    expect(t.result()).toEqual({ body: { action: "keep", reason: "stamped by its owner", tableId: "sets", rowId: "set-note" }, status: undefined });
+  });
+
+  it("gate off: an upload event is skipped", async () => {
+    const t = run(new Response(null, { status: 204 }), { $id: "clip1", $bucketId: "set_videos", $permissions: [`delete("user:${A}")`] }, headers("buckets.set_videos.files.clip1.create"));
+    await main(t.ctx);
+    expect(t.fetchMock).not.toHaveBeenCalled();
+    expect(t.result()?.body).toMatchObject({ action: "skip" });
+  });
+
+  it("gate on, consent not held: holds the note over fetch and answers with what it did", async () => {
+    vi.stubEnv("HEALTH_CONSENT_GATE", "on");
+    const calls: Array<{ url: string; method: string; body?: unknown }> = [];
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      if (url.includes("/tables/consents/rows?")) return Response.json({ rows: [] });
+      if (method === "POST" || method === "PATCH") return Response.json({ $id: "set-note" });
+      return Response.json({});
+    });
+    const t = run(new Response(null), SET_WITH_NOTE, headers(CREATE));
+    vi.stubGlobal("fetch", fetchMock);
+    await main(t.ctx);
+    expect(calls.map((c) => `${c.method} ${c.url.replace("http://appwrite/v1/tablesdb/sticksnboulders/tables/", "").split("?")[0]}`)).toEqual([
+      "GET consents/rows",
+      "POST health_holds/rows",
+      "PATCH sets/rows/set-note",
+      // Checks the hold is still there after clearing the row (a restore may have deleted it).
+      "GET health_holds/rows/set-note",
+    ]);
+    expect(calls[1].body).toMatchObject({ rowId: "set-note", data: { athlete_id: A, source_table: "sets", notes: "Left knee twinged" }, permissions: [`read("user:${A}")`] });
+    expect(calls[2].body).toEqual({ data: { notes: null } });
+    expect(t.result()?.body).toMatchObject({ action: "keep", health: { action: "hold-fields", done: true } });
+  });
+
+  it("gate on, athlete withdrew before the weigh-in was made: the weigh-in create is deleted", async () => {
+    vi.stubEnv("HEALTH_CONSENT_GATE", "on");
+    const calls: string[] = [];
+    const t = run(new Response(null), { ...WEIGH_IN, $createdAt: "2026-12-02T00:00:00.000Z" }, headers("databases.sticksnboulders.tables.bodyweight_entries.rows.x.create"));
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      calls.push(`${init?.method ?? "GET"} ${url.split("/tables/")[1]?.split("?")[0]}`);
+      if (!url.includes("/tables/consents/rows?")) return Response.json({});
+      return Response.json({
+        rows: [{ $id: "c2", user_id: A, kind: "health", version: HEALTH_CONSENT_VERSION, granted: false, source: "settings", accepted_at: "2026-12-01T12:00:00.000Z" }],
+      });
+    });
+    await main(t.ctx);
+    expect(calls).toEqual(["GET consents/rows", `DELETE bodyweight_entries/rows/${A}_20261202`]);
+  });
+
+  it("gate on, no consent row at all (the runbook window): the weigh-in is withheld, never deleted", async () => {
+    vi.stubEnv("HEALTH_CONSENT_GATE", "on");
+    const calls: string[] = [];
+    const t = run(new Response(null), { ...WEIGH_IN, $createdAt: "2026-12-02T00:00:00.000Z" }, headers("databases.sticksnboulders.tables.bodyweight_entries.rows.x.create"));
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      calls.push(`${init?.method ?? "GET"} ${url.split("/tables/")[1]?.split("?")[0]}`);
+      return url.includes("/tables/consents/rows?") ? Response.json({ rows: [] }) : Response.json({});
+    });
+    await main(t.ctx);
+    expect(calls).toEqual(["GET consents/rows", `PATCH bodyweight_entries/rows/${A}_20261202`]);
+    expect(calls.some((c) => c.startsWith("DELETE"))).toBe(false);
+  });
+
+  it("gate on: a weigh-in created while the consent was held is withheld, not deleted, when the Function is late", async () => {
+    vi.stubEnv("HEALTH_CONSENT_GATE", "on");
+    const calls: string[] = [];
+    const t = run(new Response(null), { ...WEIGH_IN, $createdAt: "2026-12-01T10:00:00.000Z" }, headers("databases.sticksnboulders.tables.bodyweight_entries.rows.x.create"));
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      calls.push(`${init?.method ?? "GET"} ${url.split("/tables/")[1]?.split("?")[0]}`);
+      if (!url.includes("/tables/consents/rows?")) return Response.json({});
+      return Response.json({
+        rows: [
+          { $id: "c2", user_id: A, kind: "health", version: HEALTH_CONSENT_VERSION, granted: false, source: "settings", accepted_at: "2026-12-02T12:00:00.000Z" },
+          { $id: "c1", user_id: A, kind: "health", version: HEALTH_CONSENT_VERSION, granted: true, source: "settings", accepted_at: "2026-11-30T09:00:00.000Z" },
+        ],
+      });
+    });
+    await main(t.ctx);
+    expect(calls).toEqual(["GET consents/rows", `PATCH bodyweight_entries/rows/${A}_20261202`]);
+  });
+
+  it("gate on, consent held: no change beyond the consent read", async () => {
+    vi.stubEnv("HEALTH_CONSENT_GATE", "on");
+    const calls: string[] = [];
+    const t = run(new Response(null), SET_WITH_NOTE, headers(CREATE));
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      calls.push(`${init?.method ?? "GET"} ${url.split("/tables/")[1]?.split("?")[0]}`);
+      return Response.json({
+        rows: [{ $id: "c1", user_id: A, kind: "health", version: HEALTH_CONSENT_VERSION, granted: true, source: "settings", accepted_at: "2026-12-01T00:00:00.000Z" }],
+      });
+    });
+    await main(t.ctx);
+    expect(calls).toEqual(["GET consents/rows"]);
+    expect(t.result()?.body).toEqual({ action: "keep", reason: "stamped by its owner", tableId: "sets", rowId: "set-note" });
+  });
+
+  it("gate on: the delete of a set removes its holds and their files, over fetch, and answers with what it did", async () => {
+    vi.stubEnv("HEALTH_CONSENT_GATE", "on");
+    const calls: string[] = [];
+    const t = run(new Response(null), { ...SET_WITH_NOTE, notes: null }, headers("databases.sticksnboulders.tables.sets.rows.set-note.delete"));
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      calls.push(`${init?.method ?? "GET"} ${url.split("/v1/")[1]?.replace("tablesdb/sticksnboulders/tables/", "").split("?")[0]}`);
+      if (url.includes("/tables/health_holds/rows?")) {
+        return Response.json({ rows: [{ $id: "set-note", source_table: "sets", source_id: "set-note", video_file_id: "clip1", athlete_id: A }] });
+      }
+      // The clip is stamped as the athlete's, so it may go (a file stamped for anybody else is left).
+      if (url.includes("/storage/buckets/") && (init?.method ?? "GET") === "GET") return Response.json({ $permissions: [`delete("user:${A}")`] });
+      return Response.json({});
+    });
+    await main(t.ctx);
+    expect(calls).toContain("GET health_holds/rows");
+    expect(calls).toContain("DELETE storage/buckets/set_videos/files/clip1");
+    expect(calls).toContain("DELETE health_holds/rows/set-note");
+    expect(t.result()?.body).toMatchObject({ action: "cascade-holds", done: true });
+    expect(t.result()?.status ?? 200).toBe(200);
+  });
+
+  it("gate on: a hold that could not be removed answers 500, so the platform logs the failure", async () => {
+    vi.stubEnv("HEALTH_CONSENT_GATE", "on");
+    const t = run(new Response(null), SET_WITH_NOTE, headers("databases.sticksnboulders.tables.sets.rows.set-note.delete"));
+    vi.stubGlobal("fetch", async () => new Response("boom", { status: 500 }));
+    await main(t.ctx);
+    expect(t.result()?.status).toBe(500);
+  });
+
+  it("gate off: the delete of a set is what it was before B1, no hold is read", async () => {
+    const t = run(new Response(null), SET_WITH_NOTE, headers("databases.sticksnboulders.tables.sets.rows.set-note.delete"));
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      urls.push(url);
+      return Response.json({});
+    });
+    await main(t.ctx);
+    expect(urls.some((u) => u.includes("health_holds"))).toBe(false);
+  });
+
+  it("gate on: a forged set is still deleted by the provenance check and never reaches the consent read", async () => {
+    vi.stubEnv("HEALTH_CONSENT_GATE", "on");
+    const t = run(new Response(null, { status: 204 }), { ...forged, notes: "x" }, headers(CREATE));
+    await main(t.ctx);
+    expect(t.fetchMock).toHaveBeenCalledTimes(1);
+    expect(t.fetchMock.mock.calls[0]).toEqual(["http://appwrite/v1/tablesdb/sticksnboulders/tables/sets/rows/forged-set", expect.objectContaining({ method: "DELETE" })]);
   });
 });

@@ -3,7 +3,16 @@
 import { useEffect, useId, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { healthStatus, holds } from "@/lib/legal/consent";
-import { knownConsents, readMyConsents, saveConsents, subscribeConsents } from "@/lib/legal/consent-store";
+import {
+  deleteHeldHealth,
+  finishHealthSync,
+  knownConsents,
+  readMyConsents,
+  saveConsentsWithSync,
+  subscribeConsents,
+} from "@/lib/legal/consent-store";
+import { HEALTH_DELETE_COPY, HEALTH_SWITCH_COPY } from "@/lib/legal/health-gate-copy";
+import { replayParkedHealth } from "@/appwrite/documents/browser-writer";
 import { CURRENT_VERSIONS } from "@/lib/legal/versions";
 import { PRIVACY_COPY, consentDate } from "./copy";
 
@@ -16,9 +25,15 @@ import { PRIVACY_COPY, consentDate } from "./copy";
  * row with granted false and source "settings". The history is kept; the
  * switch shows the latest word.
  *
- * In this version the switch changes what is recorded and nothing else.
- * Bodyweight, notes and video are not yet gated on it: which of those should
- * stop, hide or be deleted on withdrawal is Joey's call (PR body).
+ * The switch gates bodyweight, notes and video (docs/health-consent-gate.md).
+ * Off: those three cannot be added, and the coach cannot see any already
+ * stored. Nothing is deleted. On again: they come back. The server does the
+ * moving when the consent row is written; this screen says what happened and,
+ * when the server did not finish, keeps asking it to.
+ *
+ * While it is off, "Delete what's held now" deletes what is held without
+ * waiting for the 90 days (`deleteHeldHealth`). Behind a confirm, because
+ * unlike every other control here it cannot be undone.
  */
 export default function PrivacySettings({ userId }: { userId: string }) {
   const headingId = useId();
@@ -30,6 +45,9 @@ export default function PrivacySettings({ userId }: { userId: string }) {
   const [failedToLoad, setFailedToLoad] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [effect, setEffect] = useState<string | null>(null);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deleteResult, setDeleteResult] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -47,10 +65,35 @@ export default function PrivacySettings({ userId }: { userId: string }) {
   const toggle = async () => {
     setBusy(true);
     setError(null);
+    setEffect(HEALTH_SWITCH_COPY.working);
     try {
-      await saveConsents(userId, "settings", [{ kind: "health", version: CURRENT_VERSIONS.health, granted: !on }]);
+      const turningOn = !on;
+      const { sync } = await saveConsentsWithSync(userId, "settings", [
+        { kind: "health", version: CURRENT_VERSIONS.health, granted: turningOn },
+      ]);
+      // The consent is recorded. Whether the coach's view has caught up is a
+      // second question, answered by the server's sync.
+      const finished = sync ? sync.complete || (await finishHealthSync(10, userId, undefined, sync.cursor)) : true;
+      if (turningOn) void replayParkedHealth(userId).catch(() => {});
+      setEffect(finished ? (turningOn ? HEALTH_SWITCH_COPY.doneOn : HEALTH_SWITCH_COPY.doneOff) : HEALTH_SWITCH_COPY.incomplete);
     } catch {
+      setEffect(null);
       setError(PRIVACY_COPY.failed);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const deleteHeld = async () => {
+    setBusy(true);
+    setError(null);
+    setConfirmingDelete(false);
+    try {
+      const outcome = await deleteHeldHealth(userId);
+      setDeleteResult(outcome === "deleted" ? HEALTH_DELETE_COPY.done : outcome === "nothing" ? HEALTH_DELETE_COPY.nothing : HEALTH_DELETE_COPY.failed);
+    } catch {
+      setDeleteResult(null);
+      setError(HEALTH_DELETE_COPY.failed);
     } finally {
       setBusy(false);
     }
@@ -106,6 +149,49 @@ export default function PrivacySettings({ userId }: { userId: string }) {
             />
           </label>
           {status === "outdated" ? <p className="m-0 text-ui text-muted">{PRIVACY_COPY.outdated}</p> : null}
+          {!on && status !== "outdated" ? (
+            <p className="m-0 text-ui text-muted">{status === "withdrawn" ? HEALTH_SWITCH_COPY.offEffect : HEALTH_SWITCH_COPY.offEffectNever}</p>
+          ) : null}
+          {!on ? (
+            confirmingDelete ? (
+              <div role="alertdialog" aria-labelledby={`${headingId}-delete`} className="flex flex-col gap-2 rounded-control border border-border px-3 py-2.5">
+                <p id={`${headingId}-delete`} className="m-0 text-body font-semibold">
+                  {HEALTH_DELETE_COPY.confirmTitle}
+                </p>
+                <p className="m-0 text-ui text-muted">{HEALTH_DELETE_COPY.confirmBody}</p>
+                <div className="flex gap-2">
+                  <button type="button" disabled={busy} onClick={() => void deleteHeld()} className="min-h-11 flex-1 rounded-control border border-border px-3 text-body">
+                    {HEALTH_DELETE_COPY.confirm}
+                  </button>
+                  <button type="button" disabled={busy} onClick={() => setConfirmingDelete(false)} className="min-h-11 flex-1 rounded-control border border-border px-3 text-body">
+                    {HEALTH_DELETE_COPY.cancel}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setDeleteResult(null);
+                  setConfirmingDelete(true);
+                }}
+                className="min-h-11 self-start rounded-control border border-border px-3 text-body"
+              >
+                {HEALTH_DELETE_COPY.button}
+              </button>
+            )
+          ) : null}
+          {deleteResult ? (
+            <p role="status" className="m-0 text-ui text-muted">
+              {deleteResult}
+            </p>
+          ) : null}
+          {effect ? (
+            <p role="status" className="m-0 text-ui text-muted">
+              {effect}
+            </p>
+          ) : null}
         </>
       )}
 

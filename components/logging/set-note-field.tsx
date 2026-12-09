@@ -4,6 +4,15 @@ import { useId } from "react";
 import { cn } from "@/lib/cn";
 import { NoteIcon } from "@/components/ui/icons";
 import { SET_NOTE_MAX, noteAnnouncement, noteCounter } from "@/lib/logging/set-note";
+import { isClosed, useHealthConsent } from "@/lib/legal/health-gate-client";
+import { HEALTH_GATE_COPY } from "@/lib/legal/health-gate-copy";
+
+/**
+ * The consent flow's flag, written out so the bundler folds it at build time
+ * (docs/consent.md): with it unset, every branch below that needs it is gone
+ * from the build, and the copy it would show goes with it.
+ */
+const GATE_ON = process.env.NEXT_PUBLIC_CONSENT_FLOW === "on";
 
 /**
  * The athlete's note on one set, being typed (F11).
@@ -36,6 +45,20 @@ export function SetNoteField({
   const id = useId();
   const counter = noteCounter(value);
   const announcement = noteAnnouncement(value);
+  // B1: with health information off a note cannot be saved, so there is no
+  // field to type in. Constantly open while the consent flow is off.
+  const health = useHealthConsent();
+
+  if (GATE_ON && isClosed(health)) {
+    return (
+      <div className={cn("flex flex-col gap-1.5", className)} data-health-gate="notes">
+        <span className="font-mono text-label uppercase text-muted-2">Note</span>
+        <p role="status" className="m-0 text-ui text-muted">
+          {HEALTH_GATE_COPY.notes[health.reason]}
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className={cn("flex flex-col gap-1.5", className)}>

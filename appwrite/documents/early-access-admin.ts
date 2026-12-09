@@ -12,7 +12,7 @@ import {
 
 /**
  * Early-access requests, server side: storing one, reading the list, recording
- * where its emails got to, deleting one (schema v30, docs/early-access.md).
+ * where its emails got to, deleting one (schema v32, docs/early-access.md).
  *
  * Here rather than in a route for the reason access-code-admin.ts exists:
  * `early_access_requests` is a server-only table, the write helper is the only

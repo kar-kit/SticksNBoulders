@@ -244,7 +244,7 @@ describe("expectedStamp", () => {
     // access_codes (v29) takes no owner: its stamp is empty for every row.
     for (const table of Object.keys(POLICIES).filter((t) => t !== "access_codes" && t !== "early_access_requests")) expect(expectedStamp(table, {}), table).toBeNull();
     expect(expectedStamp("access_codes", {})).toEqual([]);
-    // early_access_requests (v30) likewise: an empty stamp for every row.
+    // early_access_requests (v32) likewise: an empty stamp for every row.
     expect(expectedStamp("early_access_requests", {})).toEqual([]);
     expect(ownerProof("early_access_requests", {})).toEqual([]);
     expect(expectedStamp("widgets", { athlete_id: A })).toBeNull();

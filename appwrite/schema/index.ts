@@ -29,7 +29,7 @@ export const DATABASE_ID = "sticksnboulders";
 export const schema: DatabaseSpec = {
   id: DATABASE_ID,
   name: "SticksNBoulders",
-  version: 30,
+  version: 32,
   tables: [
     {
       id: "profiles",
@@ -980,7 +980,55 @@ export const schema: DatabaseSpec = {
       ],
     },
 
-    // v30 (early-access requests from the public page). One table, appended
+    // v30 (health-consent gate, B1). One table, appended last and
+    // self-contained like v25 to v29: nothing above changed for it, so applying
+    // it rewrites no existing row, and with the consent flow off nothing ever
+    // writes to it. docs/health-consent-gate.md.
+    {
+      id: "health_holds",
+      name: "Health holds",
+      purpose:
+        "Health data held back from the coach: a set's or a session's note and clip pointers, moved here from the shared row while the athlete does not hold the health consent, and moved back when they do. One row per held value set: the first hold for a source row has that row's id, and a row written again while it waited gets a second hold under a derived id. Nothing is deleted by a withdrawal; this is where it waits. Written only server side with the API key (the withdrawal sync behind POST /api/consent); read by its athlete alone, never by a coach, so the athlete can still export it.",
+      rowSecurity: true,
+      // Server-only, like consents and for the same reason: a session that
+      // could create or edit a row here could move somebody else's note, or
+      // change what comes back onto a set when consent is given again.
+      permissions: [],
+      columns: [
+        { key: "athlete_id", type: "string", size: 36, required: true },
+        // Which table the value came from.
+        // v31 adds "sick_days": a sick-day note is held here too, the call-in
+        // itself staying on its row. NOT APPLIED. v30 is not applied either, so
+        // setup creates the table with all three at once. If v30 was ever
+        // applied from an earlier commit, this one element list differs from
+        // the live column and the planner reports a manual-column-change
+        // (Appwrite cannot widen an enum in place): widen it in the console,
+        // then re-run setup. docs/health-consent-gate.md, "Schema v31".
+        { key: "source_table", type: "enum", elements: ["sets", "sessions", "sick_days"], required: true },
+        { key: "source_id", type: "string", size: 36, required: true },
+        // The values held. Each is null when the source row had none, and the
+        // sizes match the columns they came from (sessions.notes is the
+        // longest note, 1000). A hold with all four null is never written.
+        { key: "notes", type: "string", size: 1000, required: false },
+        { key: "video_file_id", type: "string", size: 64, required: false },
+        { key: "video_poster_id", type: "string", size: 36, required: false },
+        { key: "video_proxy_id", type: "string", size: 36, required: false },
+        { key: "held_at", type: "datetime", required: true },
+      ],
+      indexes: [
+        // The sync lists one athlete's holds to restore them, and DSAR finds
+        // a person's rows by it (scripts/dsar/collect.ts).
+        { key: "idx_athlete", type: "key", columns: ["athlete_id"] },
+        // Not unique, on purpose. A row's own hold has the row's id, but a row
+        // written again while that hold waited gets a second hold under a
+        // derived id, so neither value is overwritten or left visible
+        // (appwrite/documents/health-sync.ts `ensureHold`). Cascading a deleted
+        // set's holds, and the sync, find them by this.
+        { key: "idx_source", type: "key", columns: ["source_table", "source_id"] },
+      ],
+    },
+
+    // v32 (early-access requests from the public page). One table, appended
     // last and self-contained like v25 to v29: nothing above changed for it, so
     // applying it rewrites no existing row. docs/early-access.md.
     {

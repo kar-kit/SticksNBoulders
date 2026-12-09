@@ -23,6 +23,7 @@
  */
 import { AppwriteException, Query, Storage, TablesDB, Teams, Users, type Client } from "node-appwrite";
 import { schema } from "../appwrite/schema";
+import { isToleratedMissingTable } from "./optional-tables";
 import { circleTeamId } from "../appwrite/documents/circle";
 import { AVATAR_BUCKET, isOwnAvatarFileId } from "../appwrite/documents/avatar";
 import { POSTER_BUCKET, posterIdFor } from "../appwrite/documents/poster";
@@ -72,8 +73,14 @@ export async function purgeFixtureUsers(
     pageAll(
       async (request) => {
         const queries = [Query.equal(column, value), ...pageQueries(request, true)];
-        const page = await db.listRows({ databaseId, tableId, queries, ttl: 0 });
-        return { total: page.total, items: page.rows as unknown as Row[] };
+        try {
+          const page = await db.listRows({ databaseId, tableId, queries, ttl: 0 });
+          return { total: page.total, items: page.rows as unknown as Row[] };
+        } catch (error) {
+          // A table the schema has and this instance does not yet (v30): no rows.
+          if (isToleratedMissingTable(tableId, error)) return { total: 0, items: [] as Row[] };
+          throw error;
+        }
       },
       (row) => row.$id,
       `${tableId}.${column}`,
