@@ -43,4 +43,13 @@ describe("the privacy page describes the early-access sign-up form as built (Mac
     // The backup window is stated once, by its own paragraph.
     expect(text.match(/within about six weeks/g)?.length ?? 0).toBeLessThanOrEqual(3);
   });
+
+  it("no bracketed placeholder text remains: every bracket on /privacy is a rendered Gap", () => {
+    const text = privacyText();
+    const brackets = text.match(/\[[^\]]*\]/g) ?? [];
+    expect(brackets.length).toBeGreaterThan(0);
+    for (const b of brackets) expect(b).toMatch(/^\[To confirm: /);
+    expect(text).not.toMatch(/\[(contact address|Resend|The copy in our mailbox|TODO|TBC)/i);
+    expect(text).not.toMatch(/\{|\}|undefined|\bTODO\b/);
+  });
 });
