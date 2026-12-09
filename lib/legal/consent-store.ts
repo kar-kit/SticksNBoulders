@@ -119,13 +119,21 @@ const cursorKey = (userId: string) => `snb-health-sync-cursor:${userId}`;
 /** How long a stored scan position is trusted: past this the scan starts over rather than skip what was uploaded since. */
 const CURSOR_TTL_MS = 60 * 60 * 1000;
 
+/**
+ * The latest health row's id, or "none": what a stored cursor is bound to. The
+ * direction alone cannot tell a cursor from before a withdraw, re-grant,
+ * withdraw cycle from one for the withdrawal now; a new consent row can.
+ */
+const consentSignature = (userId: string): string => known.get(userId)?.health?.id || "none";
+
 function storedCursor(userId: string, now = Date.now()): HealthSyncCursor | undefined {
   try {
     const raw = window.localStorage.getItem(cursorKey(userId));
     if (!raw) return undefined;
-    const at = Number(raw.slice(0, raw.indexOf("|")));
-    if (!(now - at < CURSOR_TTL_MS && now >= at)) return undefined;
-    return JSON.parse(raw.slice(raw.indexOf("|") + 1)) as HealthSyncCursor;
+    const [at, signature] = raw.split("|", 2);
+    if (!(now - Number(at) < CURSOR_TTL_MS && now >= Number(at))) return undefined;
+    if (signature !== consentSignature(userId)) return undefined;
+    return JSON.parse(raw.slice(at.length + signature.length + 2)) as HealthSyncCursor;
   } catch {
     return undefined;
   }
@@ -133,7 +141,7 @@ function storedCursor(userId: string, now = Date.now()): HealthSyncCursor | unde
 
 function storeCursor(userId: string, cursor: HealthSyncCursor | undefined): void {
   try {
-    if (cursor) window.localStorage.setItem(cursorKey(userId), `${Date.now()}|${JSON.stringify(cursor)}`);
+    if (cursor) window.localStorage.setItem(cursorKey(userId), `${Date.now()}|${consentSignature(userId)}|${JSON.stringify(cursor)}`);
     else window.localStorage.removeItem(cursorKey(userId));
   } catch {
     // Storage blocked: the next load starts the scan from the beginning.
@@ -216,6 +224,10 @@ export async function saveConsentsWithSync(
   source: ConsentSource,
   changes: ConsentChange[],
 ): Promise<{ state: ConsentState; sync: HealthSyncSummary | null }> {
+  // A scan position from before this change is for a consent that is about to
+  // be replaced, and a withdraw, re-grant, withdraw cycle gives it the same
+  // direction again. The sync this change starts begins from the start.
+  storeCursor(userId, undefined);
   let failure: unknown;
   try {
     const { response, json } = await post("/api/consent", { source, consents: changes });

@@ -212,6 +212,46 @@ describe("a file scan the server's ceiling stopped (round-4 N1)", () => {
     expect(consentServer.syncBodies).toEqual([undefined]);
   });
 
+  it("a stored cursor is bound to the consent row it was written under: a later row means a scan from the start", async () => {
+    await readMyConsents("u1", { fresh: true });
+    consentServer.syncScript = [limited(cursorA)];
+    await finishHealthSync(1, "u1");
+    // Same direction, same hour, but the health consent has moved on (a withdraw, re-grant, withdraw cycle elsewhere).
+    seedConsent({ user_id: "u1", kind: "health", version: HEALTH_CONSENT_VERSION, granted: false });
+    await readMyConsents("u1", { fresh: true });
+    consentServer.syncBodies = [];
+    consentServer.syncScript = [{ direction: "withhold", complete: true }];
+    await finishHealthSync(1, "u1");
+    expect(consentServer.syncBodies).toEqual([undefined]);
+  });
+
+  it("a stored cursor is still used while the consent row is the same one", async () => {
+    await readMyConsents("u1", { fresh: true });
+    consentServer.syncScript = [limited(cursorA)];
+    await finishHealthSync(1, "u1");
+    resetConsentStore();
+    await readMyConsents("u1", { fresh: true });
+    consentServer.syncBodies = [];
+    consentServer.syncScript = [{ direction: "withhold", complete: true }];
+    await finishHealthSync(1, "u1");
+    expect(consentServer.syncBodies).toEqual([{ cursor: cursorA }]);
+  });
+
+  it("saving a consent clears the stored cursor, whatever the answer was", async () => {
+    const key = "snb-health-sync-cursor:u1";
+    consentServer.syncScript = [limited(cursorA)];
+    await finishHealthSync(1, "u1");
+    expect(window.localStorage.getItem(key)).not.toBeNull();
+    await saveConsentsWithSync("u1", "settings", withdraw);
+    expect(window.localStorage.getItem(key)).toBeNull();
+
+    consentServer.syncScript = [limited(cursorA)];
+    await finishHealthSync(1, "u1");
+    consentServer.refuse = { status: 409, reason: "stale-version" };
+    await expect(saveConsentsWithSync("u1", "settings", withdraw)).rejects.toBeInstanceOf(ConsentSaveError);
+    expect(window.localStorage.getItem(key)).toBeNull();
+  });
+
   it("a caller that already holds the cursor (the settings toggle) starts from it", async () => {
     consentServer.syncScript = [{ direction: "withhold", complete: true }];
     await finishHealthSync(2, "u1", undefined, cursorA);
