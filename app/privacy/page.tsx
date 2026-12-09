@@ -116,11 +116,13 @@ const SECTIONS: LegalSection[] = [
       <>
         <UL>
           <LI>
-            {/* What REQUEST_ACCESS_HREF in lib/marketing/config.ts opens. Change both together. */}
-            <Strong>Waiting list.</Strong> For now, asking for founding-coach access opens an email to us with the subject
-            &ldquo;Founding coach access&rdquo; and a body that asks for your name, how many athletes you coach and your
-            federation, if any. We get the email you send: your email address and whatever you write in it.{" "}
-            <Gap>a waiting-list form is planned; this changes when the table behind it exists</Gap>
+            {/* The sign-up form: docs/early-access.md. The row's columns are appwrite/schema/index.ts, early_access_requests. */}
+            <Strong>Waiting list.</Strong> When you ask for founding-coach access on our website, we store the email address you
+            give, how many athletes you coach if you choose to say, which form on the site you used, the time, and the exact
+            wording of the promise the form showed you when you sent it. This request record does not hold your IP address or
+            your browser; our hosting providers keep ordinary logs, which the section How long we keep it covers. We also keep a
+            note of whether the two emails described below reached you and, if one did not, a short reason such as
+            &ldquo;rejected&rdquo; or &ldquo;timeout&rdquo;.
           </LI>
           <LI>
             {/* Apple: lib/auth/session.ts maps `apple: OAuthProvider.Apple`, shown only when
