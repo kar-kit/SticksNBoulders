@@ -227,6 +227,7 @@ describe("a scan over the real admin store, the server answering as 1.9.6 does",
       return { n: null, perRequest };
     }
 
+    // A sweep of 147 worlds, up to 3,000 files each: about 2 s idle, over the 5 s default on a loaded runner.
     it("every combination of page-multiple sizes completes within the call budget and never reads a 400 it did not cause", async () => {
       const sizes = [0, 100, 900, 1000, 1001, 2900, 3000];
       for (const a of sizes) for (const b of sizes) for (const c of [0, 1000, 3000]) {
@@ -241,7 +242,7 @@ describe("a scan over the real admin store, the server answering as 1.9.6 does",
         const pages = [a, b, c].reduce((sum, size) => sum + Math.floor(size / FILE_PAGE) + 1, 0);
         expect(n, `sizes ${a}/${b}/${c}`).toBeLessThanOrEqual(Math.ceil(pages / REQUEST_FILE_PAGES) + 2);
       }
-    });
+    }, 30_000);
 
     it("an exact page multiple cut off by the ceiling finishes: the carried last file lists empty, the lookup finds it, the bucket is done", async () => {
       const w = world();

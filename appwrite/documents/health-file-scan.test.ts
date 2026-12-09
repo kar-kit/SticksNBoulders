@@ -263,6 +263,7 @@ describe("a scan the ceiling stopped exactly at the end of a bucket finishes (R5
     expect(w.fileReadableBy("set_videos", "zz_orphan", C)).toBe(false);
   });
 
+  // A sweep of 147 worlds, up to 3,000 files each: about 2 s idle, over the 5 s default on a loaded runner.
   it("every combination of page-multiple sizes at the ceiling completes, in the requests the file count needs, within the call budget", async () => {
     const sizes = [0, 100, 900, 1000, 1001, 2900, 3000];
     for (const a of sizes) for (const b of sizes) for (const c of [0, 1000, 3000]) {
@@ -281,7 +282,7 @@ describe("a scan the ceiling stopped exactly at the end of a bucket finishes (R5
       const pages = [a, b, c].reduce((sum, n) => sum + Math.floor(n / FILE_PAGE) + 1, 0);
       expect(n, `sizes ${a}/${b}/${c}`).toBeLessThanOrEqual(Math.ceil(pages / REQUEST_FILE_PAGES) + 2);
     }
-  });
+  }, 30_000);
 
   it("a cursor file that is gone still restarts the bucket (the lookup says null)", async () => {
     const w = new HealthWorld(A, C);
