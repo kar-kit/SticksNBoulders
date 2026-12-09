@@ -47,7 +47,7 @@ describe("health switch copy", () => {
 
   it("says plainly that sick-day notes and the athlete's replies are part of the switch, and the call-in and a coach's comments are not", () => {
     expect(PRIVACY_COPY.healthHint).toMatch(/notes on sets, sessions and sick days, your replies on clips/);
-    expect(PRIVACY_COPY.healthHint).toMatch(/called in sick, and your coach's own comments, are not part of this switch/);
+    expect(PRIVACY_COPY.healthHint).toMatch(/marked days as not training, and your coach's own comments, are not part of this switch/);
   });
 
   it("says nothing is auto-deleted for someone who never agreed or is outdated, and 90 days only after a withdrawal", () => {

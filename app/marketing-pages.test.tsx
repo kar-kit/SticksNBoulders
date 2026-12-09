@@ -154,7 +154,7 @@ describe("the legal pages", () => {
     expect(text).not.toMatch(/Sick-day notes and comments on clips are not covered/);
     expect(text).not.toMatch(/sick-day notes and comments on clips do not/);
     expect(text).toMatch(/your notes on sets, sessions and sick days, your replies on clips/);
-    expect(text).toMatch(/The fact that you called in sick, with its dates, and your coach's own comments are not covered/);
+    expect(text).toMatch(/The fact that you marked days as not training, with their dates, and your coach's own comments are not covered/);
     expect(text).toMatch(/Delete what's held now/);
     // Round-2 finding 6: say what the app really does. The athlete still sees their
     // own weigh-ins and replies; only the coach loses them.

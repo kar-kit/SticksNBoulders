@@ -167,7 +167,7 @@ const SECTIONS: LegalSection[] = [
         <P>
           We treat your bodyweight, your notes on sets, sessions and sick days, your replies on clips, and your video as
           health information. You can only use them once you have agreed to that separately, and you can take your
-          agreement back at any time on Me, under Privacy. The fact that you called in sick, with its dates, and your
+          agreement back at any time on Me, under Privacy. The fact that you marked days as not training, with their dates, and your
           coach&apos;s own comments are not covered by that agreement: they carry on reaching you and your coach after you
           take it back.
         </P>
@@ -223,7 +223,7 @@ const SECTIONS: LegalSection[] = [
             <Strong>Your coach</Strong>, once you have entered their invite code and confirmed. They can see {COACH_SEES}, and
             the replies and reactions you leave on their comments. They can also {COACH_CAN_SET}. The confirmation screen
             shows you the same list before you link. If you turn health information off, your bodyweight, notes (including sick-day
-            notes), replies on clips and videos stop being shown to them; that you called in sick, and their own comments, do not.{" "}
+            notes), replies on clips and videos stop being shown to them; that you marked days as not training, and their own comments, do not.{" "}
             {/* appwrite/documents/policy.ts stamps custom exercises for the coach's circle, but
                 docs/permission-audit.md does not check that read, so COACH_SEES does not claim it yet. */}
             <Gap>whether your coach can also see your custom exercises</Gap>
@@ -274,11 +274,11 @@ const SECTIONS: LegalSection[] = [
             <Strong>Resend</Strong> sends account emails, such as password resets.
           </LI>
           <LI>
-            {/* docs/push-notifications.md: coaches only; name, up to 140 characters of a reply, or sick-day dates (never the note). */}
+            {/* docs/push-notifications.md: coaches only; name, up to 140 characters of a reply, or the dates of days marked as not training (never the note). */}
             <Strong>Google</Strong> and <Strong>Apple</Strong> (sign-in with Google or Apple), and the browser push services
             of <Strong>Google, Apple, Mozilla and Microsoft</Strong>, which deliver notifications. Notifications go only to
             coaches. One can carry an athlete&apos;s display name and either up to 140 characters of their reply or the dates
-            of a sick day they called in, and it shows on the coach&apos;s lock screen.
+            of days they marked as not training, and it shows on the coach&apos;s lock screen.
           </LI>
         </UL>
         <P>

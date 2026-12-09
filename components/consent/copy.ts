@@ -44,7 +44,7 @@ export const PRIVACY_COPY = {
   age: "18 or over",
   health: "Health information",
   healthHint:
-    "Bodyweight, notes on sets, sessions and sick days, your replies on clips, and video. Your coach sees these only while this is on. The fact that you called in sick, and your coach's own comments, are not part of this switch.",
+    "Bodyweight, notes on sets, sessions and sick days, your replies on clips, and video. Your coach sees these only while this is on. The fact that you marked days as not training, and your coach's own comments, are not part of this switch.",
   outdated: "The wording changed since you agreed. Turn it on again to agree to the new version.",
   unavailable: "Couldn’t load your privacy choices. Check your connection.",
   failed: "Couldn’t save that. Check your connection and try again.",
