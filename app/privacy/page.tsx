@@ -124,11 +124,12 @@ const SECTIONS: LegalSection[] = [
           </LI>
           <LI>
             {/* Apple: lib/auth/session.ts maps `apple: OAuthProvider.Apple`, shown only when
-                NEXT_PUBLIC_APPWRITE_APPLE_ENABLED is set (CLAUDE.md). */}
+                NEXT_PUBLIC_APPLE_SIGNIN is "on" (.env.example). Not switched on at launch: Joey's words of
+                2026-12-09 as read by Manager 3 [Inference], planned for the later public release. Update this
+                text and the processors list before it is. */}
             <Strong>Account.</Strong> Your name, email address and password (stored scrambled, so we never see it). If you
-            sign in with Google or Apple we receive your name and email (Apple may give us a private relay address instead).
-            Our database records the IP address, browser and device of each sign-in session.{" "}
-            <Gap>Joey to confirm Sign in with Apple is switched on for the live service</Gap>
+            sign in with Google we receive your name and email. Sign in with Apple is not switched on yet; we will update this
+            policy before it is. Our database records the IP address, browser and device of each sign-in session.
           </LI>
           <LI>
             <Strong>Profile.</Strong> A display name, your sex (used to work out DOTS and shown to your linked coach), your
@@ -276,8 +277,9 @@ const SECTIONS: LegalSection[] = [
           </LI>
           <LI>
             {/* docs/push-notifications.md: coaches only; name, up to 140 characters of a reply, or the dates of days marked as not training (never the note). */}
-            <Strong>Google</Strong> and <Strong>Apple</Strong> (sign-in with Google or Apple), and the browser push services
-            of <Strong>Google, Apple, Mozilla and Microsoft</Strong>, which deliver notifications. Notifications go only to
+            <Strong>Google</Strong> (sign-in with Google), and the browser push services
+            of <Strong>Google, Apple, Mozilla and Microsoft</Strong>, which deliver notifications. Sign in with Apple is not
+            switched on yet; we will update this policy before it is. Notifications go only to
             coaches. One can carry an athlete&apos;s display name and either up to 140 characters of their reply or the dates
             of days they marked as not training, and it shows on the coach&apos;s lock screen.
           </LI>
