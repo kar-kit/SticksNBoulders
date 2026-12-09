@@ -281,9 +281,8 @@ until their retention runs out:
   after the next run; it contains forge's root disk, so it contains the 14 nightly
   dumps in `~/snb-backups`, and erased data can sit in a nightly dump until day 14 and
   in a vzdump up to about day 28), the vault replica (vault replicates `Main/snd-data`
-  and `Main/Server/VM-Backups` to the `MainBackup` pool with 3-MONTH retention today;
-  **TrueNAS replication retention: pending Joey's decision**, he may cut it to 2
-  weeks), ZFS snapshots of the clip dataset on vault (2 weeks), and the Appwrite VM's
+  and `Main/Server/VM-Backups` to the `MainBackup` pool; retention is the source's,
+  2 weeks, measured 2026-12-09), ZFS snapshots of the clip dataset on vault (2 weeks), and the Appwrite VM's
   Docker volumes (the database is MongoDB, `appwrite-mongodb`). Four whole-server
   archives of forge stay protected on vault (January 2025, May 2025, 20 September
   2026 and 25 September 2026); they predate every account (the earliest was created
@@ -359,9 +358,8 @@ Match the formality of their message. Plain text, no legal boilerplate.
 
 The window told to a requester is the one constant in `lib/legal/backup-window.ts`
 ("within about six weeks" today), not a figure to type here. It is the honest
-figure only while the vault replica's retention is cut from 3 months to 2 weeks
-(**TrueNAS replication retention: pending Joey's decision**; until then it understates
-the vault path, docs/backups.md, section 3a). It holds only while the daily prune on
+figure while the vault replica's retention is the source's 2 weeks (measured
+2026-12-09, docs/backups.md, section 3a). It holds only while the daily prune on
 atlas runs, the weekly whole-server backup keeps its last 2, vault's snapshots expire,
 and no one-off archive made after the account was created is still there (the
 checklist is in section 3a). The four protected archives on vault predate every

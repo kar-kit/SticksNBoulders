@@ -250,30 +250,34 @@ copy that is not on it is a copy nobody has promised anything about.
 (`BACKUP_WINDOW_SHORT`, today "within about six weeks"). The Privacy Policy, the
 Terms and the health switch copy all build their backup sentence from it, and a test
 (`lib/legal/backup-window.test.ts`, `app/marketing-pages.test.tsx`) fails any page that
-hard-codes 30 days or 14 days. **TrueNAS replication retention: pending Joey's
-decision; the user-facing figure changes in one constant when it does.**
+hard-codes 30 days or 14 days. Vault's replica retention is the source's, 2 weeks
+(measured 2026-12-09, below), so the figure holds; if a retention changes, the
+user-facing figure changes in one constant.
 
 | Copy | Where | Kept | Basis |
 | --- | --- | --- | --- |
 | Nightly dumps (`appwrite:backup -- --keep 14`) | forge, `SNB_BACKUP_DIR` (`~/snb-backups`, on forge's root disk) | 14 days | `snb-backup.service`, 03:15 [Fact: `systemctl cat snb-backup.service` on forge, 8 Dec 2026] |
 | Second copy of the dumps | atlas, another virtual disk of the same physical server | 30 days | `/etc/cron.d/snb-offsite-prune` on atlas (section 3) |
-| Weekly whole-server backup (vzdump) of forge | atlas (Proxmox backup job); contains forge's root disk, so it contains the 14 nightly dumps | the last 2, so each copy is gone about 14 days after the next run: up to about day 28 | Sunday 02:30, snapshot mode, keep-last 2 [Fact: set up by Joey's orchestrator on atlas, 8 Dec 2026; not in this repo] |
-| Vault replica of the above | vault replicates `Main/snd-data` and `Main/Server/VM-Backups` to the `MainBackup` pool | **3 months today** (Joey may cut it to 2 weeks) | TrueNAS replication tasks [Fact: reviewer's read of vault, 8 Dec 2026; not checked from this repo]. **TrueNAS replication retention: pending Joey's decision.** |
-| ZFS snapshots of the clip dataset | vault | 2 weeks | vault's snapshot task [Fact: stated by Joey, 8 Dec 2026; not checked from this repo] |
+| Weekly whole-server backup (vzdump) of forge | atlas (Proxmox backup job); contains forge's root disk, so it contains the 14 nightly dumps | the last 2, so each copy is gone about 14 days after the next run: up to about day 28 | Sunday 02:30, snapshot mode, keep-last 2 [Fact: set up by Joey's orchestrator on atlas, 8 Dec 2026; not in this repo]. The job first runs Sunday 2026-12-13 and no weekly forge archive exists before then [Fact: `pvesm list MainBackups --vmid 100` on atlas, Mackey, 2026-12-09] |
+| Vault replica of the above | vault replicates `Main/snd-data` and `Main/Server/VM-Backups` to the `MainBackup` pool | Retention is the source's, 2 weeks (measured 2026-12-09: replication tasks 10 and 12 retention SOURCE, snapshot tasks 13 and 14 2 WEEK, 14 snapshots each) | TrueNAS replication and snapshot tasks [Fact: `midclt call replication.query`, `pool.snapshottask.query`, `zfs list -t snapshot` on vault, Mackey, 2026-12-09; the oldest snapshot was 26 Nov on all four datasets] |
+| ZFS snapshots of the clip dataset | vault | 2 weeks | vault's snapshot tasks 13 and 14 [Fact: measured 2026-12-09, as above] |
 | Protected archives | vault, `/mnt/Main/Server/VM-Backups/dump` | none: see the next paragraph | |
+| Pre-upgrade Appwrite copy | forge, `~/appwrite-backup-pre-1.9.6` (config and volumes) | none set; dated 14 Sep 2026 | [Fact: found by Mackey, 2026-12-09, read-only `find`]. [Inference] It predates every account (the earliest was created 7 October 2026), so it holds no account's data, like the four protected archives. Not on this list before. Give it an end date or delete it once Joey confirms it is no longer needed |
 
 **What that adds up to** [Inference from the rows above]. Erased data can sit in a
 nightly dump until day 14, in a weekly vzdump (which contains those dumps) for up to
 about day 28, and then in whatever the vault replica still holds: the snapshots of
 `Main/Server/VM-Backups` taken in that window, for the replica's retention. With the
-replica at 3 months the real tail is about 3 months and 4 weeks; with it cut to 2
-weeks it is about six weeks (14 days in the dump, up to 28 in the vzdump, and the
-replica's 2 weeks on top). The copy on `Main/snd-data` carries the clip dataset on the
-same terms as its snapshots. **The placeholder in `lib/legal/backup-window.ts` ("within
-about six weeks") is the honest figure only once the replica retention is cut; until
-then it understates the vault path, and Joey has to decide between cutting it and
-changing the constant.** [Unverified] the arithmetic's inputs have not been re-read
-from vault since the reviewer's check.
+replica at 2 weeks the tail is about six weeks (14 days in the dump, up to 28 in the
+vzdump, and the replica's 2 weeks on top). The copy on `Main/snd-data` carries the clip
+dataset on the same terms as its snapshots. **`lib/legal/backup-window.ts` ("within
+about six weeks") is the honest figure** now that the replica retention is the
+source's 2 weeks [Fact: measured 2026-12-09]. [Unverified] until the forge prune
+(oldest dump 29 Nov, 10 days old on 2026-12-09), the atlas 30-day prune ("prune 0" in
+its log) and vault's first snapshot expiry (night of 9 to 10 Dec) have each run once;
+re-check about 2026-12-10 (oldest vault snapshot 27 Nov), 2026-12-13 after 03:00 (a
+`2026_12_13` qemu-100 file in `pvesm list MainBackups --vmid 100`), about 2026-12-14
+(no forge dump dated 29 Nov) and about 2026-12-29 (no atlas dump older than 30 days).
 
 That is true while the nightly prune, the atlas prune, the weekly job's keep-last,
 vault's replication retention and its snapshot expiry all run, and while no one-off
@@ -306,7 +310,7 @@ requester):
 - [ ] The weekly job on atlas keeps 2 (`ssh atlas 'cat /etc/pve/jobs.cfg'`, read-only).
 - [ ] The TrueNAS replication retention for `Main/snd-data` and `Main/Server/VM-Backups`
   matches what `lib/legal/backup-window.ts` says (read-only: the replication tasks in the
-  TrueNAS UI). Pending Joey's decision.
+  TrueNAS UI). Measured 2026-12-09: SOURCE, 2 weeks.
 - [ ] `/etc/cron.d/snb-offsite-prune` is still on atlas (section 3).
 
 ---
