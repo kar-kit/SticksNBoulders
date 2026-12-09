@@ -38,6 +38,7 @@ import { createServerClient } from "../appwrite/server-client";
 import { serverAppwriteConfig } from "../appwrite/env";
 import { dedupeSdkWarnings } from "../appwrite/dedupe-sdk-warning";
 import { schema } from "../appwrite/schema";
+import { listAll } from "../appwrite/schema/list-all";
 import { circleTeamId } from "../appwrite/documents/circle";
 import { libraryTeamMembers } from "../appwrite/documents/library-admin";
 import {
@@ -279,10 +280,12 @@ heading("Resources");
 
 const live: DiscoveredResource[] = [];
 try {
-  const liveTables = await adminDb.listTables({ databaseId: D, queries: [Query.limit(100)] });
-  live.push(...liveTables.tables.map((t) => ({ id: t.$id, kind: "table" as const })));
-  const liveBuckets = await adminStorage.listBuckets({ queries: [Query.limit(100)] });
-  live.push(...liveBuckets.buckets.map((b) => ({ id: b.$id, kind: "bucket" as const })));
+  // Paged to the end rather than capped at 100: a list that silently stops
+  // short would read as "no stale resource", the thing this check looks for.
+  const liveTables = await listAll("tables", (queries) => adminDb.listTables({ databaseId: D, queries }), (r) => r.tables);
+  live.push(...liveTables.map((t) => ({ id: t.$id, kind: "table" as const })));
+  const liveBuckets = await listAll("buckets", (queries) => adminStorage.listBuckets({ queries }), (r) => r.buckets);
+  live.push(...liveBuckets.map((b) => ({ id: b.$id, kind: "bucket" as const })));
 } catch (error) {
   check("the live instance lists its tables and buckets", false, (error as Error).message);
 }
