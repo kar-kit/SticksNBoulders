@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useSyncExternalStore } from "react";
-import { holds, needsRequired } from "@/lib/legal/consent";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { healthStatus, holds, needsRequired } from "@/lib/legal/consent";
 import {
   finishHealthSync,
   healthSyncRecentlyClean,
@@ -12,6 +12,7 @@ import {
   subscribeConsents,
 } from "@/lib/legal/consent-store";
 import { replayParkedHealth } from "@/appwrite/documents/browser-writer";
+import { HealthStep } from "./health-step";
 import { TermsStep } from "./terms-step";
 
 /**
@@ -32,6 +33,13 @@ import { TermsStep } from "./terms-step";
  *   closes this and leaves the person exactly there. Nothing navigates.
  * - Never in front of sign-in, /welcome or the legal pages: none of those are
  *   inside either layout.
+ *
+ * After the required step, an account that has never answered the health
+ * question is offered it on the same screen (the /welcome wording, unticked,
+ * skippable: Skip, or Continue with the box empty, records nothing). Only in
+ * the session in which the terms are being accepted: someone who already holds
+ * current terms is not asked again by this screen, and neither is someone who
+ * withdrew or whose consent is only out of date (Me is their route).
  *
  * A failed read fails open (no screen) and is tried again on the next
  * `online` event or app open. Blocking an athlete's log because the consent
@@ -89,17 +97,26 @@ export default function ConsentGate({ userId }: { userId: string }) {
     })().catch(() => {});
   }, [online, heldNow, healthRowId, userId]);
 
-  const blocking = online && state !== null && needsRequired(state);
-  if (!blocking) return null;
-  return <GateDialog userId={userId} />;
+  // The health step outlives the required one: saving the terms makes
+  // `needsRequired` false, which would close the dialog under the next step.
+  // So whether to offer it is decided while the terms step is up, and held
+  // until it is answered.
+  const [offer, setOffer] = useState<"none" | "pending" | "done">("none");
+  const missing = state !== null && needsRequired(state);
+  if (missing && offer === "none" && healthStatus(state) === "never") setOffer("pending");
+
+  const showing = online && state !== null && (missing || offer === "pending");
+  if (!showing) return null;
+  return <GateDialog userId={userId} step={missing ? "terms" : "health"} onHealthDone={() => setOffer("done")} />;
 }
 
 /**
  * A full-screen native dialog, opened modal so the page behind goes inert and
  * focus stays inside -- the same reasoning as components/ui/dialog.tsx. Escape
- * does not close it: the only ways out are accepting, or going offline.
+ * does not close it: the only ways out are accepting (and, on the optional
+ * health step, skipping it), or going offline.
  */
-function GateDialog({ userId }: { userId: string }) {
+function GateDialog({ userId, step, onHealthDone }: { userId: string; step: "terms" | "health"; onHealthDone: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
@@ -116,16 +133,27 @@ function GateDialog({ userId }: { userId: string }) {
     };
   }, []);
 
+  // The step changes under an open dialog: the button that had focus is gone,
+  // so put focus back on the dialog rather than leave it nowhere.
+  useEffect(() => {
+    if (step === "health") ref.current?.focus();
+  }, [step]);
+
   return (
     <dialog
       ref={ref}
       aria-modal="true"
+      tabIndex={-1}
       onCancel={(event) => event.preventDefault()}
       className="pt-safe-8 fixed inset-0 m-0 hidden h-dvh max-h-none w-screen max-w-none flex-col bg-background px-6 pb-8 text-foreground open:flex backdrop:bg-background"
     >
       {/* Accepting writes the rows and updates the store, which re-renders the
           gate above without this screen. */}
-      <TermsStep userId={userId} source="reconsent" onAccepted={() => {}} />
+      {step === "terms" ? (
+        <TermsStep userId={userId} source="reconsent" onAccepted={() => {}} />
+      ) : (
+        <HealthStep userId={userId} source="reconsent" onDone={onHealthDone} />
+      )}
     </dialog>
   );
 }
