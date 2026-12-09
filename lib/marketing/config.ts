@@ -8,14 +8,10 @@
  */
 import { HEALTH_CONSENT_VERSION, PRIVACY_VERSION, TERMS_VERSION } from "@/lib/legal/versions";
 
-export const FOUNDING_PRICE = 29;
-export const LIST_PRICE = 39;
-export const ATHLETE_CAP = 30;
-
 /**
- * Said next to every price. Joey is a sole trader and is not VAT registered, so
+ * Said next to the pricing wording. Joey is a sole trader and is not VAT registered, so
  * the price is the price. If registration happens, change this one sentence and
- * the prices around it together.
+ * the wording around it together.
  */
 export const VAT_NOTE = "No VAT is added: I am not VAT registered.";
 

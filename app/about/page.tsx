@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { publicSiteOn } from "@/lib/marketing/flag";
-import { COACH, FOUNDER, FOUNDING_PRICE, VAT_NOTE } from "@/lib/marketing/config";
+import { COACH, FOUNDER, VAT_NOTE } from "@/lib/marketing/config";
 import { pageMetadata, publicViewport } from "@/lib/marketing/seo";
 import { Caption, Photo, Point, Section, Testimonial } from "@/components/marketing/blocks";
 import { BriefList, InfographicStyles, PrincipleCards, RoleDiagram, StatusBoard } from "@/components/marketing/infographics";
@@ -162,7 +162,7 @@ export default function AboutPage() {
           />
         }
         title="Want to be one of the first coaches in?"
-        lead={`Leave your email and we will tell you when founding places open. Your price stays at £${FOUNDING_PRICE} for as long as you stay subscribed. ${VAT_NOTE}`}
+        lead={`Leave your email and we will tell you when founding places open. We will tell you the price in writing before the first charge, and you can leave before then at no cost. ${VAT_NOTE}`}
       >
         <RequestAccessForm source="about" className="mt-8 max-w-xl" />
       </JoinBlock>

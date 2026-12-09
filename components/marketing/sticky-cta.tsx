@@ -2,7 +2,6 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { FOUNDING_PRICE } from "@/lib/marketing/config";
 
 /**
  * The phone's thumb-reach sign-up. Phones are where the page is read first and
@@ -38,7 +37,7 @@ export function StickyCta() {
         className="flex h-12 items-center justify-center gap-3 rounded-control bg-accent-fill text-action font-bold text-on-accent"
       >
         Request access
-        <span className="font-mono text-meta font-medium opacity-80">£{FOUNDING_PRICE}/mo founding price</span>
+        <span className="font-mono text-meta font-medium opacity-80">founding places</span>
       </Link>
     </div>
   );

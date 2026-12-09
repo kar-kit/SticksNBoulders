@@ -1,6 +1,6 @@
 import Image from "next/image";
 import type { CSSProperties } from "react";
-import { COACH, FOUNDER, FOUNDING_PRICE, REVIEWED, REVIEWED_AS_OF, VAT_NOTE } from "@/lib/marketing/config";
+import { COACH, FOUNDER, REVIEWED, REVIEWED_AS_OF, VAT_NOTE } from "@/lib/marketing/config";
 import { FOCUS } from "./blocks";
 import { ClipRamp } from "./clip-ramp";
 import { RequestAccessForm } from "./request-access-form";
@@ -112,7 +112,7 @@ export function Hero() {
 
           <dl className="hero-rise m-0 mt-6 grid max-w-xl grid-cols-3 gap-4" style={rise(640)}>
             {[
-              [`£${FOUNDING_PRICE}`, "a month for as long as you stay subscribed"],
+              ["One price", "per coach, set out in writing before the first charge"],
               ["Free", "for every athlete"],
               ["Offline", "logging in the gym"],
             ].map(([figure, label]) => (

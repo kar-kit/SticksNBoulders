@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { publicSiteOn } from "@/lib/marketing/flag";
 import Link from "next/link";
-import { ATHLETE_CAP, FOUNDING_PRICE, VAT_NOTE } from "@/lib/marketing/config";
+import { VAT_NOTE } from "@/lib/marketing/config";
 import { FAQS } from "@/lib/marketing/faq";
 import { pageMetadata, publicViewport } from "@/lib/marketing/seo";
 import { FaqJsonLd, FaqList, FOCUS, INCLUDED, PricingCards, Section } from "@/components/marketing/blocks";
@@ -10,7 +10,7 @@ import { RequestAccessForm } from "@/components/marketing/request-access-form";
 
 export const metadata = pageMetadata({
   title: "Pricing",
-  description: `One flat price per powerlifting coach: £${FOUNDING_PRICE} a month for founding coaches, held for as long as they stay subscribed, with athletes free. What is included and what is not built yet.`,
+  description: "One flat price per powerlifting coach, with athletes free. What is included and what is not built yet.",
   path: "/pricing",
 });
 
@@ -29,16 +29,15 @@ export default function PricingPage() {
     <PageShell>
       <PageHero eyebrow="Pricing" title="One price per coach. Athletes never pay.">
         <p className="m-0">
-          No per-athlete arithmetic, no add-ons, no tiers to decode. You pay for the coach seat and up to {ATHLETE_CAP}{" "}
+          No per-athlete arithmetic, no add-ons, no tiers to decode. You pay for the coach seat and your
           athletes ride along free.
         </p>
       </PageHero>
 
-      <Section title="Two prices, one product.">
+      <Section title="One price, one product.">
         <PricingCards />
         <p className="m-0 mt-6 max-w-3xl text-body text-muted">
-          Founding places are for the first coaches in. If you join as one, your price stays at £{FOUNDING_PRICE} for as
-          long as you stay subscribed.
+          Founding places are for the first coaches in. Join the list and we will tell you when they open.
         </p>
       </Section>
 
@@ -67,12 +66,11 @@ export default function PricingPage() {
       <Section eyebrow="Billing" title="Nobody is charged yet." tone="raised">
         <div className="mt-8 flex max-w-2xl flex-col gap-4 text-body text-muted">
           <p className="m-0">
-            Billing is not switched on. When it is, founding coaches pay £{FOUNDING_PRICE} a month and we will tell you the
-            date, in writing, before the first charge. {VAT_NOTE} You can leave before then at no cost.
+            Billing is not switched on. When it is, we will tell you the date and the price, in writing, before the first
+            charge. {VAT_NOTE} You can leave before then at no cost.
           </p>
           <p className="m-0">
-            The {ATHLETE_CAP}-athlete figure is the size of squad the price is set for. If you coach more, talk to us
-            before you join. The{" "}
+            The{" "}
             <Link href="/terms" className={`text-accent-fill underline underline-offset-2 ${FOCUS}`}>
               Terms of Service
             </Link>{" "}
@@ -87,7 +85,7 @@ export default function PricingPage() {
 
       <JoinBlock
         title="Founding places are for the first coaches in."
-        lead={`Leave your email and we will tell you when they open. Your price stays at £${FOUNDING_PRICE} for as long as you stay subscribed.`}
+        lead={`Leave your email and we will tell you when they open. We will tell you the price in writing before the first charge, and you can leave before then at no cost.`}
       >
         <RequestAccessForm source="pricing" className="mt-8 max-w-xl" />
       </JoinBlock>
