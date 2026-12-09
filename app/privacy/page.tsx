@@ -188,9 +188,10 @@ const SECTIONS: LegalSection[] = [
             and notifications. Basis: contract.
           </LI>
           <LI>
-            <Strong>To tell you when founding places open.</Strong> We use a waiting-list address for that one message, and to
-            answer you if you write. Basis: your consent, which the sign-up itself gives. You can withdraw it at any time by
-            emailing us.
+            <Strong>To confirm your request and tell you when founding places open.</Strong> We email you once straight away
+            to confirm we have it, and once more when founding places open. We use the address for nothing else, and we will
+            reply if you write to us. Basis: your consent, which asking for access gives. You can withdraw it at any time by
+            replying to any email we send you about this, or by emailing {mail}, and we will delete your request.
           </LI>
           <LI>
             <Strong>To keep the service secure and working</Strong>: rate limits, checks that reject forged or malformed data,

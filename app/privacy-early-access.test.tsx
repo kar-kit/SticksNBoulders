@@ -52,4 +52,11 @@ describe("the privacy page describes the early-access sign-up form as built (Mac
     expect(text).not.toMatch(/\[(contact address|Resend|The copy in our mailbox|TODO|TBC)/i);
     expect(text).not.toMatch(/\{|\}|undefined|\bTODO\b/);
   });
+
+  it("why: two emails only, consent as the basis, withdrawal by replying to any email we send about it", () => {
+    const text = privacyText();
+    expect(text).toMatch(/To confirm your request and tell you when founding places open\. We email you once straight away to confirm we have it, and once more when founding places open\. We use the address for nothing else, and we will reply if you write to us\. Basis: your consent, which asking for access gives\./);
+    expect(text).toMatch(/by replying to any email we send you about this, or by emailing \S+@\S+, and we will delete your request/);
+    expect(text).not.toMatch(/replying to either email|that one message/);
+  });
 });
