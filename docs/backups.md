@@ -367,8 +367,10 @@ nothing to change. Draining the executions first lowers the odds of a mismatch; 
 row and per file, and [Inference] the Functions worker can run behind the restore. [Inference] The
 Function reads `HEALTH_CONSENT_GATE` from its variables when an execution *runs*, not when it was
 queued, so an execution still waiting when you flip the variable would run with the gate on and
-judge a restored row (round-4 N4). Whether it does is [Unverified] (it depends on how 1.9.6 hands
-variables to a warm runtime). The drain checks below lean on that and on an execution-list filter
+judge a restored row (round-4 N4). [Fact: W2 live test, 2026-12-09] A variable change reaches a
+Function only after a NEW deployment (`POST deployments/duplicate`, or `npm run appwrite:functions`,
+which creates one); a warm runtime keeps the old environment. So after every flip below, confirm
+that a fresh execution reads the new value before relying on it. The drain checks below lean on that and on an execution-list filter
 that is also [Unverified], so neither can be the thing that says it is safe. The backstop is the pair
 under "Verify nothing was judged", and it needs both halves: the count comparison catches an
 execution that DELETED something (a count is a count whatever the runtime did), and the `health:sync`

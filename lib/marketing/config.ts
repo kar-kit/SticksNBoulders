@@ -102,10 +102,10 @@ export const LEGAL = {
   entityName: "Joey Pang, a sole trader trading as Sticks N Boulders" as string | null,
   /**
    * Postal address for notices (Joey, 2026-12-09: the relay address). No
-   * postcode yet: Joey gave the street only. [SME to confirm] that the ICO and
+   * postcode or city yet: Joey gave the street and area only. [SME to confirm] that the ICO and
    * a notices address may be a relay address.
    */
-  address: "71-75 Shelton Street, Covent Garden, London" as string | null,
+  address: "71-75 Shelton Street, Covent Garden" as string | null,
   /**
    * ICO registration number, if a data protection fee is payable. "pending"
    * until the number arrives (Joey, 2026-12-09: application started); the
