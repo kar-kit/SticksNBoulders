@@ -274,7 +274,12 @@ const SECTIONS: LegalSection[] = [
             traffic in transit.
           </LI>
           <LI>
-            <Strong>Resend</Strong> sends account emails, such as password resets.
+            <Strong>Resend</Strong> sends account emails, such as password resets, and the two waiting-list emails described
+            above. When you ask for access, your email address and the text of those emails go to Resend so it can deliver
+            them. Resend keeps its own record of what it sent, for its own stated period. We also email ourselves a copy of
+            each request (the address, how many athletes you coach, the form and the time) so we know someone asked; Resend
+            delivers that copy too, and it sits in our mailbox.{" "}
+            <Gap>where Resend processes this data, the route that protects it when it leaves the UK, and how long Resend keeps its record of sends</Gap>
           </LI>
           <LI>
             {/* docs/push-notifications.md: coaches only; name, up to 140 characters of a reply, or the dates of days marked as not training (never the note). */}
