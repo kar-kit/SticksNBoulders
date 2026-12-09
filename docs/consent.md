@@ -72,11 +72,11 @@ A reload halfway reads what is recorded and does not ask for it again.
 
 ## Turning it on (runbook)
 
-With the health gate (B1) the order in `docs/health-consent-gate.md` applies instead; the steps below turn on the consent screens alone.
+With the health gate (B1) the order in `docs/health-consent-gate.md` applies instead; the steps below turn on the consent screens alone. That order includes a legal-pages step (5a) that the steps below also need: do not skip it.
 
 1. `npm run appwrite:setup -- --dry-run`, then `npm run appwrite:setup` (adds v28; additive, rewrites nothing).
 2. `npm run appwrite:audit` and `npm run appwrite:probe`. Both now cover `consents`.
-3. The legal pages must answer at `/terms` and `/privacy` (another branch).
+3. The legal pages must answer at `/terms` and `/privacy` before step 5: set `NEXT_PUBLIC_LEGAL_PAGES=on` on the Vercel project, redeploy, and check both return 200 on the production URL (they show the draft banner while `LEGAL_REVIEWED` is false). Without it the consent screen links to two 404s (`docs/health-consent-gate.md`, step 5a).
 4. Build with `NEXT_PUBLIC_CONSENT_FLOW=on`, then `E2E_BASE_URL=... npm run e2e:consent`.
 5. Set `NEXT_PUBLIC_CONSENT_FLOW=on` on the Vercel project and redeploy.
 
