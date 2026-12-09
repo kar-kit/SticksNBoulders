@@ -33,6 +33,17 @@ const rowsOf = (page: unknown): Row[] =>
 
 const isMissing = (error: unknown) => (error as { code?: unknown } | null)?.code === 404;
 
+/**
+ * A list cursor naming a document or file that is not there. Appwrite 1.9.6
+ * answers a 400 of type `general_cursor_not_found` (live, files and rows, empty
+ * bucket or not), not a 404; a missing bucket is a 404 `storage_bucket_not_found`
+ * and a missing file by id is a 404 `storage_file_not_found`.
+ */
+const isCursorNotFound = (error: unknown) => {
+  const { code, type } = (error ?? {}) as { code?: unknown; type?: unknown };
+  return code === 400 && type === "general_cursor_not_found";
+};
+
 export function adminHealthSyncStore(
   client: Client,
   config: { databaseId: string },
@@ -99,11 +110,15 @@ export function adminHealthSyncStore(
         try {
           files = (await storage.listFiles({ bucketId, queries })).files as Array<{ $id: string; $permissions?: string[]; $updatedAt?: string }>;
         } catch (error) {
+          // The answer a 1.9.6 server gives for a cursor file that is gone. Only
+          // a list that sent a cursor can mean it; without one it is not ours.
+          if (cursor !== null && isCursorNotFound(error)) throw new FileCursorNotFound(bucketId, cursor);
           if (!isMissing(error)) throw error;
-          // A 404 is two different answers. Without a cursor it is a bucket the
-          // instance does not have: no files. With one it may be the cursor (a
-          // file deleted since it was written), and that must never read as an
-          // empty, finished bucket: ask whether the bucket answers at all.
+          // A 404 is two different answers (an older server, or a bucket that is
+          // not there). Without a cursor it is a bucket the instance does not
+          // have: no files. With one it may be the cursor (a file deleted since
+          // it was written), and that must never read as an empty, finished
+          // bucket: ask whether the bucket answers at all.
           if (cursor === null) return out;
           const bucketThere = await storage.listFiles({ bucketId, queries: [Query.limit(1)] }).then(
             () => true,
