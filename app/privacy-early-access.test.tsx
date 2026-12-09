@@ -4,6 +4,7 @@ import { cleanup } from "@testing-library/react";
 
 vi.stubEnv("NEXT_PUBLIC_PUBLIC_SITE", "on");
 
+import { CONTACT_EMAIL } from "@/lib/marketing/config";
 import PrivacyPage from "./privacy/page";
 
 afterEach(cleanup);
@@ -63,7 +64,8 @@ describe("the privacy page describes the early-access sign-up form as built (Mac
   it("processors: Google is named for hosting the mailbox that holds our copy of each request, sharing the page's existing Google and transfer wording, and the address itself is nowhere on the page for it", () => {
     const text = privacyText();
     expect(text).toMatch(/Google \(sign-in with Google, and Gmail, which hosts the mailbox that holds our copy of each waiting-list request\), and the browser push services of Google, Apple, Mozilla and Microsoft/);
-    expect(text).not.toMatch(/gmail\.com/i);
+    // The public contact address is itself a Gmail address; any other Gmail address (the notification mailbox) must not appear.
+    expect(text.match(/@gmail\.com/gi)?.length ?? 0).toBe(text.split(CONTACT_EMAIL).length - 1);
     expect(text).not.toMatch(/with our email provider/);
   });
 });
