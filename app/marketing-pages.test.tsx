@@ -140,6 +140,14 @@ describe("the legal pages", () => {
     expect(text).toMatch(/shown to your linked coach/);
   });
 
+  it("says the AI coding tool can reach live data through the admin key, and claims no standing database connection (round 7, Joey 2026-12-09: .vscode/mcp.json removed)", () => {
+    const { container } = render(PAGES.privacy());
+    const text = (container.textContent ?? "").replace(/\s+/g, " ");
+    expect(text).toMatch(/Claude Code from Anthropic, under an Enterprise plan with training on our data switched off/);
+    expect(text).toMatch(/including live data it can reach through the admin key\. Each use of the admin key is logged\./);
+    expect(text).not.toMatch(/database connection/i);
+  });
+
   it("describe the health hold as built: hidden from the coach, held 90 days after a withdrawal only, in backups and the export, notes on not-training days and replies covered, the days marked as not training not", () => {
     const { container } = render(PAGES.privacy());
     const text = (container.textContent ?? "").replace(/\s+/g, " ");
