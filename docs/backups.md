@@ -362,15 +362,19 @@ Function's `HEALTH_CONSENT_GATE` variable is `on`, or cannot be read, unless
 `SNB_RESTORE_WITH_GATE_ON=yes` is set in the shell (`appwrite/backup/restore-gate.ts`; the plan
 prints the gate's state and writes nothing either way).
 
-**The gate goes back on only after the executions have drained, not just after the sync.** A bulk
-restore queues one execution per row and per file, and [Inference] the Functions worker can run
-behind the restore. [Inference] The Function reads `HEALTH_CONSENT_GATE` from its variables when an
-execution *runs*, not when it was queued, so an execution still waiting when you flip the variable
-would run with the gate on and judge a restored row (round-4 N4). Whether it does is [Unverified]
-(it depends on how 1.9.6 hands variables to a warm runtime), and the safe course does not depend on
-it: wait for the queue to empty first.
+**The gate goes back on only after the row and file counts match the dump. Draining the executions
+first lowers the odds of a mismatch; it is not the check.** A bulk restore queues one execution per
+row and per file, and [Inference] the Functions worker can run behind the restore. [Inference] The
+Function reads `HEALTH_CONSENT_GATE` from its variables when an execution *runs*, not when it was
+queued, so an execution still waiting when you flip the variable would run with the gate on and
+judge a restored row (round-4 N4). Whether it does is [Unverified] (it depends on how 1.9.6 hands
+variables to a warm runtime). The drain checks below lean on that and on an execution-list filter
+that is also [Unverified], so neither can be the thing that says it is safe. The primary backstop is
+the row-count comparison under "Verify nothing was judged": a row the Function judged is a missing
+row, and a count is a count whatever the runtime did. Do the drain first, then the comparison, and
+trust the comparison.
 
-1. In the Appwrite Console, Functions, validate-row, Executions: filter by status. There must be
+1. Drain, as a precaution. In the Appwrite Console, Functions, validate-row, Executions: filter by status. There must be
    no `waiting` and no `processing` execution. Or ask the API for them (the same key the scripts
    use, taken from the environment; nothing is printed):
    `curl -s -G "$NEXT_PUBLIC_APPWRITE_ENDPOINT/functions/validate-row/executions" -H "X-Appwrite-Project: $NEXT_PUBLIC_APPWRITE_PROJECT_ID" -H "X-Appwrite-Key: $APPWRITE_API_KEY" --data-urlencode 'queries[]={"method":"equal","attribute":"status","values":["waiting","processing"]}' --data-urlencode 'queries[]={"method":"limit","values":[1]}'`
@@ -380,12 +384,13 @@ it: wait for the queue to empty first.
    the restore caused) must stop growing. Read it twice a minute apart; two equal readings with
    step 1 at `0` is drained. [Unverified] on a restore of this size: nothing here has been run
    against an instance.
-3. Only then run the sync and the verification below, and turn the gate on.
+3. Only then run the sync and the verification below, and turn the gate on once the counts match.
+   A drain that reads clean never replaces the count comparison.
 
-**Verify nothing was judged.** Before the gate goes on, and again a few minutes after:
-`npm run health:sync` (the dry run) must report nothing to change for athletes who hold the
-consent, and the live row counts must equal the dump's, because a gate-on execution that ran late
-shows up as a missing row. For the tables the gate can delete from:
+**Verify nothing was judged (the primary backstop).** Before the gate goes on, and again a few
+minutes after: the live row counts must equal the dump's, because a gate-on execution that ran late
+shows up as a missing row, and `npm run health:sync` (the dry run) must report nothing to change for
+athletes who hold the consent. For the tables the gate can delete from:
 
 ```bash
 for t in bodyweight_entries set_comments health_holds; do
@@ -415,9 +420,9 @@ So:
 ```bash
 HEALTH_CONSENT_GATE=off npm run appwrite:functions     # before the restore: the gate does nothing
 npm run appwrite:restore -- .appwrite-backup/<timestamp> --yes
-# wait for the validate-row executions to drain (above), then:
+# wait for the validate-row executions to drain (above, a precaution), then:
 npm run health:sync -- --yes                           # hides what must be hidden (below)
-# verify the row and file counts against the dump (above)
+# verify the row and file counts against the dump (above): this is the check
 HEALTH_CONSENT_GATE=on npm run appwrite:functions      # only after the sync AND the drain
 ```
 
