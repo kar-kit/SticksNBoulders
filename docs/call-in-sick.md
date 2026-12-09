@@ -13,7 +13,7 @@ acknowledge. Those are open questions (last section), not omissions.
 | Who | What they get |
 |---|---|
 | The athlete | On Today, a 44px row **Call in sick** (absent without a coach, like My program). It opens a bottom sheet: **From** and **Through** (today, today), an optional note of up to 200 characters, one big **Call in sick** button. Once sick, a card says "Off sick until Sunday 29 Nov", shows the note, says "Your coach knows. Nothing in your program has moved." and offers **I'm better**. A call-in still to come shows with **Cancel**. The row becomes **Add days**. |
-| Every linked coach | The **Roster** marks the athlete **Sick** beside their name and lists them under an **Off sick** heading (dates and note) below Needs you; the **Athlete View** shows the same under the header. A web push through `notify`: "Joey called in sick", "Fri 27 Nov to Sat 28 Nov". |
+| Every linked coach | The **Roster** marks the athlete **Not training** beside their name (a neutral label, Joey 2026-12-09) and lists them under a **Not training** heading (dates and note) below Needs you; the **Athlete View** shows the same under the header. A web push through `notify`: "Joey is not training", "Fri 27 Nov to Sat 28 Nov". |
 | An unlinked coach, a stranger | Nothing. Appwrite refuses the read; see Permissions. |
 
 Where on the phone: Today, in the row stack between Coach feedback and the
@@ -132,15 +132,15 @@ both spellings. `classifyEvent` skips an update (ending it), a delete, a forged
 row and an invalid range; `recipientsFor` is unchanged, so only coaches on an
 **active** link to that athlete are told, never the athlete.
 
-- **Message**: tag `sick:<athleteId>`, key the call-in's id. Title "Joey called
-  in sick"; body the dates ("Fri 27 Nov to Sat 28 Nov"). A tap opens the
-  Athlete View; several collapse to "Joey called in sick 3 times" and open the
+- **Message**: tag `sick:<athleteId>`, key the call-in's id. Title "Joey is not
+  training"; body the dates ("Fri 27 Nov to Sat 28 Nov"). A tap opens the
+  Athlete View; several collapse to "Joey marked 3 periods as not training" and open the
   Roster. Same collapse, same quiet replace for the same call-in firing under
   both event spellings.
 - **The note is not in the push.** It is health information and a lock screen
   shows it to whoever holds the phone. [SME to confirm] with Ruairi, and with
-  GDPR in mind (Jan 2027): whether the athlete's name next to "called in sick"
-  on a lock screen is acceptable either.
+  GDPR in mind (Jan 2027): whether the athlete's name next to "is not training"
+  on a lock screen is acceptable either (the label is neutral since 2026-12-09).
 - **No switch of its own.** A coach who muted clips and replies still hears an
   athlete is ill; every device that is on gets it. [Inference] A third switch is
   one optional column `push_subscriptions.notify_sick` (default true) plus the
