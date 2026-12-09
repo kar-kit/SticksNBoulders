@@ -29,6 +29,7 @@ import { fetchCommentsForSets } from "@/lib/review/comment-store";
 import { exerciseInUse } from "@/lib/exercises/usage-store";
 import { sessionHasSets } from "@/lib/logging/history-store";
 import { deleteClipIfUnused } from "@/lib/video/clip-cleanup";
+import { isHealthConsentRequired } from "@/lib/legal/health-gate-error";
 import type { QueuedOp } from "./queue";
 
 /**
@@ -137,7 +138,7 @@ export async function runOp(actor: Actor, op: QueuedOp): Promise<void> {
     }
     case "set.update": {
       const setId = asString(p.setId);
-      await updateSet(browserWriteDeps(() => setId), actor, {
+      await updateSet(browserWriteDeps(() => setId, undefined, actor.userId), actor, {
         rowId: setId,
         loadKg: asNumber(p.loadKg),
         reps: asNumber(p.reps),
@@ -186,7 +187,7 @@ export async function runOp(actor: Actor, op: QueuedOp): Promise<void> {
       const sessionId = asString(p.sessionId);
       // Each field only when the op carries it: a rename must not clear the
       // notes, and a totals refresh must not clear the name.
-      await updateSession(browserWriteDeps(() => sessionId), actor, {
+      await updateSession(browserWriteDeps(() => sessionId, undefined, actor.userId), actor, {
         sessionId,
         ...("name" in p && { name: typeof p.name === "string" ? p.name : null }),
         ...("notes" in p && { notes: typeof p.notes === "string" ? p.notes : null }),
@@ -264,7 +265,9 @@ export async function runOp(actor: Actor, op: QueuedOp): Promise<void> {
       const sickId = asString(p.sickId);
       const problem = sickRangeProblem(startsOn, endsOn) ?? (sickId ? null : "a call-in needs an id");
       if (problem) throw unwritable(problem);
-      await callInSick(browserWriteDeps(() => sickId), actor, {
+      // B1: with the consent not held the call-in goes through and its note
+      // is left out (the sick day's note is health text, the call-in is not).
+      await callInSick(browserWriteDeps(() => sickId, undefined, actor.userId), actor, {
         sickId,
         startsOn,
         endsOn,
@@ -300,12 +303,21 @@ export async function runOp(actor: Actor, op: QueuedOp): Promise<void> {
       const videoPosterId =
         videoFileId !== null && p.videoPosterId === posterIdFor(videoFileId) ? posterIdFor(videoFileId) : null;
       try {
-        await attachVideo(browserWriteDeps(() => ""), actor, {
+        await attachVideo(browserWriteDeps(() => "", undefined, actor.userId), actor, {
           rowId: asString(p.setId),
           videoFileId,
           videoPosterId,
         });
       } catch (error) {
+        // B1: consent was withdrawn between the upload finishing and this
+        // write running (queued offline, say). The clip never reached a set,
+        // so it is not stored: the op is done, and the file is removed rather
+        // than left where a coach could list the bucket. A 400 would keep the
+        // op as evidence forever, which helps nobody here.
+        if (isHealthConsentRequired(error) && videoFileId) {
+          await deleteClipIfUnused(asString(p.setId), videoFileId).catch(() => {});
+          return;
+        }
         // The set was deleted while its clip was still uploading. There is
         // nothing to attach to, and a permanent failure here would tell the
         // athlete a set did not reach their coach when they removed it on

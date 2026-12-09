@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { legalPagesOn } from "@/lib/marketing/flag";
 import Link from "next/link";
 import { COACH_CAN_SET, COACH_SEES } from "@/lib/coach/link";
+import { BACKUP_WINDOW_LONG, BACKUP_WINDOW_SHORT } from "@/lib/legal/backup-window";
 import { CONTACT_EMAIL, LEGAL, LEGAL_REVIEWED, SITE_NAME } from "@/lib/marketing/config";
 import { pageMetadata, publicViewport } from "@/lib/marketing/seo";
 import { Gap, LegalPage, LI, P, Strong, UL, type LegalSection } from "@/components/marketing/legal";
@@ -30,12 +31,53 @@ export const viewport = publicViewport;
  * months, audit logs as they are. None of the three deletions is built, so
  * each carries a Gap until it is.
  *
- * 2026-11-29: council fixes. Backups are 14 days on the server and 30 days
- * offsite (docs/backups.md sections 2 and 3, docs/dsar-runbook.md section 4).
+ * 2026-11-29: council fixes. The backup window is stated once, in
+ * lib/legal/backup-window.ts (docs/backups.md sections 2, 3 and 3a,
+ * docs/dsar-runbook.md section 4). Never call that copy offsite: see
+ * 2026-12-03 below.
  * What survives erasure is the list in docs/dsar-runbook.md section 3. AI
  * coding assistants do run operator tasks on production, and every use of
  * the admin key is logged by ~/personal/snb-ops/with-snb-env.sh since
  * 2026-11-28, so the old "no standing AI-tool access" line is gone.
+ *
+ * 2026-12-03: B1, the health-consent gate (docs/health-consent-gate.md). The
+ * health paragraphs no longer say withdrawal only records the withdrawal: it
+ * now hides bodyweight, notes and video from the coach and holds them, for 90
+ * days (Joey, 2026-12-03), then deletes them. The backup sentence no longer
+ * says "second machine in Joey's home": the second copy is on another virtual
+ * disk of the same physical server (atlas, which also runs the Appwrite VM),
+ * and it no longer contradicts the Security section's "no promise of a backup".
+ * Sick-day notes and clip comments are NOT gated and the policy says so; that
+ * is Joey's open decision, so the wording states what happens today and
+ * promises nothing about the future. The version moves to 2026-12-03
+ * (PRIVACY_VERSION, HEALTH_CONSENT_VERSION): nobody holds a live consent yet.
+ *
+ * 2026-12-08: B1 round 2 (Joey's decisions of 8 Dec 2026). Sick-day notes and
+ * your replies on a clip are now covered by the health agreement, like notes;
+ * the call-in itself (that you called in sick, and the dates) and a coach's own
+ * comments are not. Only a withdrawal starts the 90 days: someone who never
+ * agreed, or whose agreement is to older wording, has nothing auto-deleted;
+ * their health data stays hidden from the coach. The backup paragraph takes its
+ * window from lib/legal/backup-window.ts and says "backups of your account";
+ * the four protected whole-server archives (January 2025, May 2025, 20 and 25
+ * September 2026) predate every account and are not backups of anyone's
+ * account (docs/backups.md). The version moved to 2026-12-08, and to 2026-12-09 (db6ae98) after the later wording changes.
+ *
+ * [SME to confirm] the health wording as a whole: that explicit consent is the
+ * right basis for bodyweight, notes and video; that holding withdrawn data for
+ * 90 days (rather than deleting it at once) has a lawful basis once consent is
+ * withdrawn, and what that basis is; that "held, readable only by you" is a
+ * fair description for a service whose operator can reach all data; and that
+ * the backup tail after deletion (lib/legal/backup-window.ts) is acceptable.
+ *
+ * 2026-12-09 (W5, Joey's words to Manager 2): the Art 13 facts Joey confirmed
+ * are in. Postal address is LEGAL.address (relay address, with postcode),
+ * ICO is "registration pending" (LEGAL.icoNumber = "pending"), the Appwrite
+ * server is in the UK. The wording versions did not move: copy-only change.
+ * Still Gaps, on purpose: the Appwrite Cloud region, and the transfer
+ * mechanism for each US provider (see the processors section). Do NOT write
+ * "no US provider": Vercel, Google, Apple, Cloudflare, Resend and the browser
+ * push services are US companies.
  */
 
 const mail = (
@@ -82,11 +124,12 @@ const SECTIONS: LegalSection[] = [
           </LI>
           <LI>
             {/* Apple: lib/auth/session.ts maps `apple: OAuthProvider.Apple`, shown only when
-                NEXT_PUBLIC_APPWRITE_APPLE_ENABLED is set (CLAUDE.md). */}
+                NEXT_PUBLIC_APPLE_SIGNIN is "on" (.env.example). Not switched on at launch: Joey's words of
+                2026-12-09 as read by Manager 3 [Inference], planned for the later public release. Update this
+                text and the processors list before it is. */}
             <Strong>Account.</Strong> Your name, email address and password (stored scrambled, so we never see it). If you
-            sign in with Google or Apple we receive your name and email (Apple may give us a private relay address instead).
-            Our database records the IP address, browser and device of each sign-in session.{" "}
-            <Gap>Joey to confirm Sign in with Apple is switched on for the live service</Gap>
+            sign in with Google we receive your name and email. Sign in with Apple is not switched on yet; we will update this
+            policy before it is. Our database records the IP address, browser and device of each sign-in session.
           </LI>
           <LI>
             <Strong>Profile.</Strong> A display name, your sex (used to work out DOTS and shown to your linked coach), your
@@ -94,7 +137,7 @@ const SECTIONS: LegalSection[] = [
           </LI>
           <LI>
             <Strong>Training.</Strong> Sessions and sets with load, reps, RPE and flags, notes you write, estimated and
-            recorded maxes, custom exercises, bodyweight entries, and days you call in sick, with an optional note.
+            recorded maxes, custom exercises, bodyweight entries, and days you mark as not training, with an optional note.
           </LI>
           <LI>
             <Strong>Video.</Strong> Clips you attach to a set. They show whoever is in the shot and can include your voice.
@@ -120,7 +163,14 @@ const SECTIONS: LegalSection[] = [
         <P>
           <Strong>Health information.</Strong> Bodyweight, sex and training load are information about your body. Notes,
           comments and video can reveal injury, illness or pain if you choose to write or show it. We show all of this only to
-          the people listed in section 4 and never use it for advertising. <Gap>Solicitor to confirm whether any of it is special category health data</Gap>
+          the people listed in section 4 and never use it for advertising.
+        </P>
+        <P>
+          We treat your bodyweight, your notes on sets, sessions and days you mark as not training, your replies on clips, and your video as
+          health information. You can only use them once you have agreed to that separately, and you can take your
+          agreement back at any time on Me, under Privacy. The fact that you marked days as not training, with their dates, and your
+          coach&apos;s own comments are not covered by that agreement: they carry on reaching you and your coach after you
+          take it back.
         </P>
       </>
     ),
@@ -148,8 +198,10 @@ const SECTIONS: LegalSection[] = [
             <Strong>To answer your messages.</Strong> Basis: legitimate interest, or contract if you are a customer.
           </LI>
           <LI>
-            <Strong>Health information you choose to record.</Strong> Basis: your explicit consent.{" "}
-            <Gap>the consent screens are built but not yet switched on, and withdrawing health consent currently only records the withdrawal: the app does not yet stop using the data. A solicitor should say what is needed, and Joey decides before other coaches join</Gap>
+            <Strong>Health information you choose to record</Strong>: your bodyweight, notes (including notes on days you mark as not training), replies
+            on clips and video. Basis: your explicit consent, which is separate from the Terms and optional. If you take it
+            back, your coach stops seeing that information, you cannot add more, and what is already stored is held and
+            then deleted, as set out under How long we keep it.
           </LI>
         </UL>
         <P>
@@ -171,7 +223,7 @@ const SECTIONS: LegalSection[] = [
           <LI>
             <Strong>Your coach</Strong>, once you have entered their invite code and confirmed. They can see {COACH_SEES}, and
             the replies and reactions you leave on their comments. They can also {COACH_CAN_SET}. The confirmation screen
-            shows you the same list before you link.{" "}
+            shows you the same list before you link. If you turn health information off, your bodyweight, notes (including notes on days you mark as not training), replies on clips and videos stop being shown to them; that you marked days as not training, and their own comments, do not.{" "}
             {/* appwrite/documents/policy.ts stamps custom exercises for the coach's circle, but
                 docs/permission-audit.md does not check that read, so COACH_SEES does not claim it yet. */}
             <Gap>whether your coach can also see your custom exercises</Gap>
@@ -183,9 +235,10 @@ const SECTIONS: LegalSection[] = [
           <LI>
             {/* The admin-key log: ~/personal/snb-ops/with-snb-env.sh writes admin-access.log, since 2026-11-28. */}
             <Strong>The people who run the service.</Strong> The operator can reach all data in order to run, secure and
-            support it. I use AI coding tools to develop and maintain the service, and while they work they can see the data
-            they are working on. Each use of the admin key is logged.{" "}
-            <Gap>the AI provider&apos;s name and terms (Joey to confirm), and a solicitor to say whether it is a processor</Gap>
+            support it. No feature of the service uses AI. I use an AI coding tool, Claude Code from Anthropic, under an Enterprise plan with training on our
+            data switched off, to develop and maintain it, and while it works it can see the data it is working on, including live data it can reach through
+            the admin key. Each use of the admin key is logged.{" "}
+            <Gap>the data processing terms with the provider, and a solicitor to say whether the provider is a processor</Gap>
           </LI>
         </UL>
         <P>
@@ -211,8 +264,7 @@ const SECTIONS: LegalSection[] = [
             <Strong>Vercel</Strong> hosts this website, and the app&apos;s server code runs on Vercel in London.
           </LI>
           <LI>
-            <Strong>Appwrite</Strong>, our database, sign-in and file storage, currently run by us on our own servers in{" "}
-            <Gap>physical location of the server</Gap>. We plan to move to Appwrite Cloud in 2027, in{" "}
+            <Strong>Appwrite</Strong>, our database, sign-in and file storage, currently run by us on our own servers in the UK. We plan to move to Appwrite Cloud in 2027, in{" "}
             <Gap>region</Gap>; we will update this policy first.
           </LI>
           <LI>
@@ -223,16 +275,17 @@ const SECTIONS: LegalSection[] = [
             <Strong>Resend</Strong> sends account emails, such as password resets.
           </LI>
           <LI>
-            {/* docs/push-notifications.md: coaches only; name, up to 140 characters of a reply, or sick-day dates (never the note). */}
-            <Strong>Google</Strong> and <Strong>Apple</Strong> (sign-in with Google or Apple), and the browser push services
-            of <Strong>Google, Apple, Mozilla and Microsoft</Strong>, which deliver notifications. Notifications go only to
+            {/* docs/push-notifications.md: coaches only; name, up to 140 characters of a reply, or the dates of days marked as not training (never the note). */}
+            <Strong>Google</Strong> (sign-in with Google), and the browser push services
+            of <Strong>Google, Apple, Mozilla and Microsoft</Strong>, which deliver notifications. Sign in with Apple is not
+            switched on yet; we will update this policy before it is. Notifications go only to
             coaches. One can carry an athlete&apos;s display name and either up to 140 characters of their reply or the dates
-            of a sick day they called in, and it shows on the coach&apos;s lock screen.
+            of days they marked as not training, and it shows on the coach&apos;s lock screen.
           </LI>
         </UL>
         <P>
-          Several of these are US companies. Where personal data goes to the US we rely on{" "}
-          <Gap>the transfer mechanism for each provider: UK extension to the Data Privacy Framework, or the UK addendum to standard clauses</Gap>.
+          Several of these are US companies, so some of your personal data is processed in the US or can be reached from
+          there. We are confirming the legal safeguard for each provider and will name it here before this policy is final.
         </P>
       </>
     ),
@@ -293,12 +346,57 @@ const SECTIONS: LegalSection[] = [
             placeholder.
           </LI>
         </UL>
-        {/* docs/backups.md section 2 (nightly, --keep 14) and section 3 (offsite pruned to 30 days, daily at 04:45). */}
+        {/* The hold: appwrite/documents/health-sync.ts (withdrawal), scripts/health-prune.mts (90 days, once
+            written), the Privacy settings delete action (components/consent/privacy-settings.tsx). Held data is in
+            the DSAR export (scripts/dsar/scope.ts, health_holds) and in the nightly dump (it is a schema table). */}
         <P>
-          <Strong>Backups.</Strong> Nightly backups are kept for 14 days on our server and for 30 days on a second machine in
-          Joey&apos;s home, then deleted, so data we erase leaves our backups within 30 days. Nobody uses them except to restore
-          the service.{" "}
-          <Gap>whether any host-level backup of the server is kept longer than 30 days</Gap>
+          <Strong>Health information you have turned off.</Strong> When you take back your health consent, your coach can no
+          longer see your bodyweight entries, your notes on sets, sessions and days you mark as not training, your replies on clips, or your
+          video clips in the app. We do not delete them at that moment. We hold them, away from your coach, for 90 days after
+          you took your consent back, and then delete them from the live service. While they are held your coach cannot read
+          any of it. You can still see your own weigh-ins and replies in the app. Your notes and clips are no longer shown on
+          your sets, sessions and not-training days, but they are kept where only you and the people who run the service can read
+          them, and they are included if you ask us for a copy of your data. If you turn health information back on within the 90 days they come back.
+          To delete them sooner, use Delete what&apos;s held now on Me, under Privacy (it appears while health information
+          is off), or email us. Deleting is permanent.
+        </P>
+        <P>
+          <Strong>If you never agreed, or the wording changed since you did.</Strong> The 90 days start only when you take
+          your consent back. If you have not agreed to the current wording, any bodyweight, notes (including notes on days you mark as not training), replies
+          or video you added earlier stay hidden from your coach. We do not delete them automatically yet. If you never agree, or do not agree to a new version, we plan to delete what is
+          hidden 12 months after we first hid it, and we will email you 30 days before. You can delete them yourself with
+          Delete what&apos;s held now, or ask us to, and if you agree they come back.{" "}
+          <Gap>that deletion is not built yet: it ships after go-live and before the first hidden data turns 12 months old (October 2027); until then nothing of a never-agreed athlete is deleted automatically</Gap>{" "}
+          <Gap>solicitor to confirm the basis for keeping health information that is hidden from the coach but not deleted when someone never agreed</Gap>
+        </P>
+        <P>
+          Two things deletion does not reach. Backups of your account taken before the deletion still hold the data until
+          they expire, which is {BACKUP_WINDOW_SHORT} (see below), so held data that you leave alone after taking your consent
+          back is gone from the live service after 90 days and from backups of your account {BACKUP_WINDOW_SHORT} after that.
+          And we cannot
+          delete what your coach has already seen and kept, such as a screenshot or a note of their own.
+        </P>
+        {/* docs/backups.md sections 2, 3 and 3a: the nightly dump on the server, its replica on another virtual disk of
+            the same physical server, the weekly whole-server copy and the video snapshots. The window is
+            lib/legal/backup-window.ts; the four protected archives are listed in docs/backups.md 3a. The weekly
+            vzdump job first runs Sunday 2026-12-13 and no weekly archive exists before then, so the text says it
+            starts on that date; once the first archive is on atlas, change "starts on 13 December 2026" to "is kept". */}
+        <P>
+          <Strong>Backups.</Strong> We take a backup of the service every night so that we can restore it if something goes
+          wrong. A second copy of it is kept on another virtual disk of the same physical server, a weekly copy of the whole
+          server starts on 13 December 2026, and snapshots of our video storage are kept. Each is deleted on its own timetable. {BACKUP_WINDOW_LONG}{" "}
+          Nobody uses them except to restore the service. Both copies are on servers we control, with access limited by
+          network and account permissions, and the copy between them travels over encrypted SSH. Because both are on the same
+          physical server, they would not survive losing it, which is why we promise no backup (see Security below).
+        </P>
+        <P>
+          <Strong>Archives kept longer.</Strong> Yes, we keep some copies for longer than that: four
+          whole-server archives, taken in January 2025, May 2025, 20 September 2026 and 25 September 2026, are protected from
+          deletion and have no end date. A fifth copy, of our database and its settings, was taken on 14 September 2026 before a
+          software upgrade and has no end date yet.{" "}
+          <Gap>the date this fifth copy will be deleted (Joey to set)</Gap> All five were taken before the first real account was
+          created. Any earlier account was a test account of mine, with no other person&apos;s data. So they hold none of your
+          account&apos;s data and are not backups of your account.
         </P>
       </>
     ),
@@ -371,8 +469,9 @@ const SECTIONS: LegalSection[] = [
           to put you at risk we will tell you and the ICO, as the law requires.
         </P>
         <P>
-          We make no promise that the service keeps a backup of your data during the beta. Export your training log if you want
-          your own copy.
+          We take nightly backups for our own recovery (see How long we keep it), but we make no promise that a backup of your data exists,
+          or that we can restore it, during the beta. A backup is not a substitute for your own copy: export your training log
+          if you want one.
         </P>
       </>
     ),

@@ -127,6 +127,129 @@ describe("planProxies", () => {
   });
 });
 
+describe("applyProxies with the health consent gate (round-2 finding 3)", () => {
+  it("makes no proxy at all for an athlete who does not hold the consent", async () => {
+    const { deps, writes } = instance([filmed("s1", "c1")]);
+    const asked: string[] = [];
+    deps.mayShare = async (athleteId) => (asked.push(athleteId), false);
+    const result = await applyProxies(await planProxies(deps), deps);
+    expect(result).toMatchObject({ made: 0, pointed: 0, skipped: 1 });
+    expect(writes).toEqual([]);
+    expect(deps.makeProxy).not.toHaveBeenCalled();
+    expect(asked).toContain("joey");
+  });
+
+  it("a transcode that straddles a withdrawal uploads nothing and points nothing", async () => {
+    const { deps, writes } = instance([filmed("s1", "c1")]);
+    let held = true;
+    deps.mayShare = async () => held;
+    const original = deps.makeProxy;
+    deps.makeProxy = vi.fn(async (clip: string) => {
+      const made = await original(clip);
+      held = false; // the athlete withdraws while ffmpeg runs
+      return made;
+    });
+    const reconcile = vi.fn(async () => {});
+    deps.reconcile = reconcile;
+    const result = await applyProxies(await planProxies(deps), deps);
+    expect(result).toMatchObject({ made: 0, pointed: 0, changed: 1 });
+    expect(writes).toEqual([]);
+    expect(reconcile).not.toHaveBeenCalled(); // nothing was placed, so nothing to finish
+  });
+
+  it("a withdrawal that lands after the upload runs the athlete's sync again", async () => {
+    const { deps, writes } = instance([filmed("s1", "c1")]);
+    let calls = 0;
+    // Held for the entry check, the pre-upload check and the pre-point check; gone at the end.
+    deps.mayShare = async () => (calls += 1) <= 3;
+    const reconcile = vi.fn(async () => {});
+    deps.reconcile = reconcile;
+    await applyProxies(await planProxies(deps), deps);
+    expect(writes).toEqual(["upload c1_proxy", "point s1"]);
+    expect(reconcile).toHaveBeenCalledWith("joey");
+  });
+
+  // Round-4 N6, from the round-3 review's proxy tests.
+  it("one failed consent read for one athlete does not abort the run: the next athlete still gets a proxy, and the clip is not held back for it", async () => {
+    const { deps, writes } = instance([filmed("s1", "c1", { athlete_id: "bad" }), filmed("s2", "c2", { athlete_id: "good" })]);
+    deps.mayShare = async (athleteId) => {
+      if (athleteId === "bad") throw new Error("network");
+      return true;
+    };
+    const failures: string[] = [];
+    deps.noteFailure = (clip) => void failures.push(clip);
+    const logs: string[] = [];
+    deps.log = (line) => void logs.push(line);
+    const result = await applyProxies(await planProxies(deps), deps);
+    expect(result).toMatchObject({ failed: 1, made: 1, pointed: 1 });
+    expect(writes).toEqual(["upload c2_proxy", "point s2"]);
+    expect(failures).toEqual([]); // not the clip's fault: it is asked again next run
+    expect(logs.join("\n")).toMatch(/s1: the athlete's consent could not be read -- network/);
+  });
+
+  it("a consent read that fails when the upload is over is not taken as still shared: the sync runs", async () => {
+    const { deps } = instance([filmed("s1", "c1")]);
+    let calls = 0;
+    deps.mayShare = async () => {
+      calls += 1;
+      if (calls <= 3) return true;
+      throw new Error("net");
+    };
+    const reconcile = vi.fn(async () => {});
+    deps.reconcile = reconcile;
+    const logs: string[] = [];
+    deps.log = (line) => void logs.push(line);
+    await applyProxies(await planProxies(deps), deps);
+    expect(reconcile).toHaveBeenCalledWith("joey");
+    expect(logs.join("\n")).toMatch(/could not be read to check it; their withdrawal sync was run again/);
+  });
+
+  it("an athlete still known to hold the consent at the end gets no sync", async () => {
+    const { deps } = instance([filmed("s1", "c1")]);
+    deps.mayShare = async () => true;
+    const reconcile = vi.fn(async () => {});
+    deps.reconcile = reconcile;
+    await applyProxies(await planProxies(deps), deps);
+    expect(reconcile).not.toHaveBeenCalled();
+  });
+
+  it("a sync that returned unfinished is logged as unfinished, not as having been run again", async () => {
+    const { deps } = instance([filmed("s1", "c1")]);
+    let calls = 0;
+    deps.mayShare = async () => (calls += 1) <= 3;
+    deps.reconcile = async () => ({ complete: false });
+    const logs: string[] = [];
+    deps.log = (line) => void logs.push(line);
+    await applyProxies(await planProxies(deps), deps);
+    const text = logs.join("\n");
+    expect(text).toMatch(/their sync ran but did not finish; health:sync will finish it/);
+    expect(text).not.toMatch(/was run again/);
+  });
+
+  it("a sync that finished is logged as run again, and one that throws as failed", async () => {
+    for (const [reconcile, expected] of [
+      [async () => ({ complete: true }), /their withdrawal sync was run again/],
+      [async () => { throw new Error("sync down"); }, /and the sync failed -- sync down; health:sync will finish it/],
+    ] as const) {
+      const { deps } = instance([filmed("s1", "c1")]);
+      let calls = 0;
+      deps.mayShare = async () => (calls += 1) <= 3;
+      deps.reconcile = reconcile;
+      const logs: string[] = [];
+      deps.log = (line) => void logs.push(line);
+      await applyProxies(await planProxies(deps), deps);
+      expect(logs.join("\n")).toMatch(expected);
+    }
+  });
+
+  it("is the worker it was with no gate: no consent question is asked", async () => {
+    const { deps, writes } = instance([filmed("s1", "c1")]);
+    const result = await applyProxies(await planProxies(deps), deps);
+    expect(result).toMatchObject({ made: 1, pointed: 1 });
+    expect(writes).toEqual(["upload c1_proxy", "point s1"]);
+  });
+});
+
 describe("applyProxies", () => {
   it("makes, uploads with the athlete's stamp, points, cleans up the local file, and a second run has nothing to do", async () => {
     const { deps, bucket, rows, writes, discarded } = instance([filmed("s1", "c1")]);

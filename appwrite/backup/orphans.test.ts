@@ -83,7 +83,16 @@ describe("what counts as a reference", () => {
   });
 
   it("points into the buckets the app uploads to, which the schema declares", () => {
-    expect(CLIP_REFERENCES.map((r) => r.bucketId)).toEqual([VIDEO_BUCKET, AVATAR_BUCKET, POSTER_BUCKET, PROXY_BUCKET]);
+    expect(CLIP_REFERENCES.map((r) => r.bucketId)).toEqual([
+      VIDEO_BUCKET,
+      AVATAR_BUCKET,
+      POSTER_BUCKET,
+      PROXY_BUCKET,
+      // v30: the held copies of a set's clip, poster and proxy.
+      VIDEO_BUCKET,
+      POSTER_BUCKET,
+      PROXY_BUCKET,
+    ]);
     for (const ref of CLIP_REFERENCES) expect(schema.buckets.map((b) => b.id)).toContain(ref.bucketId);
   });
 

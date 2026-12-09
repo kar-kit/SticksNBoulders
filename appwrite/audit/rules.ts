@@ -1,5 +1,6 @@
 import { POLICIES } from "../documents/policy";
 import { contentProblem, expectedStamp } from "../documents/provenance";
+import { withheldStamp } from "../documents/health-verdict";
 import { isConsentKind, isConsentSource } from "../../lib/legal/versions";
 
 /**
@@ -385,6 +386,33 @@ export const RULES: readonly ResourceRule[] = [
       "Server-only and append-only, the owner included: a session that could create a row here could record a " +
       "consent in A's name; one that could update or delete could rewrite the evidence. The route takes the user from the JWT.",
   },
+  {
+    key: "health_holds",
+    kind: "table",
+    resource: "health_holds",
+    target: "a note or clip pointer held back from A's coach (schema v30)",
+    // A's alone, like consents, and for the sharper reason that this table
+    // exists to keep data from the coach. Server-only: a session that could
+    // write here could move somebody else's note, or change what comes back
+    // onto a set when consent is given again.
+    allow: serverOnly(owner),
+    ownerColumn: "athlete_id",
+    // A hold with nothing in it is a row written around the sync, and a hold
+    // must name the table its values came from.
+    invariant: (row) => {
+      if (row.source_table !== "sets" && row.source_table !== "sessions" && row.source_table !== "sick_days") return `source_table is ${JSON.stringify(row.source_table)}`;
+      if (typeof row.source_id !== "string" || row.source_id === "") return "source_id is empty";
+      // The first hold has its row's id; a second has a derived one (`h_` and 30 hex).
+      if (row.$id !== row.source_id && !/^h_[0-9a-f]{30}$/.test(String(row.$id))) return "the row id is neither the source row's id nor a derived hold id";
+      const held = ["notes", "video_file_id", "video_poster_id", "video_proxy_id"].some(
+        (column) => typeof row[column] === "string" && row[column] !== "",
+      );
+      return held ? null : "holds nothing";
+    },
+    notes:
+      "Written only by the withdrawal sync and the validate-row Function, with the API key. The coach's read is " +
+      "absent by design: the coach seeing a row here would defeat the point of it.",
+  },
   programTable("programs", "the program A's coach wrote for A, via /api/program"),
   programTable("program_blocks", "a block of that program"),
   programTable("program_weeks", "a week of that program"),
@@ -636,7 +664,7 @@ export function describeFailure(cell: Cell): string {
 export const STAMPED_TABLES: readonly string[] = Object.keys(POLICIES);
 
 /** Moved to appwrite/documents/provenance.ts so the readers and the validate-row Function share it. */
-export { expectedStamp };
+export { expectedStamp, withheldStamp };
 
 export interface StampDrift {
   missing: string[];

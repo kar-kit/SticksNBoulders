@@ -10,6 +10,11 @@ import { addDays, localDay } from "@/lib/programming/program";
 import { openSpells, sickNow } from "@/lib/sick/sick";
 import { sickRangeLabel } from "@/lib/sick/labels";
 import { useMySick } from "@/lib/sick/use-my-sick";
+import { isClosed, useHealthConsent } from "@/lib/legal/health-gate-client";
+import { HEALTH_GATE_COPY } from "@/lib/legal/health-gate-copy";
+
+/** The consent flow's flag, written out so the bundler folds it (docs/consent.md). */
+const GATE_ON = process.env.NEXT_PUBLIC_CONSENT_FLOW === "on";
 
 /**
  * Call in sick, on Today (F31, docs/call-in-sick.md).
@@ -48,23 +53,23 @@ export function CallInSick({ athleteId, hasCoach }: { athleteId: string | null; 
   return (
     <>
       {now ? (
-        <section aria-label="Off sick" className="flex flex-col gap-3 rounded-card border border-border bg-surface p-4">
+        <section aria-label="Not training" className="flex flex-col gap-3 rounded-card border border-border bg-surface p-4">
           <div className="flex items-center justify-between gap-3">
             <p className="m-0 text-body font-semibold">
-              {now.endsOn === today ? "Off sick today" : `Off sick until ${sickRangeLabel(now.endsOn, now.endsOn)}`}
+              {now.endsOn === today ? "Not training today" : `Not training until ${sickRangeLabel(now.endsOn, now.endsOn)}`}
             </p>
             {sick.pending ? <PendingDot /> : null}
           </div>
           {now.note ? <p className="m-0 text-ui text-muted">{now.note}</p> : null}
           <p className="m-0 text-ui text-muted">Your coach knows. Nothing in your program has moved.</p>
           <Button variant="secondary" block onClick={() => void sick.end(today)}>
-            I&rsquo;m better
+            Back to training
           </Button>
         </section>
       ) : next ? (
-        <section aria-label="Sick, coming up" className="flex flex-col gap-3 rounded-card border border-border bg-surface p-4">
+        <section aria-label="Not training, coming up" className="flex flex-col gap-3 rounded-card border border-border bg-surface p-4">
           <div className="flex items-center justify-between gap-3">
-            <p className="m-0 text-body font-semibold">Sick {sickRangeLabel(next.startsOn, next.endsOn)}</p>
+            <p className="m-0 text-body font-semibold">Not training {sickRangeLabel(next.startsOn, next.endsOn)}</p>
             {sick.pending ? <PendingDot /> : null}
           </div>
           {next.note ? <p className="m-0 text-ui text-muted">{next.note}</p> : null}
@@ -79,11 +84,11 @@ export function CallInSick({ athleteId, hasCoach }: { athleteId: string | null; 
         onClick={() => setOpen(true)}
         className="flex min-h-[44px] items-center justify-between rounded-control border border-border bg-surface px-[14px] text-left text-body active:bg-surface-2"
       >
-        <span className="font-semibold">{now || next ? "Add days" : "Call in sick"}</span>
-        <span className="text-ui text-muted-2">{now || next ? "Sick again" : "Tell your coach"}</span>
+        <span className="font-semibold">{now || next ? "Add days" : "Mark days as not training"}</span>
+        <span className="text-ui text-muted-2">{now || next ? "Not training again" : "Tell your coach"}</span>
       </button>
 
-      <ModalSheet label="Call in sick" onDismiss={() => setOpen(false)}>
+      <ModalSheet label="Mark days as not training" onDismiss={() => setOpen(false)}>
         {open ? (
           <CallInForm
             defaultStart={startsOn}
@@ -104,7 +109,7 @@ function draftProblem(startsOn: string, endsOn: string): string | null {
   if (!isDayKey(startsOn) || !isDayKey(endsOn)) return "Pick both days.";
   if (endsOn < startsOn) return "The last day cannot be before the first.";
   if (inclusiveDays(startsOn, endsOn) > SICK_MAX_DAYS) {
-    return `A call-in covers up to ${SICK_MAX_DAYS} days. For longer, talk to your coach.`;
+    return `Up to ${SICK_MAX_DAYS} days at a time. For longer, talk to your coach.`;
   }
   return null;
 }
@@ -123,13 +128,18 @@ function CallInForm({
   const [note, setNote] = useState("");
   const [sending, setSending] = useState(false);
   const problem = draftProblem(startsOn, endsOn);
+  // B1: with health information off the note cannot be saved, so there is no
+  // field; the call-in itself still goes through. Constantly open while the
+  // consent flow is off.
+  const health = useHealthConsent();
+  const noteOff = GATE_ON && isClosed(health) ? health.reason : null;
 
   return (
-    <section aria-label="Call in sick" className="flex flex-none flex-col gap-4 p-4">
+    <section aria-label="Mark days as not training" className="flex flex-none flex-col gap-4 p-4">
       <header className="flex flex-col gap-1">
-        <h2 className="m-0 text-title font-semibold">Call in sick</h2>
+        <h2 className="m-0 text-title font-semibold">Mark days as not training</h2>
         <p className="m-0 text-ui text-muted">
-          Your coach is told straight away. Nothing in your program moves, and you can end it whenever you are better.
+          Your coach is told straight away. Nothing in your program moves, and you can end it whenever you are ready.
         </p>
       </header>
 
@@ -164,17 +174,31 @@ function CallInForm({
         </div>
       </div>
 
-      <div className="flex flex-col gap-1">
-        <FieldLabel htmlFor="sick-note">Note for your coach (optional)</FieldLabel>
-        <TextField
-          id="sick-note"
-          value={note}
-          maxLength={SICK_NOTE_MAX}
-          onChange={(event) => setNote(event.target.value)}
-          placeholder="Flu, back Thursday"
-          autoComplete="off"
-        />
-      </div>
+      {noteOff ? (
+        <div className="flex flex-col gap-1" data-health-gate="sick-note">
+          <span className="font-mono text-label uppercase text-muted-2">Note for your coach</span>
+          <p role="status" className="m-0 text-ui text-muted">
+            {HEALTH_GATE_COPY.sickNote[noteOff]}
+          </p>
+        </div>
+      ) : (
+        <div className="flex flex-col gap-1">
+          <FieldLabel htmlFor="sick-note">Note for your coach (optional)</FieldLabel>
+          {GATE_ON ? (
+            <p className="m-0 text-ui text-muted">
+              Your coach sees this note only while you share health information with them (Me, under Privacy).
+            </p>
+          ) : null}
+          <TextField
+            id="sick-note"
+            value={note}
+            maxLength={SICK_NOTE_MAX}
+            onChange={(event) => setNote(event.target.value)}
+            placeholder="Back Thursday"
+            autoComplete="off"
+          />
+        </div>
+      )}
 
       {problem ? (
         <p role="alert" className="m-0 text-ui text-muted">
@@ -189,10 +213,10 @@ function CallInForm({
           disabled={problem !== null || sending}
           onClick={() => {
             setSending(true);
-            void onSubmit({ startsOn, endsOn, note });
+            void onSubmit({ startsOn, endsOn, note: noteOff ? "" : note });
           }}
         >
-          Call in sick
+          Mark as not training
         </Button>
         <Button variant="ghost" block onClick={onCancel}>
           Cancel

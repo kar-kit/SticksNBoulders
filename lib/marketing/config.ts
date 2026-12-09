@@ -6,6 +6,8 @@
  * as the ~GBP 100 anchor has been identified and its real price checked, which
  * is why no page quotes a competitor price.
  */
+import { HEALTH_CONSENT_VERSION, PRIVACY_VERSION, TERMS_VERSION } from "@/lib/legal/versions";
+
 export const FOUNDING_PRICE = 29;
 export const LIST_PRICE = 39;
 export const ATHLETE_CAP = 30;
@@ -71,20 +73,46 @@ export const REQUEST_ACCESS_HREF =
  * stopping an unreviewed contract going out under the product's name.
  */
 export const LEGAL_REVIEWED = false;
-export const LEGAL_UPDATED = "28 November 2026";
+/**
+ * The "Last updated" date on both legal pages: the newest of the three
+ * wording versions (`lib/legal/versions.ts`), which are ISO dates. Derived, so
+ * moving a wording version moves the date printed on the page with it
+ * (round-2 finding 6: it said 3 December 2026 while the wording had moved to
+ * 8 December). `config.test.ts` pins the derivation.
+ */
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+export function longDate(iso: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (!match) throw new Error(`longDate: ${iso} is not an ISO date`);
+  const month = MONTHS[Number(match[2]) - 1];
+  if (!month) throw new Error(`longDate: ${iso} has no month`);
+  return `${Number(match[3])} ${month} ${match[1]}`;
+}
+
+export const LEGAL_UPDATED = longDate([TERMS_VERSION, PRIVACY_VERSION, HEALTH_CONSENT_VERSION].sort().at(-1) as string);
 
 export const LEGAL = {
   /**
    * Who contracts with the customer and is the data controller. Joey's
    * decision (2026-11-28): a sole trader, no company. A sole trader has no
-   * registered office, so `address` stays null until he picks a postal
-   * address for notices.
+   * registered office, so `address` is a postal address for notices: the
+   * relay address Joey chose on 2026-12-09.
    */
   entityName: "Joey Pang, a sole trader trading as Sticks N Boulders" as string | null,
-  /** Registered office or a postal address for notices. */
-  address: null as string | null,
-  /** ICO registration number, if a data protection fee is payable. */
-  icoNumber: null as string | null,
+  /**
+   * Postal address for notices (Joey, 2026-12-09: the relay address, street
+   * 71-75 Shelton Street, town "Covent Garden", postcode WC2H 9JQ; Joey
+   * confirmed "London" as the city the same day). [SME to confirm] that the
+   * ICO and a notices address may be a relay address.
+   */
+  address: "71-75 Shelton Street, Covent Garden, London WC2H 9JQ" as string | null,
+  /**
+   * ICO registration number, if a data protection fee is payable. "pending"
+   * until the number arrives (Joey, 2026-12-09: application started); the
+   * page prints "ICO registration pending". Replace with the number itself.
+   */
+  icoNumber: "pending" as string | null,
   /** Where disputes are heard. England and Wales is assumed, not decided. */
   governingLaw: "England and Wales",
 };

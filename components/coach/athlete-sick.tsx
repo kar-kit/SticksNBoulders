@@ -44,10 +44,10 @@ export function AthleteSick({ athleteId }: { athleteId: string }) {
   const now = new Date();
 
   return (
-    <section aria-label="Sick" className="flex flex-col gap-1 rounded-control border border-accent-line bg-surface px-3 py-2 text-ui">
+    <section aria-label="Not training" className="flex flex-col gap-1 rounded-control border border-accent-line bg-surface px-3 py-2 text-ui">
       {open.map((spell) => (
         <p key={spell.id} className="m-0 flex flex-wrap gap-x-3">
-          <span className="font-semibold">{coversDay(spell, today) ? "Off sick" : "Sick from"}</span>
+          <span className="font-semibold">{coversDay(spell, today) ? "Not training" : "Not training from"}</span>
           <span>{sickShortRange(spell.startsOn, spell.endsOn, now)}</span>
           {spell.note ? <span className="text-muted">&ldquo;{spell.note}&rdquo;</span> : null}
         </p>

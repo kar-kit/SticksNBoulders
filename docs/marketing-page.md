@@ -122,3 +122,10 @@ Turning on the legal pages alone needs: the sign-up tick for 18 and over merged 
 - `VAT_NOTE` in `lib/marketing/config.ts` ("No VAT is added: I am not VAT registered.") is the one source. It renders under the pricing cards (home and `/pricing`), under the hero price strip, in the `/pricing` billing note, in the "Do my athletes pay?" FAQ answer (so in the FAQPage JSON-LD too) and in the About page's closing lead. Meta descriptions are unchanged: the price they quote is the price paid. `app/terms` and `app/privacy` are untouched (legal council). If Joey registers for VAT, change the sentence and the prices together.
 - `TESTIMONIAL` in the same file holds Ruairi's quote verbatim ("would of" is his), his attribution and one line stating the connection (he is Joey's coach). Source: his WhatsApp message of 28 Nov 2026; Joey keeps the screenshot. It renders once on the home page (own section after "Made by a lifter who competes") and once on About ("The people"), via `Testimonial` in `blocks.tsx`. `app/marketing-pages.test.tsx` checks the exact text, the quotation marks, the attribution and that it appears once per page.
 
+## Decisions of 2026-12-09 (Joey, relayed by Manager 3)
+
+- **Pricing stays hidden until the public launch.** The real founding offer is not £29 / £39 / 30 athletes. The Terms (Fees) therefore name no price, no founding-price lock and no athlete cap (`app/terms/page.tsx`; a test fails if a figure comes back). The marketing pages and `lib/marketing/config.ts` still hold the old figures and are handled on another branch; `copy-claims.test.ts` and its comment still describe the Terms' removed lock sentence.
+- **"Push notification on every clip" stays** (`components/marketing/marketing-page.tsx`). The Terms cover that the notification depends on the athlete's consent.
+- **The About page text was approved by Ruairi in person.** [Unverified] beyond Joey's word; no written record yet.
+
+None of the marketing pages was edited for these decisions.

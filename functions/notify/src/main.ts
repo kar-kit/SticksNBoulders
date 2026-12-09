@@ -3,6 +3,7 @@ import type { Row } from "../../../appwrite/documents/provenance";
 import type { RowWriter } from "../../../appwrite/documents/row-writer";
 import { dispatch } from "../../../lib/push/dispatch";
 import { vapidFromEnv, webPushSender } from "../../../lib/push/web-push-sender";
+import { consentHeld, gateOn, restPort } from "../../../appwrite/documents/health-gate-fn";
 
 /**
  * notify: tells a coach, on their phone or laptop, that an athlete put up a
@@ -77,6 +78,13 @@ export default async function main({ req, res, log, error }: Context) {
         // A dry run writes nothing either: no timestamp, no removed device.
         write: { writer: dryRun ? DRY_WRITER : tables.writer, databaseId, newId: () => "", now: () => new Date() },
         send: dryRun ? async () => ({ statusCode: 201 }) : webPushSender(vapid),
+        // B1: only with HEALTH_CONSENT_GATE=on. Off, nothing is asked.
+        ...(gateOn(process.env) && {
+          // The wording the app asks for, so a wording bump deployed to the app
+          // first is not read as "outdated" (docs/health-consent-gate.md).
+          healthConsent: (athleteId: string) =>
+            consentHeld(restPort(tables, databaseId, process.env.HEALTH_CONSENT_VERSION || undefined), athleteId),
+        }),
         now: () => new Date(),
         log,
       },

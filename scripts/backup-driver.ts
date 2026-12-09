@@ -17,6 +17,7 @@ import { TransientDownloadError, type BucketSource } from "../appwrite/backup/bu
 import { cursorSafe, type BackupSource, type PageStart } from "../appwrite/backup/dump";
 import { blobPath } from "../appwrite/backup/files";
 import { uploadSequentially, type UploadOptions } from "./chunked-upload";
+import { isToleratedMissingTable } from "./optional-tables";
 import type { RestoreTarget, Outcome } from "../appwrite/backup/restore";
 import type { BackupRow, BackupTeam, BackupUser } from "../appwrite/backup/types";
 import type { ClipStore } from "../appwrite/documents/clip-admin";
@@ -76,13 +77,20 @@ export function appwriteSource(
     tableIds: () => options.tableIds,
 
     async rowPage(tableId, start, limit) {
-      const result = await db.listRows({
-        databaseId: options.databaseId,
-        tableId,
-        queries: page(start, limit),
-        ttl: 0,
-      });
-      return { total: result.total, rows: result.rows.map(toBackupRow) };
+      try {
+        const result = await db.listRows({
+          databaseId: options.databaseId,
+          tableId,
+          queries: page(start, limit),
+          ttl: 0,
+        });
+        return { total: result.total, rows: result.rows.map(toBackupRow) };
+      } catch (error) {
+        // A table that exists in the schema but not yet on this instance (v30,
+        // before it is applied) has no rows to back up.
+        if (isToleratedMissingTable(tableId, error)) return { total: 0, rows: [] };
+        throw error;
+      }
     },
 
     async userPage(start, limit) {
@@ -376,6 +384,24 @@ async function confirmSameAccount(users: Users, userId: string, email: string): 
   );
 }
 
+/** The opt-in for sending the dump's `$createdAt` and `$updatedAt` with each restored row. */
+export const RESTORE_KEEP_DATES = "SNB_RESTORE_KEEP_DATES";
+
+/** True only for exactly `yes`, as the gate override is: nothing else turns it on. */
+export const keepDatesFrom = (env: Record<string, string | undefined> = process.env): boolean => env[RESTORE_KEEP_DATES] === "yes";
+
+/**
+ * Whether two timestamps are the same instant. Appwrite returns `$createdAt`
+ * as `2026-01-02T03:04:05.000+00:00` for a `2026-01-02T03:04:05.000Z` that was
+ * sent, so comparing the strings reports a kept date as ignored. A value that
+ * is not a date is never the same instant, not even as itself.
+ */
+export function sameInstant(a: unknown, b: unknown): boolean {
+  if (typeof a !== "string" || typeof b !== "string") return false;
+  const [x, y] = [Date.parse(a), Date.parse(b)];
+  return Number.isFinite(x) && x === y;
+}
+
 export function appwriteTarget(
   db: TablesDB,
   users: Users,
@@ -389,6 +415,15 @@ export function appwriteTarget(
      */
     upload?: UploadOptions;
     fileStore?: string;
+    /**
+     * Send each row's dumped `$createdAt` and `$updatedAt` with it, so a
+     * restored row is not "created today" to the health gate. Off by default:
+     * [Unverified] that Appwrite 1.9.6 accepts them in `data` on create, and a
+     * server that rejects them would fail every row of a disaster-recovery
+     * restore. `SNB_RESTORE_KEEP_DATES=yes` (`keepDatesFrom`) turns it on;
+     * `npm run e2e:backup` on the scratch project says whether it works.
+     */
+    keepDates?: boolean;
   },
 ): RestoreTarget {
   return {
@@ -471,15 +506,41 @@ export function appwriteTarget(
     },
 
     async putRow(tableId, row) {
-      return createOrExisting(() =>
-        db.createRow({
-          databaseId: options.databaseId,
-          tableId,
-          rowId: row.$id,
-          data: row.data,
-          permissions: row.$permissions,
-        }),
-      );
+      // The dump's own dates, only when asked (`keepDates`): with them a
+      // restored row is not "created today" to anything that judges by age
+      // (the health gate's creation-time rule, docs/backups.md). Without the
+      // option the row is written exactly as before, which cannot be refused
+      // for its dates; the restore script then also refuses to run with the
+      // gate on.
+      const dates =
+        options.keepDates === true
+          ? {
+              ...(row.$createdAt ? { $createdAt: row.$createdAt } : {}),
+              ...(row.$updatedAt ? { $updatedAt: row.$updatedAt } : {}),
+            }
+          : {};
+      try {
+        return await createOrExisting(() =>
+          db.createRow({
+            databaseId: options.databaseId,
+            tableId,
+            rowId: row.$id,
+            data: { ...row.data, ...dates },
+            permissions: row.$permissions,
+          }),
+        );
+      } catch (error) {
+        // A 400 with the dates in play is most likely the server refusing them:
+        // say so, rather than leave "Invalid document structure" to be read as
+        // a problem with the dump.
+        if (Object.keys(dates).length > 0 && error instanceof AppwriteException && error.code === 400) {
+          throw new Error(
+            `${tableId}/${row.$id}: the server refused the row, possibly because of the dumped $createdAt/$updatedAt that ${RESTORE_KEEP_DATES}=yes sends (${error.message}). ` +
+              `Unset ${RESTORE_KEEP_DATES} and restore with the health gate off (docs/backups.md).`,
+          );
+        }
+        throw error;
+      }
     },
   };
 }

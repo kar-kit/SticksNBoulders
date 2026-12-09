@@ -346,7 +346,7 @@ off until Joey turns it on). What that does to the numbers above, all
   100 MB/min) to at most 10 Mbps, and HEVC clips start in browsers that could
   not play them at all.
 - **Backups:** the dump copies the proxy bucket too, so `SNB_BACKUP_DIR` and
-  the offsite copy grow by the proxies; once prune is on, pruned originals
+  the second copy grow by the proxies; once prune is on, pruned originals
   leave `files/` after the `--keep` window.
 - **CPU:** one transcode at a time on forge, `nice -n 19`, preset veryfast.
   [Unverified] how long a 60 s 4K60 HEVC clip takes there; the first manual

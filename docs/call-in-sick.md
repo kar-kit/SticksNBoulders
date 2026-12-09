@@ -1,5 +1,7 @@
 # Call in sick (F31, schema v27)
 
+**Wording, 2026-12-09 (Joey, Mackey round 3, finding 2).** Nothing an athlete or a coach reads says "sick" or asks for a reason any more: the athlete marks days as **not training**, the coach sees **Not training**. The names below ("call in sick", `sick_days`, `sick`, `sickNow`) are the identifiers and the feature's history; they are not what the screens say. The optional note stays, with a neutral placeholder, and it is still gated (only while the athlete shares health information).
+
 Source note: "Ability to call in sick". Joey's call, 27 Nov 2026: "fix F31",
 smallest shape. An athlete tells their coach they are ill, for a day or a run
 of days; the coach sees it on the Roster and gets a push; the days they were
@@ -12,8 +14,8 @@ acknowledge. Those are open questions (last section), not omissions.
 
 | Who | What they get |
 |---|---|
-| The athlete | On Today, a 44px row **Call in sick** (absent without a coach, like My program). It opens a bottom sheet: **From** and **Through** (today, today), an optional note of up to 200 characters, one big **Call in sick** button. Once sick, a card says "Off sick until Sunday 29 Nov", shows the note, says "Your coach knows. Nothing in your program has moved." and offers **I'm better**. A call-in still to come shows with **Cancel**. The row becomes **Add days**. |
-| Every linked coach | The **Roster** marks the athlete **Sick** beside their name and lists them under an **Off sick** heading (dates and note) below Needs you; the **Athlete View** shows the same under the header. A web push through `notify`: "Joey called in sick", "Fri 27 Nov to Sat 28 Nov". |
+| The athlete | On Today, a 44px row **Mark days as not training** ("Tell your coach"; absent without a coach, like My program). It opens a bottom sheet: **From** and **Through** (today, today), an optional note of up to 200 characters (placeholder "Back Thursday", with the line "Your coach sees this note only while you share health information with them" when the consent flow is on), one big **Mark as not training** button. Once marked, a card says "Not training until Sunday 29 Nov" (or "Not training today"), shows the note, says "Your coach knows. Nothing in your program has moved." and offers **Back to training**. A stretch still to come shows as "Not training <dates>" with **Cancel**. The row becomes **Add days**. |
+| Every linked coach | The **Roster** marks the athlete **Not training** beside their name (a neutral label, Joey 2026-12-09) and lists them under a **Not training** heading (dates and note) below Needs you; the **Athlete View** shows the same under the header. A web push through `notify`: "Joey is not training", "Fri 27 Nov to Sat 28 Nov". |
 | An unlinked coach, a stranger | Nothing. Appwrite refuses the read; see Permissions. |
 
 Where on the phone: Today, in the row stack between Coach feedback and the
@@ -82,7 +84,7 @@ What "sick today" means on each side:
 `planEnd(spells, today)`: a call-in that began before today is **shortened** to
 end yesterday (the days already spent sick stay skipped, not missed); one that
 begins today or later is **deleted**; one already finished is left alone.
-"I'm better" and "Cancel" both mean "today and everything after stops being
+"Back to training" and "Cancel" both mean "today and everything after stops being
 sick", applied to every call-in that reaches today. Idempotent. The coach's push
 is not retracted.
 
@@ -97,7 +99,7 @@ marks a day `logged` or not, never missed. Nothing was invented.
 
 | Where | Before | Now |
 |---|---|---|
-| My Program, `dayStates` (`lib/programming/my-program.ts`) | past day with no session = `missed` | a dated day inside a call-in = `sick`, labelled **Sick**, whether past, today or still to come. A logged or running session still wins: what they did is what they did. |
+| My Program, `dayStates` (`lib/programming/my-program.ts`) | past day with no session = `missed` | a dated day inside a call-in = `sick`, labelled **Not training**, whether past, today or still to come. A logged or running session still wins: what they did is what they did. |
 | Roster, `computeProgramSignals` (`lib/coach/program-signals.ts`) | missed = this week's past days nobody started | a day inside the athlete's call-in does not count; the "missed N sessions" line in Needs you does not fire for it |
 
 A `sick` day on My Program can still be started: nothing is paused. Its detail
@@ -132,15 +134,15 @@ both spellings. `classifyEvent` skips an update (ending it), a delete, a forged
 row and an invalid range; `recipientsFor` is unchanged, so only coaches on an
 **active** link to that athlete are told, never the athlete.
 
-- **Message**: tag `sick:<athleteId>`, key the call-in's id. Title "Joey called
-  in sick"; body the dates ("Fri 27 Nov to Sat 28 Nov"). A tap opens the
-  Athlete View; several collapse to "Joey called in sick 3 times" and open the
+- **Message**: tag `sick:<athleteId>`, key the call-in's id. Title "Joey is not
+  training"; body the dates ("Fri 27 Nov to Sat 28 Nov"). A tap opens the
+  Athlete View; several collapse to "Joey marked 3 periods as not training" and open the
   Roster. Same collapse, same quiet replace for the same call-in firing under
   both event spellings.
 - **The note is not in the push.** It is health information and a lock screen
   shows it to whoever holds the phone. [SME to confirm] with Ruairi, and with
-  GDPR in mind (Jan 2027): whether the athlete's name next to "called in sick"
-  on a lock screen is acceptable either.
+  GDPR in mind (Jan 2027): whether the athlete's name next to "is not training"
+  on a lock screen is acceptable either (the label is neutral since 2026-12-09).
 - **No switch of its own.** A coach who muted clips and replies still hears an
   athlete is ill; every device that is on gets it. [Inference] A third switch is
   one optional column `push_subscriptions.notify_sick` (default true) plus the

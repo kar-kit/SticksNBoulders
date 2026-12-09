@@ -46,10 +46,10 @@ three is [Inference] and unchanged. An athlete whose circle the coach can't see
 yet fires nothing, because every read for them came back empty and none of that
 is a fact about them.
 
-## Off sick (F31)
+## Not training (F31)
 
-An athlete whose call-in covers the coach's today (`sickNow`) gets a **Sick**
-mark beside their name in the table, and an **Off sick** heading under Needs you
+An athlete whose call-in covers the coach's today (`sickNow`) gets a **Not training**
+mark beside their name in the table, and a **Not training** heading under Needs you
 lists them with their dates and note, linking to the Athlete View. It is
 information, not a to-do, so it is not a Needs-you item and the heading is
 absent when nobody is. The read (`fetchSickDays`, one query for the whole

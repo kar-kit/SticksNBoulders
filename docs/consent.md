@@ -23,7 +23,7 @@ Behind `NEXT_PUBLIC_CONSENT_FLOW`. With it unset, which is how production runs, 
 
 ## The table: `consents` (schema v28)
 
-Server-only and **append-only**: `user_id`, `kind` (enum), `version`, `granted` (false = withdrawal), `source` (`welcome` | `reconsent` | `settings`), `accepted_at` (the server's clock). Index on `user_id`. Each row is stamped `read("user:<user_id>")` and nothing else (`consentPermissions` in `appwrite/documents/policy.ts`): the owner reads their own history straight from Appwrite; no coach ever reads it; no session creates, updates or deletes, the owner included. Nothing updates or deletes a row at all, so the table is the history.
+Server-only and **append-only** (`consents`; the health gate adds `health_holds`, see `docs/health-consent-gate.md`): `user_id`, `kind` (enum), `version`, `granted` (false = withdrawal), `source` (`welcome` | `reconsent` | `settings`), `accepted_at` (the server's clock). Index on `user_id`. Each row is stamped `read("user:<user_id>")` and nothing else (`consentPermissions` in `appwrite/documents/policy.ts`): the owner reads their own history straight from Appwrite; no coach ever reads it; no session creates, updates or deletes, the owner included. Nothing updates or deletes a row at all, so the table is the history.
 
 **Current state is the latest row per kind** (`lib/legal/consent.ts`). The route stamps each row at least a millisecond after the user's previous one, so two rows of one kind can never tie on `accepted_at`.
 
@@ -53,7 +53,7 @@ All lazy-loaded, behind an inline `process.env.NEXT_PUBLIC_CONSENT_FLOW === "on"
 **`/welcome`, new accounts** (`components/consent/welcome-consent.tsx`), before coach or athlete:
 
 1. "I am 18 or over" and "I accept the Terms and have read the Privacy Policy", both unticked, both required. Links open in a new tab so the screen survives reading them. One request, `source: welcome`.
-2. Health information, on its own screen, unticked: *"Bodyweight, training notes, injury or pain you write, and video can reveal health information."* / *"I agree to SNB storing and showing it to my linked coach."* Skip, or Continue with the box empty, records nothing. Only a tick writes a row.
+2. Health information, on its own screen, unticked: *"Bodyweight, training notes, sick-day notes, your replies on clips, injury or pain you write, and video can reveal health information."* / *"I agree to SNB storing and showing it to my linked coach."* Skip, or Continue with the box empty, records nothing. Only a tick writes a row.
 3. *"SNB is in private alpha. Nothing is guaranteed, including backups: export your log if you need your own copy. Your coach sees what you log."* Notice only, nothing recorded.
 
 A reload halfway reads what is recorded and does not ask for it again.
@@ -63,18 +63,21 @@ A reload halfway reads what is recorded and does not ask for it again.
 - **Never offline.** It shows only while `navigator.onLine` and after the read of the user's own rows succeeded. Going offline with it showing takes it away, so a set can be logged; the `online` event asks again.
 - **Cold start and push-tap deep links.** The page underneath is the one that was opened, already mounted with its state. Accepting closes the screen and nothing navigates, so the person stays on the deep-linked route.
 - **Never in front of** sign-in, `/welcome`, `/offline` or the legal pages: none of them are inside either layout.
-- **Fails open** when the read fails (for example before v28 is applied). [Inference] Blocking the log on a read error is worse than asking on the next good connection. Open decision below.
+- **The health question, once, after the required step (2026-12-09).** An account that has never answered the health question is offered it on the same dialog once the terms are saved: `components/consent/health-step.tsx` with the `/welcome` wording (`HEALTH_COPY`, no new string, so no version bump), unticked, **Skip** or Continue with the box empty records nothing, a tick writes one `health` row with `source: reconsent`. It is only ever offered in the session in which the terms are being accepted: the gate decides while the terms step is up (`healthStatus` is `never`, not `withdrawn`, `outdated` or `granted`) and holds the decision until the step is answered, because saving the terms would otherwise close the dialog under it. A user who already holds current terms is not shown it by this popup on any later load, and a reload on the health step ends the offer (Me, Privacy and the existing cards remain the route). Someone who withdrew, or whose grant is only to older wording after a `HEALTH_CONSENT` bump, gets today's behaviour: the required step, nothing about health. Going offline on the health step takes the dialog away like any other and it returns once online. A later `TERMS_VERSION` bump re-asks an account that never answered health, as `/welcome` would. The two steps are separate requests, so the Terms are never bundled with the health consent (Art. 7(4)).
+- **Fails open** when the read fails (for example before v28 is applied). [Inference] Blocking the log on a read error is worse than asking on the next good connection. Open decision below. To the person, a failed read looks like the app opening as it does with the flag off: no dialog, nothing said. It asks again on the next app open, or the next time the phone goes offline and returns. [Fact] The gate is the app's own: the server does not check consent on a read or a write with the user's own session, so it keeps honest users informed and does not stop a client that skips it (`app/consent-routes.test.tsx` pins what the gate does cover).
 - A native `<dialog>` opened with `showModal()`, so the page behind is inert and focus stays inside; Escape does not close it.
 
 **Me, Privacy** (`components/consent/privacy-settings.tsx`): when the Terms and Privacy Policy were accepted, whether 18+ is confirmed, and a switch for health. Withdrawing is one tap with no confirm (Art. 7(3): as easy as giving it), written as a new row with `source: settings`. A grant to older wording shows the switch off with a line saying so.
 
-**In this version the health switch changes what is recorded and nothing else.** Bodyweight, notes and video are not gated on it. The options are in the PR body.
+**The health switch gates bodyweight, notes (including sick-day notes), the athlete's own replies on clips and video (B1).** Off, they cannot be added and the coach cannot see any already stored; the call-in itself (that the athlete called in sick, and the dates) and a coach's own comments are not part of the switch. Nothing is deleted at that moment: after a withdrawal it is held for 90 days and then deleted, or sooner if the athlete chooses "Delete what's held now". For someone who never agreed, or whose consent is outdated, nothing is auto-deleted: it stays hidden from the coach. Joey's plan (2026-12-09), stated to athletes as a plan on the privacy page, the consent screen and the switch copy: for someone who never agreed, delete what is hidden 12 months after it was first hidden, with an email 30 days before; the job is not built (after go-live, before October 2027). The design, what is and is not gated, and the runbook are in `docs/health-consent-gate.md`. It needs schema v30 and `HEALTH_CONSENT_GATE=on` on the Functions as well as this flag; without them the switch records evidence and does nothing else, as it did before.
 
 ## Turning it on (runbook)
 
+With the health gate (B1) the order in `docs/health-consent-gate.md` applies instead; the steps below turn on the consent screens alone. That order includes a legal-pages step (5a) that the steps below also need: do not skip it.
+
 1. `npm run appwrite:setup -- --dry-run`, then `npm run appwrite:setup` (adds v28; additive, rewrites nothing).
 2. `npm run appwrite:audit` and `npm run appwrite:probe`. Both now cover `consents`.
-3. The legal pages must answer at `/terms` and `/privacy` (another branch).
+3. The legal pages must answer at `/terms` and `/privacy` before step 5: set `NEXT_PUBLIC_LEGAL_PAGES=on` on the Vercel project, redeploy, and check both return 200 on the production URL (they show the draft banner while `LEGAL_REVIEWED` is false). Without it the consent screen links to two 404s (`docs/health-consent-gate.md`, step 5a).
 4. Build with `NEXT_PUBLIC_CONSENT_FLOW=on`, then `E2E_BASE_URL=... npm run e2e:consent`.
 5. Set `NEXT_PUBLIC_CONSENT_FLOW=on` on the Vercel project and redeploy.
 
@@ -100,4 +103,7 @@ Every existing account sees the re-consent screen once, on its next online open.
 | `appwrite/documents/write.ts` | `recordConsent`, the one function that writes the table |
 | `app/api/consent/route.ts` | The route |
 | `components/consent/` | The three welcome steps, the gate, Me's row, the copy |
+| `lib/legal/health-gate.ts`, `health-gate-client.ts`, `health-gate-copy.ts` | B1: what is gated, the browser's check and hook, the words |
+| `appwrite/documents/health-sync.ts`, `health-verdict.ts`, `health-gate-fn.ts` | B1: the withdrawal sync, the Function's verdicts |
+| `app/api/consent/sync/route.ts` | B1: finish or re-check the sync |
 | `scripts/e2e-consent.mts` | The browser round trip (`npm run e2e:consent`) |

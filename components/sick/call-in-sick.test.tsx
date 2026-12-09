@@ -41,7 +41,7 @@ const setup = (hasCoach: boolean | null = true) => {
 describe("the entry row", () => {
   it("is a 44px row an athlete with a coach can reach, and says who it tells", () => {
     setup();
-    const row = screen.getByRole("button", { name: /Call in sick/ });
+    const row = screen.getByRole("button", { name: /Mark days as not training/ });
     expect(row).toHaveClass("min-h-[44px]");
     expect(within(row).getByText("Tell your coach")).toBeInTheDocument();
   });
@@ -59,15 +59,15 @@ describe("the entry row", () => {
   it("still shows a call-in already made after the coach has gone, so it can be ended", () => {
     mine.value.spells = [spell()];
     setup(false);
-    expect(screen.getByRole("region", { name: "Off sick" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "I’m better" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Not training" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Back to training" })).toBeInTheDocument();
   });
 });
 
 /** Opens the sheet and returns it, for `within`. */
 async function openSheet(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole("button", { name: /Call in sick|Add days/ }));
-  return screen.getByRole("dialog", { name: "Call in sick" });
+  await user.click(screen.getByRole("button", { name: /Mark days as not training|Add days/ }));
+  return screen.getByRole("dialog", { name: "Mark days as not training" });
 }
 
 describe("the sheet", () => {
@@ -83,7 +83,7 @@ describe("the sheet", () => {
   it("calls in for today with one tap, and goes away", async () => {
     const user = setup();
     const sheet = await openSheet(user);
-    await user.click(within(sheet).getByRole("button", { name: "Call in sick" }));
+    await user.click(within(sheet).getByRole("button", { name: "Mark as not training" }));
     expect(mine.value.callIn).toHaveBeenCalledWith({ startsOn: "2026-11-27", endsOn: "2026-11-27", note: "" });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
@@ -92,9 +92,9 @@ describe("the sheet", () => {
     const user = setup();
     const sheet = await openSheet(user);
     fireEvent.change(within(sheet).getByLabelText("Through"), { target: { value: "2026-11-30" } });
-    await user.type(within(sheet).getByLabelText(/Note for your coach/), "Flu, back Tuesday");
-    await user.click(within(sheet).getByRole("button", { name: "Call in sick" }));
-    expect(mine.value.callIn).toHaveBeenCalledWith({ startsOn: "2026-11-27", endsOn: "2026-11-30", note: "Flu, back Tuesday" });
+    await user.type(within(sheet).getByLabelText(/Note for your coach/), "Back Tuesday");
+    await user.click(within(sheet).getByRole("button", { name: "Mark as not training" }));
+    expect(mine.value.callIn).toHaveBeenCalledWith({ startsOn: "2026-11-27", endsOn: "2026-11-30", note: "Back Tuesday" });
   });
 
   it("moves the last day along when the first is set past it, so a range is never backwards", async () => {
@@ -109,7 +109,7 @@ describe("the sheet", () => {
     const user = setup();
     const sheet = await openSheet(user);
     fireEvent.change(within(sheet).getByLabelText("From"), { target: { value: "2026-11-25" } });
-    await user.click(within(sheet).getByRole("button", { name: "Call in sick" }));
+    await user.click(within(sheet).getByRole("button", { name: "Mark as not training" }));
     expect(mine.value.callIn).toHaveBeenCalledWith({ startsOn: "2026-11-25", endsOn: "2026-11-27", note: "" });
   });
 
@@ -117,8 +117,8 @@ describe("the sheet", () => {
     const user = setup();
     const sheet = await openSheet(user);
     fireEvent.change(within(sheet).getByLabelText("Through"), { target: { value: "2027-02-01" } });
-    expect(within(sheet).getByRole("alert")).toHaveTextContent(/up to 31 days/);
-    expect(within(sheet).getByRole("button", { name: "Call in sick" })).toBeDisabled();
+    expect(within(sheet).getByRole("alert")).toHaveTextContent(/Up to 31 days at a time/);
+    expect(within(sheet).getByRole("button", { name: "Mark as not training" })).toBeDisabled();
   });
 
   it("will not send with a day cleared", async () => {
@@ -126,7 +126,7 @@ describe("the sheet", () => {
     const sheet = await openSheet(user);
     fireEvent.change(within(sheet).getByLabelText("Through"), { target: { value: "" } });
     expect(within(sheet).getByRole("alert")).toHaveTextContent("Pick both days.");
-    expect(within(sheet).getByRole("button", { name: "Call in sick" })).toBeDisabled();
+    expect(within(sheet).getByRole("button", { name: "Mark as not training" })).toBeDisabled();
   });
 
   it("cuts a note at the column's length at the field, so nothing is cut behind the athlete's back", async () => {
@@ -155,30 +155,30 @@ describe("the sheet", () => {
 
 describe("sick today", () => {
   it("says so, until when, with the note, and what the athlete will wonder: the coach knows and nothing moved", () => {
-    mine.value.spells = [spell({ note: "Flu" })];
+    mine.value.spells = [spell({ note: "Away" })];
     setup();
-    const card = screen.getByRole("region", { name: "Off sick" });
-    expect(within(card).getByText("Off sick until Sunday 29 Nov")).toBeInTheDocument();
-    expect(within(card).getByText("Flu")).toBeInTheDocument();
+    const card = screen.getByRole("region", { name: "Not training" });
+    expect(within(card).getByText("Not training until Sunday 29 Nov")).toBeInTheDocument();
+    expect(within(card).getByText("Away")).toBeInTheDocument();
     expect(within(card).getByText(/Your coach knows\. Nothing in your program has moved/)).toBeInTheDocument();
   });
 
   it("says today when today is the last day", () => {
     mine.value.spells = [spell({ startsOn: "2026-11-27", endsOn: "2026-11-27" })];
     setup();
-    expect(screen.getByText("Off sick today")).toBeInTheDocument();
+    expect(screen.getByText("Not training today")).toBeInTheDocument();
   });
 
   it("runs back-to-back call-ins into one stretch", () => {
     mine.value.spells = [spell({ id: "a", endsOn: "2026-11-27" }), spell({ id: "b", startsOn: "2026-11-28", endsOn: "2026-12-01", createdAt: "2026-11-27T09:00:00.000Z" })];
     setup();
-    expect(screen.getByText("Off sick until Tuesday 1 Dec")).toBeInTheDocument();
+    expect(screen.getByText("Not training until Tuesday 1 Dec")).toBeInTheDocument();
   });
 
-  it("ends it with I'm better, from today", async () => {
+  it("ends it with Back to training, from today", async () => {
     mine.value.spells = [spell()];
     const user = setup();
-    await user.click(screen.getByRole("button", { name: "I’m better" }));
+    await user.click(screen.getByRole("button", { name: "Back to training" }));
     expect(mine.value.end).toHaveBeenCalledWith("2026-11-27");
   });
 
@@ -187,7 +187,7 @@ describe("sick today", () => {
     const user = setup();
     const sheet = await openSheet(user);
     expect(within(sheet).getByLabelText("From")).toHaveValue("2026-11-30");
-    await user.click(within(sheet).getByRole("button", { name: "Call in sick" }));
+    await user.click(within(sheet).getByRole("button", { name: "Mark as not training" }));
     expect(mine.value.callIn).toHaveBeenCalledWith({ startsOn: "2026-11-30", endsOn: "2026-11-30", note: "" });
   });
 
@@ -207,13 +207,13 @@ describe("sick today", () => {
 });
 
 describe("a call-in still to come", () => {
-  it("shows it with its dates and a Cancel, rather than saying the athlete is sick now", async () => {
+  it("shows it with its dates and a Cancel, rather than saying the athlete is not training now", async () => {
     mine.value.spells = [spell({ startsOn: "2026-12-04", endsOn: "2026-12-05", note: "Dentist, then rest" })];
     const user = setup();
-    const card = screen.getByRole("region", { name: "Sick, coming up" });
-    expect(within(card).getByText("Sick Friday 4 Dec to Saturday 5 Dec")).toBeInTheDocument();
+    const card = screen.getByRole("region", { name: "Not training, coming up" });
+    expect(within(card).getByText("Not training Friday 4 Dec to Saturday 5 Dec")).toBeInTheDocument();
     expect(within(card).getByText("Dentist, then rest")).toBeInTheDocument();
-    expect(screen.queryByText(/Off sick/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Not training today|Not training until/)).not.toBeInTheDocument();
     await user.click(within(card).getByRole("button", { name: "Cancel" }));
     expect(mine.value.end).toHaveBeenCalledWith("2026-11-27");
   });
@@ -222,7 +222,7 @@ describe("a call-in still to come", () => {
     mine.value.spells = [spell({ startsOn: "2026-11-20", endsOn: "2026-11-22" })];
     setup();
     expect(screen.queryByRole("region")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Call in sick/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Mark days as not training/ })).toBeInTheDocument();
   });
 });
 

@@ -48,6 +48,7 @@ describe("dry run", () => {
       api_tokens: { delete: 1, anonymise: 0, retain: 0 },
       consents: { delete: 0, anonymise: 1, retain: 0 },
       access_codes: { delete: 0, anonymise: 1, retain: 0 },
+      health_holds: { delete: 1, anonymise: 0, retain: 0 },
       profiles: { delete: 1, anonymise: 0, retain: 0 },
     });
     // clipB1 is pointed at by setA2 but stamped to B: never in scope.

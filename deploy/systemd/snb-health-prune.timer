@@ -1,0 +1,14 @@
+# Runs snb-health-prune.service daily. Install with the service, then
+# `systemctl enable --now snb-health-prune.timer`. NOT installed by the repo.
+[Unit]
+Description=Run the SNB health prune daily
+
+[Timer]
+# After the nightly backup (03:15 plus up to 10 minutes) has had time to finish,
+# so a prune never runs against a half-written backup window.
+OnCalendar=*-*-* 05:00:00
+RandomizedDelaySec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

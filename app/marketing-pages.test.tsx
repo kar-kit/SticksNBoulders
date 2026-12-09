@@ -16,6 +16,7 @@ import { MarketingPage } from "@/components/marketing/marketing-page";
 import { COACH_SEES, linkConsentSentence } from "@/lib/coach/link";
 import { LEGAL_REVIEWED, REVIEWED, REVIEWED_AS_OF, TESTIMONIAL, VAT_NOTE } from "@/lib/marketing/config";
 import { FAQS } from "@/lib/marketing/faq";
+import { BACKUP_WINDOW_LONG, BACKUP_WINDOW_SHORT } from "@/lib/legal/backup-window";
 
 /**
  * The public pages make promises on the product's behalf, so this test holds the
@@ -74,6 +75,9 @@ describe("every public page", () => {
   }
 });
 
+/** The sentences of a page that talk about backups or snapshots. */
+const backupSentences = (text: string): string[] => text.split(/(?<=[.!?])\s+/).filter((x) => /backup|snapshot/i.test(x));
+
 describe("the legal pages", () => {
   it("print their open gaps and the draft notice until a solicitor has reviewed them", () => {
     if (LEGAL_REVIEWED) return;
@@ -121,9 +125,76 @@ describe("the legal pages", () => {
   it("state the backup windows and what survives erasure", () => {
     const { container } = render(PAGES.privacy());
     const text = (container.textContent ?? "").replace(/\s+/g, " ");
-    expect(text).toMatch(/kept for 14 days on our server and for 30 days on a second machine/);
+    // The window comes from lib/legal/backup-window.ts and no figure is hard-coded (round 3, item 8).
+    expect(text).toContain(BACKUP_WINDOW_LONG);
+    expect(text).toMatch(/A second copy of it is kept on another virtual disk of the same physical server/);
+    expect(backupSentences(text).filter((x) => /30 days|14 days|thirty days|two weeks|2 weeks/i.test(x))).toEqual([]);
+    // The Gap about longer host-level backups is a statement now: four protected archives, all older than the first account.
+    expect(text).not.toMatch(/whether any host-level backup/);
+    expect(text).toMatch(/four whole-server archives, taken in January 2025, May 2025, 20 September 2026 and 25 September 2026/);
+    // Round 8 (Wendy L23, L24; Joey 2026-12-09): no "earliest account" date, a fifth copy named with an open end date.
+    expect(text).not.toMatch(/earliest account|7 October 2026/);
+    expect(text).toMatch(/A fifth copy, of our database and its settings, was taken on 14 September 2026 before a software upgrade and has no end date yet/);
+    expect(text).toMatch(/\[To confirm: the date this fifth copy will be deleted \(Joey to set\)\]/);
+    expect(text).toMatch(/All five were taken before the first real account was created\. Any earlier account was a test account of mine, with no other person.s data\./);
+    // 2026-12-03 (Mr. Mackey): never "offsite" or a second machine, and no encryption claim for the backups.
+    expect(text).not.toMatch(/offsite|off-site|second machine|encrypted backups?/i);
+    expect(text).toMatch(/no promise that a backup of your data exists/);
     expect(text).toMatch(/within one month of your request/);
     expect(text).toMatch(/shown to your linked coach/);
+  });
+
+  it("says the AI coding tool can reach live data through the admin key, and claims no standing database connection (round 7, Joey 2026-12-09: .vscode/mcp.json removed)", () => {
+    const { container } = render(PAGES.privacy());
+    const text = (container.textContent ?? "").replace(/\s+/g, " ");
+    expect(text).toMatch(/Claude Code from Anthropic, under an Enterprise plan with training on our data switched off/);
+    expect(text).toMatch(/including live data it can reach through the admin key\. Each use of the admin key is logged\./);
+    expect(text).not.toMatch(/database connection/i);
+  });
+
+  it("describe the health hold as built: hidden from the coach, held 90 days after a withdrawal only, in backups and the export, notes on not-training days and replies covered, the days marked as not training not", () => {
+    const { container } = render(PAGES.privacy());
+    const text = (container.textContent ?? "").replace(/\s+/g, " ");
+    expect(text).not.toMatch(/only records the withdrawal|does not yet stop using the data/i);
+    expect(text).toMatch(/We hold them, away from your coach, for 90 days after you took your consent back, and then delete them from the live service/);
+    // Only a withdrawal starts the clock. Never-agreed data: a stated plan, not yet built (round 5, Joey 2026-12-09).
+    expect(text).toMatch(/The 90 days start only when you take your consent back/);
+    expect(text).toMatch(/stay hidden from your coach\. We do not delete them automatically yet\. If you never agree, or do not agree to a new version, we plan to delete what is hidden 12 months after we first hid it, and we will email you 30 days before/);
+    expect(text).toMatch(/that deletion is not built yet: it ships after go-live and before the first hidden data turns 12 months old \(October 2027\)/);
+    expect(text).not.toMatch(/not deleted by us on any timetable/);
+    expect(text).toMatch(/Backups of your account taken before the deletion still hold the data until they expire/);
+    expect(text).toMatch(/included if you ask us for a copy of your data/);
+    // Joey, 8 Dec 2026: sick-day notes and replies are covered; the call-in and a coach's comments are not.
+    expect(text).not.toMatch(/Sick-day notes and comments on clips are not covered/);
+    expect(text).not.toMatch(/sick-day notes and comments on clips do not/);
+    expect(text).toMatch(/your notes on sets, sessions and days you mark as not training, your replies on clips/);
+    expect(text).toMatch(/The fact that you marked days as not training, with their dates, and your coach's own comments are not covered/);
+    expect(text).toMatch(/Delete what's held now/);
+    // Round-2 finding 6: say what the app really does. The athlete still sees their
+    // own weigh-ins and replies; only the coach loses them.
+    expect(text).toMatch(/your coach cannot read any of it/);
+    expect(text).toMatch(/You can still see your own weigh-ins and replies in the app/);
+    expect(text).not.toMatch(/the app does not show them to you/);
+  });
+
+  it("print the controller's postal address in full, as Joey gave it on 2026-12-09 (street, Covent Garden, postcode), with London as the postal town", () => {
+    const { container } = render(PAGES.privacy());
+    const text = (container.textContent ?? "").replace(/\s+/g, " ");
+    expect(text).toContain("71-75 Shelton Street, Covent Garden, London WC2H 9JQ");
+  });
+
+  it("build the backup window from the one constant, say it for backups of an account, and claim no 30 or 14 days", () => {
+    for (const page of [PAGES.privacy, PAGES.terms]) {
+      const { container, unmount } = render(page());
+      const text = (container.textContent ?? "").replace(/\s+/g, " ");
+      expect(text).toContain(BACKUP_WINDOW_LONG);
+      expect(text).toContain(`backups of your account ${BACKUP_WINDOW_SHORT}`);
+      // Other figures on the pages (a complaint's 30 days, the audit log's two weeks) are not backup claims.
+      expect(backupSentences(text).filter((x) => /30 days|14 days|thirty days|two weeks|2 weeks/i.test(x))).toEqual([]);
+      // Never an unqualified promise about every backup.
+      expect(text).not.toMatch(/all (of )?(our )?backups|leaves our backups/i);
+      unmount();
+    }
   });
 
   it("do not promise billing, a cap or a backup that does not exist", () => {
@@ -131,6 +202,21 @@ describe("the legal pages", () => {
     const text = container.textContent ?? "";
     expect(text).toMatch(/Billing is not switched on yet/);
     expect(text).toMatch(/do not promise the service will be uninterrupted/);
+  });
+
+  it("state no price, founding-price lock or athlete cap: no figure is public until the public launch (Joey, 2026-12-09)", () => {
+    for (const page of [PAGES.terms, PAGES.privacy]) {
+      const { container, unmount } = render(page());
+      const text = (container.textContent ?? "").replace(/\s+/g, " ");
+      // The Terms' liability cap (£100 if nothing was paid) is a contract term, not a price, so only the old price figures are forbidden.
+      expect(text).not.toMatch(/£\s?(29|39)\b|\b(29|39)\s?(pounds|GBP)|£\s?\d+\s?(a|per|\/)\s?month/i);
+      expect(text).not.toMatch(/\bup to \d+ athletes|\b\d+ athletes per coach/i);
+      expect(text).not.toMatch(/price stays at|for as long as their subscription runs/i);
+      unmount();
+    }
+    const { container } = render(PAGES.terms());
+    const text = (container.textContent ?? "").replace(/\s+/g, " ");
+    expect(text).toMatch(/coaches will pay one price per coach\. We will tell you the date and the price in writing before the first charge/);
   });
 });
 

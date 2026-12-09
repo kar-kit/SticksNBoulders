@@ -3,7 +3,7 @@
 import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { saveConsents } from "@/lib/legal/consent-store";
-import { CURRENT_VERSIONS } from "@/lib/legal/versions";
+import { CURRENT_VERSIONS, type ConsentSource } from "@/lib/legal/versions";
 import { HEALTH_COPY, TERMS_COPY } from "./copy";
 import { Tick } from "./tick";
 
@@ -12,8 +12,20 @@ import { Tick } from "./tick";
  * explicit, and it must never ride along with the Terms). Unticked, optional
  * and plainly skippable: Continue with the box empty is the same as Skip, and
  * nothing is recorded either way. Only a tick writes a row.
+ *
+ * Shown in /welcome to a new account (source "welcome") and, after the
+ * required step, in the re-consent popup to an existing account that has never
+ * answered (source "reconsent"); the words are the same in both.
  */
-export function HealthStep({ userId, onDone }: { userId: string; onDone: () => void }) {
+export function HealthStep({
+  userId,
+  onDone,
+  source = "welcome",
+}: {
+  userId: string;
+  onDone: () => void;
+  source?: Extract<ConsentSource, "welcome" | "reconsent">;
+}) {
   const headingId = useId();
   const [agreed, setAgreed] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -28,7 +40,7 @@ export function HealthStep({ userId, onDone }: { userId: string; onDone: () => v
     setBusy(true);
     setError(null);
     try {
-      await saveConsents(userId, "welcome", [{ kind: "health", version: CURRENT_VERSIONS.health, granted: true }]);
+      await saveConsents(userId, source, [{ kind: "health", version: CURRENT_VERSIONS.health, granted: true }]);
       onDone();
     } catch {
       setError(TERMS_COPY.failed);

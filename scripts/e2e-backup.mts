@@ -29,7 +29,7 @@ import { profilePermissions, sessionPermissions, setPermissions } from "../appwr
 import { dumpInstance } from "../appwrite/backup/dump";
 import { restoreBackup } from "../appwrite/backup/restore";
 import { readBackup, writeBackup } from "../appwrite/backup/files";
-import { appwriteSource, appwriteTarget } from "./backup-driver";
+import { appwriteSource, appwriteTarget, sameInstant } from "./backup-driver";
 
 dedupeSdkWarnings();
 
@@ -200,6 +200,49 @@ check(
   (await restoreBackup(target, fromDisk)).rows.sets.created === 0,
 );
 check("the first restore reported what it created", report.rows.sets.created === 1);
+
+// --- do the dumped dates survive a restore? ----------------------------
+// Settles an [Unverified] (round-4 N4): whether Appwrite 1.9.6 accepts
+// `$createdAt` and `$updatedAt` in `data` on a server-side create, and keeps
+// them. It decides whether SNB_RESTORE_KEEP_DATES=yes may be used. A finding,
+// not a failure: restores without the option never send them.
+console.log("\nDated restore (SNB_RESTORE_KEEP_DATES)");
+{
+  const keepTarget = appwriteTarget(adminDb, users, teams, { databaseId: db, keepDates: true });
+  const wanted = "2026-01-02T03:04:05.000Z";
+  let verdict: "honoured" | "ignored" | "rejected";
+  let detail = "";
+  try {
+    await adminDb.deleteRow({ databaseId: db, tableId: "profiles", rowId: profile.$id });
+    await keepTarget.putRow("profiles", {
+      $id: profile.$id,
+      $permissions: profile.$permissions,
+      $createdAt: wanted,
+      $updatedAt: wanted,
+      data: { user_id: athlete.$id, display_name: "Joey Pang", units: "kg", created_at: new Date().toISOString() },
+    });
+    const back = await adminDb.getRow({ databaseId: db, tableId: "profiles", rowId: profile.$id });
+    verdict = sameInstant(back.$createdAt, wanted) ? "honoured" : "ignored";
+    detail = `$createdAt came back as ${back.$createdAt}`;
+  } catch (error) {
+    verdict = "rejected";
+    detail = error instanceof Error ? error.message : String(error);
+    // The row is gone, and teardown deletes it anyway; put a plain one back so teardown finds it.
+    await adminDb
+      .createRow({
+        databaseId: db,
+        tableId: "profiles",
+        rowId: profile.$id,
+        data: { user_id: athlete.$id, display_name: "Joey Pang", units: "kg", created_at: new Date().toISOString() },
+        permissions: profile.$permissions,
+      })
+      .catch(() => {});
+  }
+  console.log(`  ${verdict === "honoured" ? "PASS" : "NOTE"}  the server ${verdict} the dumped dates (${detail})`);
+  if (verdict !== "honoured") {
+    console.log("        Leave SNB_RESTORE_KEEP_DATES unset, restore with the health gate off, and run health:sync after (docs/backups.md).");
+  }
+}
 
 // --- teardown ---------------------------------------------------------
 for (const [tableId, row] of [["sets", set], ["sessions", session], ["profiles", profile]] as const) {

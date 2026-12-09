@@ -36,7 +36,7 @@ const STATE_LABEL: Record<DayState["kind"], string> = {
   upcoming: "",
   missed: "Missed",
   // F31: skipped on purpose, in the athlete's own words -- not a gap to explain.
-  sick: "Sick",
+  sick: "Not training",
   earlier: "",
 };
 
@@ -286,7 +286,7 @@ function DayDetail({
         </p>
       ) : null}
       {dayState.kind === "sick" ? (
-        <p className="m-0 text-ui text-muted">You called in sick for this day. Nothing has moved, and you can still do it.</p>
+        <p className="m-0 text-ui text-muted">You marked this day as not training. Nothing has moved, and you can still do it.</p>
       ) : null}
       {dayState.kind === "done" ? (
         <>

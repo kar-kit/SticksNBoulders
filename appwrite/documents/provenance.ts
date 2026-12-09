@@ -93,6 +93,8 @@ export function expectedStamp(tableId: string, row: Row): string[] | null {
         return POLICIES.push_subscriptions({ userId: str(row, "user_id") });
       case "consents":
         return POLICIES.consents({ userId: str(row, "user_id") });
+      case "health_holds":
+        return POLICIES.health_holds({ athleteId: str(row, "athlete_id") });
       case "access_codes":
         // Names nobody to stamp for: the policy is empty. A scan that finds a
         // grant on one of these rows has found a row written around the helper.

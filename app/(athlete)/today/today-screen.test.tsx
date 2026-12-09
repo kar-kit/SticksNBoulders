@@ -324,23 +324,23 @@ describe("Today, the way into Coach Feedback", () => {
   });
 });
 
-describe("the Call in sick entry (F31)", () => {
+describe("the Mark days as not training entry (F31)", () => {
   it("is absent, not greyed out, for an athlete with no coach", () => {
     badge.hasCoach = false;
     setup();
-    expect(screen.queryByRole("button", { name: /Call in sick/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Mark days as not training/ })).not.toBeInTheDocument();
   });
 
   it("waits while it is not known whether there is a coach, rather than flickering in", () => {
     badge.hasCoach = null;
     setup();
-    expect(screen.queryByRole("button", { name: /Call in sick/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Mark days as not training/ })).not.toBeInTheDocument();
   });
 
   it("is a row above the Start button for an athlete with a coach, and never replaces it", () => {
     badge.hasCoach = true;
     setup();
-    const row = screen.getByRole("button", { name: /Call in sick/ });
+    const row = screen.getByRole("button", { name: /Mark days as not training/ });
     const start = screen.getByRole("button", { name: "Start a session" });
     expect(row.compareDocumentPosition(start) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });

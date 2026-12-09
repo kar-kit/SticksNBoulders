@@ -190,6 +190,7 @@ named equals the user being erased.
 | `profiles` | `user_id` | delete |
 | `exercises` | `owner_id` | delete (their custom exercises; the global library has no owner) |
 | `sessions`, `sets`, `bodyweight_entries`, `stats_rollups`, `sick_days` | `athlete_id` | delete |
+| `health_holds` | `athlete_id` | delete. The athlete's own held notes and clip pointers (B1, docs/health-consent-gate.md). Exported with the rest of their rows, erased with them, and erased before the sets they name. Held data is also deleted by `health:prune` 90 days after a withdrawal, whether or not anyone asks |
 | `set_comments` | `athlete_id` | delete, **including the coach's comments on their sets**: `athlete_id` is required, so there is no tombstone |
 | `set_comments` | `author_id` | delete their own words, including on other athletes' sets (as a coach). The athlete's replies under them stay and render as orphaned replies (docs/comments.md) |
 | `comment_reactions` | `athlete_id`, `author_id` | delete |
@@ -203,6 +204,7 @@ named equals the user being erased.
 | `coach_athlete_links` | either side | delete. Normally links are revoked, never deleted (docs/coach-links.md); for erasure the row itself names the person |
 | `push_subscriptions`, `api_tokens`, `api_requests` | `user_id` / `owner_id` | delete |
 | `consents` | `user_id` | **kept as evidence, minimised** [SME to confirm]: `user_id` becomes `h` plus the first 35 hex characters of the operator log's subject hash (the 36 characters the column holds; matches the log line by prefix), permissions emptied so only the API key reads it. The other columns are already the minimum: kind, version, granted, `accepted_at`, and `source`, a required enum naming the screen that asked, which the schema will not let us null. One switch flips this to delete-all: `CONSENTS_ON_ERASURE` in `scripts/dsar/scope.ts` |
+| `health_holds` | `athlete_id` | **delete** (schema v30). The athlete's own notes and clip pointers, moved out of a set or session while they do not hold the health consent (`docs/health-consent-gate.md`). Their data, readable by them alone, so an access request includes it (the export shows which set or session each came from) and an erasure removes it. The clip files a hold points at are found by their own stamp, which names the athlete alone, so `dsar:export` and `dsar:delete` reach them as before. Nothing else names the athlete in this table |
 
 No placeholder is used on comments, reactions, reviews or read marks, so those
 delete instead. Their author column is what `appwrite/documents/provenance.ts`
@@ -263,16 +265,45 @@ until their retention runs out:
   kept dump names it, so also about 14 days. If a dump fails validation, the
   script prunes nothing (docs/backups.md), so a run of failed dumps stretches
   the window.
-- **Offsite copy (`SNB_BACKUP_OFFSITE`).** Kept 30 days (Joey, 29 Nov
-  2026). `npm run backup:prune-offsite -- <offsite dir> --yes` runs daily at
-  04:45 on the second machine and removes dumps taken more than 30 days ago
-  and the clips only they named (docs/backups.md, section 3). So erased data
-  leaves the offsite copy within 30 days of the erasure. If the prune ever
-  stops running, run it by hand 30 days after each erasure and note it in the
-  register.
-- **Host-level backups** of the Appwrite VM (Docker volumes, MariaDB).
-  [Unverified] retention: whoever runs the box decides. Find out and state it
-  in the privacy policy.
+- **The second copy (`SNB_BACKUP_OFFSITE`, which is only the variable's name).**
+  A second copy on another virtual disk of the same physical server (atlas), kept
+  30 days (Joey, 29 Nov 2026). The prune is scheduled: [Fact: read-only check of
+  atlas, 7 Dec 2026] `/etc/cron.d/snb-offsite-prune` runs
+  `/usr/local/sbin/snb-prune-offsite.py /srv/snb-backups/dumps --yes` daily at 04:45
+  (atlas's clock, Europe/London, so 04:45 UTC in winter), and removes dumps taken
+  more than 30 days ago and the clips only they named (the same rules as
+  `npm run backup:prune-offsite`, docs/backups.md, section 3). So erased data
+  leaves the second copy within 30 days of the erasure. If the prune ever stops
+  running, run it by hand 30 days after each erasure and note it in the register.
+  Do not call this copy offsite when talking to a requester.
+- **Other copies of the server** (docs/backups.md, section 3a): a weekly whole-server
+  backup (vzdump) of forge on atlas (the last 2 kept, so each is gone about 14 days
+  after the next run; it contains forge's root disk, so it contains the 14 nightly
+  dumps in `~/snb-backups`, and erased data can sit in a nightly dump until day 14 and
+  in a vzdump up to about day 28), the vault replica (vault replicates `Main/snd-data`
+  and `Main/Server/VM-Backups` to the `MainBackup` pool; retention is the source's,
+  2 weeks, measured 2026-12-09), ZFS snapshots of the clip dataset on vault (2 weeks), and the Appwrite VM's
+  Docker volumes (the database is MongoDB, `appwrite-mongodb`). Four whole-server
+  archives of forge stay protected on vault (January 2025, May 2025, 20 September
+  2026 and 25 September 2026), and a fifth copy (`~/appwrite-backup-pre-1.9.6` on
+  forge, 14 September 2026, no end date yet); all five predate the first real account
+  (16 Oct 2026; any earlier account was Joey's test account), so they hold no other
+  person's data. Any
+  one-off archive made after the first account must have an end date or be excluded,
+  or the backup-window claim fails (docs/backups.md, section 3a).
+- **Held health data.** An athlete who withdrew their health consent has bodyweight,
+  notes and clips held in `health_holds` and athlete-only files (docs/health-consent-gate.md).
+  `dsar:export` includes them (and the sick-day notes and the athlete's own replies, which
+  are held or withheld the same way) and `dsar:delete` erases them with the rest. Left
+  alone, `health:prune` deletes them 90 days after a WITHDRAWAL, and only a withdrawal: an
+  athlete who never agreed, or whose consent is outdated, has no withdrawal row, so their
+  held data is kept, hidden from the coach, and is not auto-deleted. `health:prune`'s dry
+  run prints `kept, not deleted: <A> athlete(s), <N> item(s) (never agreed or outdated
+  consent: hidden from the coach, not auto-deleted)`. It runs daily on forge once the
+  systemd timer is installed (docs/health-consent-gate.md, "Scheduling the prune"; not
+  installed by the repo, so check `systemctl list-timers snb-health-prune.timer` on forge
+  before telling a requester so). A dump taken during the hold carries them until it
+  expires, which is the same 14 and 30 day windows as everything else.
 - **The export folder** you made before erasing, and anything you emailed.
 
 What to say about it: backups are kept for a limited period for disaster
@@ -322,14 +353,19 @@ Match the formality of their message. Plain text, no legal boilerplate.
 
 > Your account and everything linked to it has been deleted from Sticks N
 > Boulders today: your profile, training, clips, comments and settings. Your
-> coach can no longer see any of it. Copies in our backups will be gone within
-> 30 days; they are only kept in case the system needs restoring, and nobody
+> coach can no longer see any of it. Backups of your account will be gone within
+> about six weeks (the figure in `lib/legal/backup-window.ts`); they are only kept in case the system needs restoring, and nobody
 > uses them otherwise. If you want to come back later you are welcome to sign
 > up again, but nothing from before will be there.
 
-30 days is the longest window (the offsite copy, section 4), and holds only
-while the daily offsite prune runs and the host-level backup retention is no
-longer than that [Unverified].
+The window told to a requester is the one constant in `lib/legal/backup-window.ts`
+("within about six weeks" today), not a figure to type here. It is the honest
+figure while the vault replica's retention is the source's 2 weeks (measured
+2026-12-09, docs/backups.md, section 3a). It holds only while the daily prune on
+atlas runs, the weekly whole-server backup keeps its last 2, vault's snapshots expire,
+and no one-off archive made after the account was created is still there (the
+checklist is in section 3a). The four protected archives on vault predate every
+account, so they hold nothing of an account created since.
 
 **To each athlete of an erased coach:**
 
@@ -359,7 +395,7 @@ request is closed. When closed, replace the name and email with the
 | Export run | 2026-12-03, sent 2026-12-03 by encrypted zip, folder deleted |
 | Erasure run | 2026-12-03, `outcome: complete`, coach-ok: no |
 | Backup check | `appwrite:backup` passed 2026-12-03 |
-| Offsite pruned | 2027-01-02 (30 days on) |
+| Second copy pruned | 2027-01-02 (30 days on) |
 | Closed | 2026-12-03, reply sent |
 
 The operator log (`SNB_DSAR_LOG`) is the machine half: one JSON line per
@@ -382,7 +418,7 @@ that would.
 - [ ] `appwrite:backup` run, no blocking problem.
 - [ ] Coach's athletes told (if any).
 - [ ] Requester told, with the backup window.
-- [ ] Calendar reminder at +30 days: confirm the offsite prune has removed every dump older than the erasure (`backup:prune-offsite -- <dir>` lists none older than the erasure date).
+- [ ] Calendar reminder at +30 days (and at the window in `lib/legal/backup-window.ts`): confirm the second-copy prune has removed every dump older than the erasure (`backup:prune-offsite -- <dir>` lists none older than the erasure date). The second copy is only one path: the weekly vzdump and the vault replica carry the longer tail (docs/backups.md, 3a).
 - [ ] Register closed, personal details replaced with the hash.
 
 ---
@@ -396,11 +432,13 @@ that would.
    recorder overwritten by `_erased_user`.
 3. **Anonymised programs** lose the coach's free-text notes and keep their
    structure.
-4. **Offsite retention** is 30 days, enforced by `backup:prune-offsite`.
+4. **Retention of the second copy** is 30 days, enforced by the daily prune on atlas (`/etc/cron.d/snb-offsite-prune`).
 
 ## Still open
 
 - **Rectification** (Art. 16) has no script: today it is an edit in the
   console or the athlete fixing it in the app.
-- **Host-level backup retention** [Unverified]: if it is longer than 30 days,
-  it, not the offsite copy, sets the window the requester is told.
+- **Host-level backup retention** (the Appwrite VM's Docker volumes) [Unverified]:
+  if it is ever longer than the window in `lib/legal/backup-window.ts`, it sets the window the
+  requester is told. The weekly whole-server backup, the vault replica, vault's snapshots
+  and the protected archives are listed in docs/backups.md, section 3a.

@@ -1,6 +1,6 @@
 import { Client, Query, TablesDB } from "node-appwrite";
 import { z } from "zod";
-import { changesState, stateFromRows, type ConsentChange, type ConsentState } from "@/lib/legal/consent";
+import { changesState, holds, stateFromRows, type ConsentChange, type ConsentState } from "@/lib/legal/consent";
 import {
   CONSENT_KINDS,
   CONSENT_SOURCES,
@@ -10,6 +10,7 @@ import {
   type ConsentSource,
 } from "@/lib/legal/versions";
 import { CONSENT_PAGE, CONSENT_TABLE } from "./consent";
+import { REQUEST_FILE_PAGES, syncHealthVisibility, type FileScanCursor, type HealthSyncResult, type HealthSyncStore } from "./health-sync";
 import type { RowWriter } from "./row-writer";
 import { recordConsent, type WriteDeps } from "./write";
 
@@ -53,6 +54,8 @@ export async function consentStateFor(tables: ConsentTables, databaseId: string,
   return stateFromRows(page.rows.filter((row) => row.user_id === userId).reverse());
 }
 
+const healthHeld = (state: ConsentState): boolean => holds(state, "health");
+
 const Body = z.object({
   source: z.enum(CONSENT_SOURCES),
   consents: z
@@ -68,9 +71,46 @@ export type ConsentReason =
   | "not-withdrawable"
   | "age-required";
 
+/**
+ * What the health sync reports to the browser: whether it finished and which
+ * way it went. Counts and ids stay on the server.
+ */
+export interface HealthSyncSummary {
+  direction: HealthSyncResult["direction"];
+  /** False when more is left to do (a big account, a step that failed, or a file scan the ceiling stopped): call /api/consent/sync again. */
+  complete: boolean;
+  /** Present, and true, when the file scan stopped at its ceiling. Never a reason to treat the athlete as clean. */
+  filesLimited?: true;
+  /** Where the next call carries on; hand it back as the body's `cursor`. Absent when every bucket was read. */
+  cursor?: FileScanCursor;
+}
+
+export const summaryOf = (result: Pick<HealthSyncResult, "direction" | "complete" | "filesLimited" | "fileCursor">): HealthSyncSummary => ({
+  direction: result.direction,
+  complete: result.complete,
+  ...(result.filesLimited ? { filesLimited: true as const } : {}),
+  ...(result.fileCursor ? { cursor: result.fileCursor } : {}),
+});
+
+/** Rows one request may move. A route has a time limit; the browser asks again while `complete` is false. */
+export const SYNC_BUDGET = 60;
+
+/**
+ * What a request may spend: the rows, and a ceiling on the bucket scans
+ * (`REQUEST_FILE_PAGES`, round-2 finding 4, shared by the three buckets).
+ * Past the ceiling the result says `filesLimited`, is not complete, and
+ * carries a cursor, so the browser's next request carries on from where this
+ * one stopped (round-4 N1). `noteFilesLimited` logs it.
+ */
+export const REQUEST_SYNC = { budget: SYNC_BUDGET, maxFilePages: REQUEST_FILE_PAGES } as const;
+
+export function noteFilesLimited(where: string, result: { filesLimited: boolean }): void {
+  if (result.filesLimited) console.warn(`[consent] ${where}: the file scan hit its ceiling (${REQUEST_FILE_PAGES} list calls); answering incomplete, the browser carries on from the cursor`);
+}
+
 export type SaveConsentResult =
   | { status: "invalid"; reason: ConsentReason }
-  | { status: "saved"; written: number; state: ConsentState };
+  | { status: "saved"; written: number; state: ConsentState; sync?: HealthSyncSummary };
 
 /**
  * Validates a submission against lib/legal/versions.ts. Pure, so every rule
@@ -107,7 +147,20 @@ export function readSubmission(
 /** Age first, so a request that dies halfway never leaves terms without 18+. */
 const WRITE_ORDER: readonly ConsentKind[] = ["age18", "terms", "privacy", "health"];
 
-type Ctx = { tables: ConsentTables; databaseId: string; callerId: string; now: () => Date; newId: () => string };
+type Ctx = {
+  tables: ConsentTables;
+  databaseId: string;
+  callerId: string;
+  now: () => Date;
+  newId: () => string;
+  /**
+   * The health-consent sync's store (docs/health-consent-gate.md). Given by
+   * the route, which only exists while NEXT_PUBLIC_CONSENT_FLOW is on. Absent
+   * in every caller that predates B1, and then a health change records
+   * evidence and does nothing else, exactly as it did.
+   */
+  health?: HealthSyncStore;
+};
 
 export async function saveConsents(ctx: Ctx, body: unknown): Promise<SaveConsentResult> {
   const submission = readSubmission(body);
@@ -127,13 +180,27 @@ export async function saveConsents(ctx: Ctx, body: unknown): Promise<SaveConsent
     return new Date(last);
   };
   let written = 0;
+  let healthChanged = false;
   for (const change of ordered) {
     // A repeated identical grant is a no-op: a double tap or a retry must not
     // pad the evidence with rows that say nothing new.
     if (!changesState(state, change)) continue;
     await recordConsent({ ...deps, now: stamp }, { userId: ctx.callerId }, { ...change, source: submission.source });
     written += 1;
+    if (change.kind === "health") healthChanged = true;
   }
   if (written > 0) state = await consentStateFor(ctx.tables, ctx.databaseId, ctx.callerId);
-  return { status: "saved", written, state };
+  if (!(healthChanged && ctx.health)) return { status: "saved", written, state };
+
+  // The evidence is written; now make the product agree with it. A failure
+  // here never undoes the consent row (that is the athlete's word, and the
+  // evidence of it): it answers "not complete" and the browser asks again.
+  try {
+    const result = await syncHealthVisibility(ctx.health, ctx.callerId, REQUEST_SYNC);
+    noteFilesLimited("consent change", result);
+    return { status: "saved", written, state, sync: summaryOf(result) };
+  } catch (error) {
+    console.error("[consent] health sync failed", error);
+    return { status: "saved", written, state, sync: { direction: healthHeld(state) ? "restore" : "withhold", complete: false } };
+  }
 }

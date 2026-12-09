@@ -10,7 +10,7 @@ phone and to any browser he turns it on in.
 |---|---|---|
 | A set gains a clip (create with `video_file_id`, or an update whose clip file is under 10 minutes old) | every coach on an **active** link to the athlete | the athlete; a self-coached athlete; a revoked coach |
 | A comment created by the athlete on their own set (`author_id === athlete_id`) | the same | the coach's own comments; edits; deletes |
-| A call-in sick created by the athlete (F31, schema v27) | the same | the athlete; a revoked coach. Ending or cancelling one never notifies. No per-type switch: a coach who muted clips and replies still hears it. Dates only, never the note. See docs/call-in-sick.md |
+| A call-in created by the athlete (F31, schema v27; the coach reads it as "not training") | the same | the athlete; a revoked coach. Ending or cancelling one never notifies. No per-type switch: a coach who muted clips and replies still hears it. Dates only, never the note. See docs/call-in-sick.md |
 | Anything else: reactions, reviews, weigh-ins, unrelated set edits | nobody | |
 
 Forged rows (a set or comment whose stamp does not prove its author,
@@ -20,6 +20,8 @@ within seconds and they must not reach a lock screen first.
 Each coach has per-type switches, **New clips** and **Athlete replies**,
 stored on each device row and applied to all of that coach's devices. The
 call-in sick event of F31 has none; see docs/call-in-sick.md.
+
+**A change to push wording needs the notify Function redeployed.** The title and body are built inside the Function (`functions/notify/src/main.ts` imports `lib/push/dispatch`, which imports `lib/push/message.ts`), and the bundle is what runs. A Vercel deploy alone changes only `public/sw.js` (the collapsed title) and leaves the first-notification title as the Function last shipped it. After changing `lib/push/message.ts`, run `npm run appwrite:functions` (see "Wording bumps" in docs/health-consent-gate.md for the order) and check the deployment is the new one.
 
 ## Pieces
 
@@ -92,7 +94,7 @@ the file. Limits, all [Inference]:
   network. An open list would be a request-forgery primitive.
 - One device is one row: the row id is derived from sha256 of the endpoint,
   and `endpoint_hash` is unique-indexed (a 1024-character unique index is past
-  what MariaDB keys in full). A device another account registered is handed
+  what Appwrite's MariaDB adapter keys in full; forge itself runs MongoDB, and the schema is written to work on both). A device another account registered is handed
   over to whoever subscribes on it next.
 - 404/410 from a push service deletes the row (`outcomeFor`); other failures
   keep it and leave `last_success_at` stale.

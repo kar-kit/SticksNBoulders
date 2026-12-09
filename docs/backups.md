@@ -8,7 +8,7 @@ neither:
 
 | | What it protects against | Who owns it |
 | --- | --- | --- |
-| **Host-level backup** — Docker volumes and the MariaDB data directory | the machine dying, the disk failing, a bad `docker compose down -v` | the person who runs the box |
+| **Host-level backup**: Docker volumes and the MongoDB data directory (`appwrite-mongodb`, `mongo:8.2.5` [Fact: `docker ps` on forge, 8 Dec 2026]) | the machine dying, the disk failing, a bad `docker compose down -v` | the person who runs the box |
 | **`npm run appwrite:backup`** — this document | a bad migration, a wrong `appwrite:reset`, a schema change that eats data, and moving to Cloud in January | this repo |
 
 **The API-level dump is not a substitute for the host-level one.** It cannot
@@ -27,8 +27,9 @@ npm run appwrite:backup                 # writes .appwrite-backup/<timestamp>/
 npm run appwrite:backup -- --keep 14    # and prunes to the newest 14
 ```
 
-`SNB_BACKUP_DIR` overrides where it writes. `SNB_BACKUP_OFFSITE` copies it
-off the machine afterwards — step 3.
+`SNB_BACKUP_DIR` overrides where it writes. `SNB_BACKUP_OFFSITE` copies it to a
+second location afterwards (step 3). The name is an identifier from before the
+wording was corrected: that copy is not offsite.
 
 Each dump is a directory, and clips live once in `files/` beside them:
 
@@ -156,12 +157,17 @@ A nightly dump, keeping a fortnight. As the user that owns the checkout:
 ```
 
 The script exits non-zero if the dump is short, a clip is still not whole
-after six attempts, the dump fails its own validation, or the offsite copy fails, so a
+after six attempts, the dump fails its own validation, or the copy to the second location fails, so a
 cron mail or a log check is enough to notice.
+
+[Fact: read-only check of forge, 7 Dec 2026] In production this is not a cron line but a
+systemd timer on forge: `snb-backup.timer` (`OnCalendar=*-*-* 03:15:00`, up to 10 minutes of
+random delay) runs `snb-backup.service`, which runs `appwrite:backup -- --keep 14` with
+`SNB_BACKUP_DIR=/home/websprint-server/snb-backups` and `SNB_BACKUP_OFFSITE=atlas-backup:/`.
 
 ---
 
-## 3. Get it off the machine
+## 3. A second copy
 
 Set `SNB_BACKUP_OFFSITE` and every dump is copied there with `rsync` after it
 is written:
@@ -176,16 +182,28 @@ credential: SSH authenticates with the keys in `~/.ssh`, and the script never
 prints the value.
 
 **It must not be on the TrueNAS pool that holds the clips.** A copy on the same
-pool is not off the machine; it dies with the pool.
+pool dies with the pool.
+
+**What this copy is, and what to call it.** In production the destination is
+`atlas-backup:/` on atlas (`/srv/snb-backups`, a separate logical volume on atlas), and
+atlas is the physical server that also runs forge's VM. So it is "a second copy on
+another virtual disk of the same physical server". It survives the loss of forge's
+VM or its disk. It does not survive the loss of atlas. Never describe it as offsite,
+off the machine or on a second machine, in the privacy policy, the Terms or the Coach
+Agreement. Nothing is encrypted at rest on forge, atlas or the dump directories
+(plain LVM and ext4, dumps are plain JSON and clip copies), and rsync over SSH
+encrypts the transfer only, so also never claim encrypted backups or encryption at
+rest. What is true: self-hosted servers we control, access limited by network and
+account permissions, backups sent over encrypted SSH.
 
 The copy runs in three steps — `files/`, then the dump without its manifest,
 then the manifest — so an interrupted copy leaves a directory the restore
 refuses, never one it trusts. Clips already at the destination are not sent
 again. rsync checks a whole-file checksum on everything it transfers.
 `appwrite:backup` never deletes anything at the destination: its pruning is
-local, so a bad local prune cannot reach the far copy.
+local, so a bad local prune cannot reach the second copy.
 
-**Offsite retention is 30 days** (Joey, 29 Nov 2026). The far copy is pruned
+**Retention of the second copy is 30 days** (Joey, 29 Nov 2026). It is pruned
 by a separate command, run on the box that holds it (or against a mount of
 it), dry run by default:
 
@@ -207,13 +225,97 @@ example:
 45 4 * * *  cd /path/to/SticksNBoulders && /usr/bin/npm run backup:prune-offsite -- /mnt/offsite/snb --yes >> /var/log/snb-offsite-prune.log 2>&1
 ```
 
-So data erased from the instance (docs/dsar-runbook.md) leaves the offsite
-copy within 30 days of the erasure, provided this job runs. [Unverified] that
-it is scheduled: nothing in this repo can check the offsite box's crontab.
+So data erased from the instance (docs/dsar-runbook.md) leaves the second
+copy within 30 days of the erasure, provided this job runs. [Fact: read-only
+check of atlas, 7 Dec 2026] It is scheduled: `/etc/cron.d/snb-offsite-prune` on
+atlas runs `45 4 * * *` as `snbbackup`, calling `/usr/local/sbin/snb-prune-offsite.py
+/srv/snb-backups/dumps --yes` (a Python script on atlas with the same rules as the
+npm command, not the npm command itself) and logging to `/srv/snb-backups/prune.log`.
+Cron uses atlas's clock, Europe/London, which is the same as UTC in winter and an
+hour behind it in summer. Nothing in this repo can check atlas's crontab, so
+re-check it if the schedule is ever in doubt.
 
 Without the variable the dump stays local, and the script says so on every
 run. B2, R2 or Drive are reachable by mounting them (e.g. `rclone mount`) and
 pointing the variable at the mount; this script only speaks rsync.
+
+---
+
+## 3a. Every copy of an account's data, and how long each lives
+
+This is the list the privacy policy, the Terms and the erasure runbook rest on. A
+copy that is not on it is a copy nobody has promised anything about.
+
+**The user-facing figure is one constant**, `lib/legal/backup-window.ts`
+(`BACKUP_WINDOW_SHORT`, today "within about six weeks"). The Privacy Policy, the
+Terms and the health switch copy all build their backup sentence from it, and a test
+(`lib/legal/backup-window.test.ts`, `app/marketing-pages.test.tsx`) fails any page that
+hard-codes 30 days or 14 days. Vault's replica retention is the source's, 2 weeks
+(measured 2026-12-09, below), so the figure holds; if a retention changes, the
+user-facing figure changes in one constant.
+
+| Copy | Where | Kept | Basis |
+| --- | --- | --- | --- |
+| Nightly dumps (`appwrite:backup -- --keep 14`) | forge, `SNB_BACKUP_DIR` (`~/snb-backups`, on forge's root disk) | 14 days | `snb-backup.service`, 03:15 [Fact: `systemctl cat snb-backup.service` on forge, 8 Dec 2026] |
+| Second copy of the dumps | atlas, another virtual disk of the same physical server | 30 days | `/etc/cron.d/snb-offsite-prune` on atlas (section 3) |
+| Weekly whole-server backup (vzdump) of forge | atlas (Proxmox backup job); contains forge's root disk, so it contains the 14 nightly dumps | the last 2, so each copy is gone about 14 days after the next run: up to about day 28 | Sunday 02:30, snapshot mode, keep-last 2 [Fact: set up by Joey's orchestrator on atlas, 8 Dec 2026; not in this repo]. The job first runs Sunday 2026-12-13 and no weekly forge archive exists before then [Fact: `pvesm list MainBackups --vmid 100` on atlas, Mackey, 2026-12-09] |
+| Vault replica of the above | vault replicates `Main/snd-data` and `Main/Server/VM-Backups` to the `MainBackup` pool | Retention is the source's, 2 weeks (measured 2026-12-09: replication tasks 10 and 12 retention SOURCE, snapshot tasks 13 and 14 2 WEEK, 14 snapshots each) | TrueNAS replication and snapshot tasks [Fact: `midclt call replication.query`, `pool.snapshottask.query`, `zfs list -t snapshot` on vault, Mackey, 2026-12-09; the oldest snapshot was 26 Nov on all four datasets] |
+| ZFS snapshots of the clip dataset | vault | 2 weeks | vault's snapshot tasks 13 and 14 [Fact: measured 2026-12-09, as above] |
+| Protected archives | vault, `/mnt/Main/Server/VM-Backups/dump` | none: see the next paragraph | |
+| Pre-upgrade Appwrite copy | forge, `~/appwrite-backup-pre-1.9.6` (config and volumes) | none set; dated 14 Sep 2026 | [Fact: found by Mackey, 2026-12-09, read-only `find`]. [Inference] It predates the first real account (16 October 2026), so it holds no real account's data, like the four protected archives; any earlier account was Joey's test account (Joey, 2026-12-09, [Unverified] beyond his word). The Privacy Policy names it as a fifth copy and renders its end date as an open item (Gap) for Joey to set. Give it an end date, or delete it once Joey confirms it is no longer needed, and then close the Gap |
+
+**What that adds up to** [Inference from the rows above]. Erased data can sit in a
+nightly dump until day 14, in a weekly vzdump (which contains those dumps) for up to
+about day 28, and then in whatever the vault replica still holds: the snapshots of
+`Main/Server/VM-Backups` taken in that window, for the replica's retention. With the
+replica at 2 weeks the tail is about six weeks (14 days in the dump, up to 28 in the
+vzdump, and the replica's 2 weeks on top). The copy on `Main/snd-data` carries the clip
+dataset on the same terms as its snapshots. **`lib/legal/backup-window.ts` ("within
+about six weeks") is the honest figure** now that the replica retention is the
+source's 2 weeks [Fact: measured 2026-12-09]. [Unverified] until the forge prune
+(oldest dump 29 Nov, 10 days old on 2026-12-09), the atlas 30-day prune ("prune 0" in
+its log) and vault's first snapshot expiry (night of 9 to 10 Dec) have each run once;
+re-check about 2026-12-10 (oldest vault snapshot 27 Nov), 2026-12-13 after 03:00 (a
+`2026_12_13` qemu-100 file in `pvesm list MainBackups --vmid 100`), about 2026-12-14
+(no forge dump dated 29 Nov) and about 2026-12-29 (no atlas dump older than 30 days).
+
+That is true while the nightly prune, the atlas prune, the weekly job's keep-last,
+vault's replication retention and its snapshot expiry all run, and while no one-off
+archive made after the first account was created is still there.
+
+**Protected archives.** Four whole-server archives of forge sit on vault, protected
+(so the weekly job's prune cannot touch them): January 2025, May 2025, 20 September
+2026 and 25 September 2026. They predate the first real account: the live accounts were
+all created on 16 October 2026 or later [Fact: read-only check of the Appwrite users,
+8 Dec 2026]. Any earlier account was a test account of Joey's, with no other person's
+data, and has been deleted (a test clip from mid-September had no real content and is
+gone) [Fact: Joey, 2026-12-09; Unverified beyond his word]. The "earliest account, 7
+October 2026" in earlier drafts of this section and of the policy was a reviewer's read,
+is contradicted by September clip files, and is withdrawn (Wendy L23). So none holds
+another person's data, and the Privacy Policy says that, as a statement, in place of
+the open question "whether any host-level backup is kept longer than 30 days" (the
+answer is yes: these four, and the fifth copy in the table above, named in the policy
+as well, with its end date open: Wendy L24). That is a fact about those four files,
+not a rule. **Any one-off archive, copy or snapshot of the server or its data made after
+the first account existed must be given an end date when it is made (write it in the
+file's notes and in this table), or be excluded from the held-data scope, or it breaks
+the backup-window claim for everyone whose data it holds.** Before an archive is made,
+ask whether it needs to outlive the window; if it does, the policy copy has to say so
+first. [SME to confirm] that the policy's wording of the four archives is enough.
+
+Checklist (run it before the consent flag goes on, and when an erasure is confirmed to a
+requester):
+
+- [ ] No archive made on or after 16 Oct 2026 (the first real account) is older than the
+  window in `lib/legal/backup-window.ts`, and none has no end date. Read-only:
+  `ssh vault 'ls -la --time-style=long-iso /mnt/Main/Server/VM-Backups/dump | grep qemu-100'`
+  lists every forge archive with its date; the only ones older than 16 Oct 2026 should be
+  the four above, and anything newer must appear in the table above with an end date.
+- [ ] The weekly job on atlas keeps 2 (`ssh atlas 'cat /etc/pve/jobs.cfg'`, read-only).
+- [ ] The TrueNAS replication retention for `Main/snd-data` and `Main/Server/VM-Backups`
+  matches what `lib/legal/backup-window.ts` says (read-only: the replication tasks in the
+  TrueNAS UI). Measured 2026-12-09: SOURCE, 2 weeks.
+- [ ] `/etc/cron.d/snb-offsite-prune` is still on atlas (section 3).
 
 ---
 
@@ -253,8 +355,132 @@ acknowledged. A clip that still fails stops the restore, and a re-run picks it
 up. Keep it sequential while the instance runs with that limit, and run big
 backups and restores off-peak, when nobody is uploading sets.
 
-Restoring from the offsite copy works the same way: pass the dump directory
+Restoring from the second copy works the same way: pass the dump directory
 there, with `files/` beside it.
+
+**Before any restore, switch the health gate off in the Functions; after it, switch it back on.**
+`appwrite:restore` creates every row and file again, so the validate-row Function hears a create
+event for each one, and Appwrite queues one Function execution per row and per file. Files cannot
+carry a creation date at all, and rows do not either unless you ask (below). With
+`HEALTH_CONSENT_GATE=on` the Function would judge every restored file, and every row that was not
+dated, as created today for an athlete who has withdrawn, and delete it (a withdrawn athlete's
+withheld weigh-ins, replies and clips; an account that never answered is only withheld, never
+deleted, since round 3). So `appwrite:restore --yes` **refuses to run** while the validate-row
+Function's `HEALTH_CONSENT_GATE` variable is `on`, or cannot be read, unless
+`SNB_RESTORE_WITH_GATE_ON=yes` is set in the shell (`appwrite/backup/restore-gate.ts`; the plan
+prints the gate's state and writes nothing either way).
+
+**The gate goes back on only after the row and file counts match the dump and the sync's dry run has
+nothing to change. Draining the executions first lowers the odds of a mismatch; it is not the check.** A bulk restore queues one execution per
+row and per file, and [Inference] the Functions worker can run behind the restore. [Inference] The
+Function reads `HEALTH_CONSENT_GATE` from its variables when an execution *runs*, not when it was
+queued, so an execution still waiting when you flip the variable would run with the gate on and
+judge a restored row (round-4 N4). [Fact: W2 live test, 2026-12-09] A variable change reaches a
+Function only after a NEW deployment (`POST deployments/duplicate`, or `npm run appwrite:functions`,
+which creates one); a warm runtime keeps the old environment. So after every flip below, confirm
+that a fresh execution reads the new value before relying on it. The drain checks below lean on that and on an execution-list filter
+that is also [Unverified], so neither can be the thing that says it is safe. The backstop is the pair
+under "Verify nothing was judged", and it needs both halves: the count comparison catches an
+execution that DELETED something (a count is a count whatever the runtime did), and the `health:sync`
+dry run catches one that withheld or held something (counts do not move for those). Do the drain
+first, then both checks, and trust them over the drain.
+
+1. Drain, as a precaution. In the Appwrite Console, Functions, validate-row, Executions: filter by status. There must be
+   no `waiting` and no `processing` execution. Or ask the API for them (the same key the scripts
+   use, taken from the environment; nothing is printed):
+   `curl -s -G "$NEXT_PUBLIC_APPWRITE_ENDPOINT/functions/validate-row/executions" -H "X-Appwrite-Project: $NEXT_PUBLIC_APPWRITE_PROJECT_ID" -H "X-Appwrite-Key: $APPWRITE_API_KEY" --data-urlencode 'queries[]={"method":"equal","attribute":"status","values":["waiting","processing"]}' --data-urlencode 'queries[]={"method":"limit","values":[1]}'`
+   and read `total`: it must be `0`. [Unverified] that 1.9.6's execution list filters on `status`
+   (the Console filter is the fallback).
+2. Cross-check it does not rest on one reading: `total` with no filter (the count of executions
+   the restore caused) must stop growing. Read it twice a minute apart; two equal readings with
+   step 1 at `0` is drained. [Unverified] on a restore of this size: nothing here has been run
+   against an instance.
+3. Only then run the sync and the verification below, and turn the gate on once the counts match.
+   A drain that reads clean never replaces the count comparison.
+
+**Verify nothing was judged (both checks, before the gate goes on and again a few minutes after).**
+
+1. **Counts, which catch deletions only.** A gate-on execution that ran late and DELETED a restored
+   row or file shows up as a live count below the dump's. For the tables and buckets the gate can
+   delete from (`bodyweight_entries`, `set_comments`, and the three health buckets):
+
+   ```bash
+   B=.appwrite-backup/<timestamp>
+   for t in bodyweight_entries set_comments health_holds; do
+     echo "$t dump: $(jq '.rows | length' $B/tables/$t.json)"
+   done
+   # files.json lists every bucket's files, avatars included: count the three health buckets only.
+   for b in set_videos set_video_posters set_video_proxies; do
+     echo "$b dump: $(jq --arg b $b '[.[] | select(.bucketId == $b)] | length' $B/files.json)"
+   done
+   # live rows: Console, Databases, <table>, the total at the foot of the list.
+   # live files, same key as the drain check above (nothing is printed but the total):
+   for b in set_videos set_video_posters set_video_proxies; do
+     echo "$b live: $(curl -s -G "$NEXT_PUBLIC_APPWRITE_ENDPOINT/storage/buckets/$b/files" -H "X-Appwrite-Project: $NEXT_PUBLIC_APPWRITE_PROJECT_ID" -H "X-Appwrite-Key: $APPWRITE_API_KEY" --data-urlencode 'queries[]={"method":"limit","values":[1]}' | jq .total)"
+   done
+   ```
+
+   A live count lower than the dump's means an execution ran with the gate on: restore that table or
+   bucket again (a restore skips what is there). A `health_holds` count HIGHER than the dump's is also
+   a finding: an execution moved a note or a clip pointer into a hold. The numbers match right after a
+   restore into an empty instance and differ legitimately only for rows and files written between the
+   dump and the restore.
+2. **`npm run health:sync` (the dry run), which catches the rest.** What the counts do not see: a
+   weigh-in, reply or clip that was only re-stamped (withheld, count unchanged), and the notes and clip
+   pointers on `sets`, `sessions` and `sick_days` that were moved into `health_holds` (those three
+   tables are not compared at all). The dry run must report nothing to change for athletes who hold the
+   consent.
+
+Do not turn the gate on until both are clean.
+
+**Dates on restored rows.** The restore does not send the dump's `$createdAt` and `$updatedAt`
+by default. [Unverified] that Appwrite 1.9.6 accepts them in `data` on a server-side create, and if
+the server refuses them every row of a disaster-recovery restore would fail, so they are opt-in:
+`SNB_RESTORE_KEEP_DATES=yes` sends them (`scripts/backup-driver.ts`, `putRow`), and a 400 with them
+on names them in the error and says to unset the variable. `npm run e2e:backup` on the scratch
+project settles it: its "Dated restore" section re-creates a row with a past `$createdAt` and
+prints PASS when the server honoured it, or NOTE (ignored, or rejected, with the server's message).
+Until that has printed PASS, leave the variable unset. Even when it does, files carry no date, so
+the gate stays off for the restore either way.
+
+So:
+
+```bash
+HEALTH_CONSENT_GATE=off npm run appwrite:functions     # before the restore: the gate does nothing
+npm run appwrite:restore -- .appwrite-backup/<timestamp> --yes
+# wait for the validate-row executions to drain (above, a precaution), then:
+npm run health:sync -- --yes                           # hides what must be hidden (below)
+# verify the row and file counts against the dump (above): this is the check
+HEALTH_CONSENT_GATE=on npm run appwrite:functions      # only after the sync AND the drain
+```
+
+Skipping the first line used to be the one way a restore deleted health data on its own; the
+script now stops you. [Fact: `appwrite/backup/restore-gate.test.ts`; the Function's own rule is
+unit-tested in `health-gate-fn.test.ts` ("an account restored while the gate is on").] Skip the
+first and last lines when the gate was never on.
+
+**After any restore, run `npm run health:sync -- --yes`.** A restore puts back
+rows exactly as the dump held them. If an athlete withdrew their health consent
+after that dump was taken, the restored rows carry their bodyweight, notes and clip
+pointers in the shared tables, readable by their coach, and the consent row in the
+dump may even pre-date the withdrawal. The sync reads the consent table and hides
+again whatever it says must be hidden (hold, re-stamp, clear). Run it before anyone
+is told the restore is done, and run `npm run health:prune` (dry run, then `--yes`)
+beside it so held data past its 90 days goes again, since a restore also brings back
+what the prune or the athlete's "Delete what's held now" had already deleted (the prune
+only deletes for athletes who withdrew; athletes who never agreed are kept, not deleted).
+Both are in docs/health-consent-gate.md.
+
+**What the dump holds of the health gate.** `health_holds` is a table in the schema,
+so `appwrite:backup` enumerates it and dumps its rows with their permissions (an
+athlete-only read), and held clips are ordinary files in `set_videos` and so are
+dumped too. A dump therefore holds held data until the dump itself is pruned (14 days
+on the server, 30 days on the second copy, and the longer tails of the weekly copy and the
+vault replica; section 3a lists every copy and the user-facing window). Before schema v30 is applied the table
+does not exist on the instance: the backup, the DSAR export and erase, the e2e purge
+and the orphan sweep read a missing `health_holds` as no rows and carry on
+(`scripts/optional-tables.ts`, which lists it and nothing else). Remove that entry
+once v30 is live everywhere.
 
 A v1 dump (taken before clips were backed up) still restores, with a warning
 that it holds no clips.
@@ -352,7 +578,7 @@ itself goes through the write helper (`appwrite/documents/clip-admin.ts`),
 which accepts only a file that check has cleared.
 
 A swept clip is recoverable with `appwrite:restore` from the covering dump
-while `--keep` retains it, and from the offsite copy after that.
+while `--keep` retains it, and from the second copy after that.
 
 The residual race: a phone that finishes an upload, then stays offline more
 than 14 days before its queued attach lands, gets a set pointing at a deleted

@@ -127,11 +127,11 @@ describe("push: collapse per athlete", () => {
     const sick = (id: string) =>
       sickMessage({ athleteId: "athlete_a", athleteName: "Joey", sickId: id, startsOn: "2026-11-27", endsOn: "2026-11-27" });
     await w.push(sick("sk-1"));
-    expect(w.shown[0]).toMatchObject({ title: "Joey called in sick", tag: "sick:athlete_a", renotify: true });
+    expect(w.shown[0]).toMatchObject({ title: "Joey is not training", tag: "sick:athlete_a", renotify: true });
     expect(w.shown[0].data).toMatchObject({ url: "/coach/athletes/athlete_a", kind: "sick" });
     await w.push(sick("sk-2"));
     expect(w.shown).toHaveLength(1);
-    expect(w.shown[0].title).toBe("Joey called in sick 2 times");
+    expect(w.shown[0].title).toBe("Joey marked 2 periods as not training");
     expect(w.shown[0].data.url).toBe("/coach/roster");
     // The same call-in twice (both event spellings) replaces quietly.
     await w.push(sick("sk-2"));
