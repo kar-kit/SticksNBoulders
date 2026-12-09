@@ -50,7 +50,7 @@ import { PRUNE_AFTER_DAYS } from "../appwrite/backup/prune";
 import { VIDEO_BUCKET } from "../lib/video/bucket";
 import { PROXY_CAP } from "../lib/video/proxy-profile";
 import { appwriteBucketSource, appwriteClipStore } from "./backup-driver";
-import { validateRowGateState, workerGateWarning } from "./function-gate";
+import { gateWarningDue, validateRowGateState, workerGateWarning } from "./function-gate";
 import {
   applyPrune,
   applyProxies,
@@ -185,10 +185,15 @@ console.log(`  health gate in this worker: ${healthStore ? "on" : "off"}`);
 {
   const functionGate = await validateRowGateState(new Functions(client));
   const warning = workerGateWarning(healthStore !== null, functionGate);
-  // The timer runs this every minute: a mismatch is said every time, but "could
-  // not read it" only on a dry run, or a key without the functions scope would
-  // fill the journal.
-  if (warning && (functionGate === "on" || !confirmed)) console.error(`\n  ${warning}\n`);
+  // The timer runs this every minute: a mismatch is said every time, "could not
+  // read it" on every dry run and, on a real run, once an hour (a key without
+  // the functions scope would otherwise fill the journal, or say nothing).
+  const gateNote = join(STATE_DIR, "gate-note");
+  const lastSaidAt = await readFile(gateNote, "utf8").then(Number, () => null);
+  if (warning && gateWarningDue(functionGate, confirmed, Number.isFinite(lastSaidAt) ? lastSaidAt : null, Date.now())) {
+    console.error(`\n  ${warning}\n`);
+    if (confirmed && functionGate === "unknown") await mkdir(STATE_DIR, { recursive: true }).then(() => writeFile(gateNote, String(Date.now()))).catch(() => {});
+  }
 }
 
 console.log(

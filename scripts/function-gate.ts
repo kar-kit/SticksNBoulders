@@ -21,6 +21,26 @@ export async function validateRowGateState(functions: Pick<Functions, "listVaria
   }
 }
 
+/** How often a real run of the worker repeats the "could not read" note (it runs from a timer, every minute). */
+export const UNREADABLE_GATE_NOTE_EVERY_MS = 60 * 60 * 1000;
+
+/**
+ * Round-5 (item 4). Whether `workerGateWarning` is said on this run. A
+ * mismatch ("on") is said every time. "Could not read it" is the case of a key
+ * without the functions scope with the worker's own gate off, which is the
+ * deployed default, so it is said on every dry run and, on a real run, once an
+ * hour: a real run that never said it left an operator who thought the worker
+ * was gated with nothing to tell them it could not be checked, and one that
+ * said it every minute would fill the journal. `lastSaidAt` is when a real run
+ * last said it (null: never). Pure, so every case is a unit test.
+ */
+export function gateWarningDue(functionGate: GateState, confirmed: boolean, lastSaidAt: number | null, now: number): boolean {
+  if (functionGate === "on") return true;
+  if (functionGate !== "unknown") return false;
+  if (!confirmed) return true;
+  return lastSaidAt === null || !(now - lastSaidAt < UNREADABLE_GATE_NOTE_EVERY_MS) || now < lastSaidAt;
+}
+
 /**
  * Round-4 (item 8). The proxy worker asks the consent question only when its
  * own environment has `HEALTH_CONSENT_GATE=on` (make-clip-proxies.mts), a

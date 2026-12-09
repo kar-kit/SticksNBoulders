@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { validateRowGateState, workerGateWarning } from "./function-gate";
+import { UNREADABLE_GATE_NOTE_EVERY_MS, gateWarningDue, validateRowGateState, workerGateWarning } from "./function-gate";
 
 const listing = (variables: Array<{ key: string; value: string }>) => ({ listVariables: vi.fn(async () => ({ total: variables.length, variables })) }) as never;
 const failing = (code: number | undefined) => ({ listVariables: vi.fn(async () => { throw Object.assign(new Error("x"), { code }); }) }) as never;
@@ -17,6 +17,29 @@ describe("validateRowGateState", () => {
   it("is unknown when it cannot be read, which is not the same as off", async () => {
     expect(await validateRowGateState(failing(401))).toBe("unknown");
     expect(await validateRowGateState(failing(undefined))).toBe("unknown");
+  });
+});
+
+describe("gateWarningDue (round-5 item 4)", () => {
+  const now = 1_800_000_000_000;
+  it("says a mismatch on every run, dry or real, whenever it last spoke", () => {
+    expect(gateWarningDue("on", true, now - 1, now)).toBe(true);
+    expect(gateWarningDue("on", false, now - 1, now)).toBe(true);
+  });
+  it("says 'could not read it' on every dry run", () => {
+    expect(gateWarningDue("unknown", false, now - 1, now)).toBe(true);
+  });
+  it("says it on a real run the first time, and again after an hour, not before", () => {
+    expect(gateWarningDue("unknown", true, null, now)).toBe(true);
+    expect(gateWarningDue("unknown", true, now - 60_000, now)).toBe(false);
+    expect(gateWarningDue("unknown", true, now - UNREADABLE_GATE_NOTE_EVERY_MS + 1, now)).toBe(false);
+    expect(gateWarningDue("unknown", true, now - UNREADABLE_GATE_NOTE_EVERY_MS, now)).toBe(true);
+  });
+  it("does not trust a stamp from the future (a clock that moved back)", () => {
+    expect(gateWarningDue("unknown", true, now + 60_000, now)).toBe(true);
+  });
+  it("says nothing when the Function's gate is read as off or unset", () => {
+    for (const state of ["off", "unset"] as const) for (const confirmed of [true, false]) expect(gateWarningDue(state, confirmed, null, now)).toBe(false);
   });
 });
 
