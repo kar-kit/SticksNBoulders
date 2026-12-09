@@ -129,6 +129,10 @@ export function parseFileScanCursor(input: unknown): FileScanCursor | null {
     if (typeof after !== "string" || (after !== "" && !FILE_ID_SHAPE.test(after))) return null;
     out[bucketId] = after;
   }
+  // The scan never writes a cursor with nothing left (it writes none), so an
+  // empty one is forged: read as a cursor it would make a scan that read
+  // nothing report complete.
+  if (Object.keys(out).length === 0) return null;
   return { direction, buckets: out };
 }
 

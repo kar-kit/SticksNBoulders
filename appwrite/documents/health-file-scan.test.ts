@@ -229,12 +229,24 @@ describe("the cursor", () => {
       { direction: "withhold", buckets: { set_videos: 5 } },
       { direction: "withhold", buckets: { set_videos: "../etc" } },
       { direction: "withhold", buckets: { set_videos: "x".repeat(40) } },
+      { direction: "withhold", buckets: {} },
+      { direction: "prune", buckets: { elsewhere: "x" } },
     ]) {
       expect(parseFileScanCursor(bad)).toBeNull();
     }
   });
   it("drops buckets it does not know", () => {
     expect(parseFileScanCursor({ direction: "prune", buckets: { elsewhere: "x", set_videos: "y" } })).toEqual({ direction: "prune", buckets: { set_videos: "y" } });
+  });
+  it("a forged empty-bucket cursor is no cursor, so the scan reads every bucket instead of answering complete", async () => {
+    const w = new HealthWorld(A, C);
+    orphan(w, "set_videos", "zz_orphan");
+    const forged = parseFileScanCursor({ direction: "withhold", buckets: {} });
+    expect(forged).toBeNull();
+    const r = await syncHealthVisibility(w.store, A, { ...REQUEST_SYNC, fileCursor: forged });
+    expect(r.complete).toBe(true);
+    expect(r.files).toBe(1);
+    expect(w.fileReadableBy("set_videos", "zz_orphan", C)).toBe(false);
   });
   it("a scan with nothing left has no cursor, and an empty cursor scans nothing", () => {
     const scan = new FileScan(30, "withhold", { direction: "withhold", buckets: {} });
