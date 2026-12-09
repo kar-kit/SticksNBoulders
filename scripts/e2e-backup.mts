@@ -29,7 +29,7 @@ import { profilePermissions, sessionPermissions, setPermissions } from "../appwr
 import { dumpInstance } from "../appwrite/backup/dump";
 import { restoreBackup } from "../appwrite/backup/restore";
 import { readBackup, writeBackup } from "../appwrite/backup/files";
-import { appwriteSource, appwriteTarget } from "./backup-driver";
+import { appwriteSource, appwriteTarget, sameInstant } from "./backup-driver";
 
 dedupeSdkWarnings();
 
@@ -222,7 +222,7 @@ console.log("\nDated restore (SNB_RESTORE_KEEP_DATES)");
       data: { user_id: athlete.$id, display_name: "Joey Pang", units: "kg", created_at: new Date().toISOString() },
     });
     const back = await adminDb.getRow({ databaseId: db, tableId: "profiles", rowId: profile.$id });
-    verdict = back.$createdAt === wanted ? "honoured" : "ignored";
+    verdict = sameInstant(back.$createdAt, wanted) ? "honoured" : "ignored";
     detail = `$createdAt came back as ${back.$createdAt}`;
   } catch (error) {
     verdict = "rejected";

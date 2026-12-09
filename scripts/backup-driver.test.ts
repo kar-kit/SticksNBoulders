@@ -6,7 +6,7 @@ import { AppwriteException, type Storage, type TablesDB, type Teams, type Users 
 import type { BackupUser } from "../appwrite/backup/types";
 import { restoreBackup } from "../appwrite/backup/restore";
 import { BACKUP_FORMAT_VERSION, type Backup } from "../appwrite/backup/types";
-import { appwriteBucketSource, appwriteSource, appwriteTarget, idleTimeoutMs, keepDatesFrom, RESTORE_KEEP_DATES } from "./backup-driver";
+import { appwriteBucketSource, appwriteSource, appwriteTarget, idleTimeoutMs, keepDatesFrom, RESTORE_KEEP_DATES, sameInstant } from "./backup-driver";
 
 /**
  * The Appwrite half of backup and restore, against hand-rolled SDK fakes.
@@ -657,5 +657,28 @@ describe("appwriteBucketSource downloads", () => {
     expect(idleTimeoutMs({ SNB_BACKUP_IDLE_TIMEOUT_MS: "15000" })).toBe(15_000);
     expect(() => idleTimeoutMs({ SNB_BACKUP_IDLE_TIMEOUT_MS: "soon" })).toThrow(/whole number/);
     expect(() => idleTimeoutMs({ SNB_BACKUP_IDLE_TIMEOUT_MS: "0" })).toThrow(/whole number/);
+  });
+});
+
+describe("sameInstant (the e2e:backup dated-restore verdict)", () => {
+  it("reads the offset form Appwrite 1.9.6 returns as the same instant as the Z form that was sent", () => {
+    expect(sameInstant("2026-01-02T03:04:05.000+00:00", "2026-01-02T03:04:05.000Z")).toBe(true);
+    expect(sameInstant("2026-01-02T03:04:05.000Z", "2026-01-02T03:04:05.000Z")).toBe(true);
+  });
+
+  it("reads another offset for the same moment as the same instant", () => {
+    expect(sameInstant("2026-01-02T04:04:05.000+01:00", "2026-01-02T03:04:05.000Z")).toBe(true);
+  });
+
+  it("a different instant is not the same, down to the millisecond", () => {
+    expect(sameInstant("2026-01-02T03:04:05.001+00:00", "2026-01-02T03:04:05.000Z")).toBe(false);
+    expect(sameInstant("2026-01-03T03:04:05.000+00:00", "2026-01-02T03:04:05.000Z")).toBe(false);
+  });
+
+  it("a value that is not a date is never the same instant, even as itself", () => {
+    expect(sameInstant(undefined, "2026-01-02T03:04:05.000Z")).toBe(false);
+    expect(sameInstant(null, null)).toBe(false);
+    expect(sameInstant("not a date", "not a date")).toBe(false);
+    expect(sameInstant("2026-01-02T03:04:05.000Z", 1767323045000)).toBe(false);
   });
 });

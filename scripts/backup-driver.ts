@@ -390,6 +390,18 @@ export const RESTORE_KEEP_DATES = "SNB_RESTORE_KEEP_DATES";
 /** True only for exactly `yes`, as the gate override is: nothing else turns it on. */
 export const keepDatesFrom = (env: Record<string, string | undefined> = process.env): boolean => env[RESTORE_KEEP_DATES] === "yes";
 
+/**
+ * Whether two timestamps are the same instant. Appwrite returns `$createdAt`
+ * as `2026-01-02T03:04:05.000+00:00` for a `2026-01-02T03:04:05.000Z` that was
+ * sent, so comparing the strings reports a kept date as ignored. A value that
+ * is not a date is never the same instant, not even as itself.
+ */
+export function sameInstant(a: unknown, b: unknown): boolean {
+  if (typeof a !== "string" || typeof b !== "string") return false;
+  const [x, y] = [Date.parse(a), Date.parse(b)];
+  return Number.isFinite(x) && x === y;
+}
+
 export function appwriteTarget(
   db: TablesDB,
   users: Users,
