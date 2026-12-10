@@ -1,4 +1,4 @@
-import { button, defineBlockEmail, firstName, headline, paragraph, prBadges, statTiles, weekChart, type PrBadge, type StatTile } from "../kit";
+import { button, defineBlockEmail, firstName, headline, paragraph, prBadges, statTiles, summaryCard, weekChart, type PrBadge, type StatTile, type SummaryRow } from "../kit";
 
 /**
  * Email 4, "Your week": the Sunday 18:00 (Europe/London) summary to an athlete.
@@ -217,16 +217,16 @@ export const weeklySummaryTemplate = defineBlockEmail<WeeklySummaryData>({
     const tiles: StatTile[] = [
       { label: "Sessions", value: String(sessions), ...(planned !== null && planned > 0 ? { note: `of ${planned} planned` } : {}) },
       { label: "Sets", value: String(count(d.sets)) },
-      { label: "Tonnage, kg", value: formatKgTotal(d.tonnageKg), ...(change ? { note: `${change} on last week` } : {}) },
+      { label: "Tonnage", value: formatKgTotal(d.tonnageKg), ...(change ? { note: `${change} on last week` } : {}) },
     ];
 
-    const top = (
+    const top: SummaryRow[] = (
       [
         ["Squat", d.topSets.squat],
         ["Bench", d.topSets.bench],
         ["Deadlift", d.topSets.deadlift],
       ] as const
-    ).flatMap(([label, set]): StatTile[] => (set && set.loadKg > 0 ? [{ label, value: formatLoad(set.loadKg), note: `x ${count(set.reps)}` }] : []));
+    ).flatMap(([label, set]): SummaryRow[] => (set && set.loadKg > 0 ? [{ label, value: `${formatLoad(set.loadKg)} x ${count(set.reps)}` }] : []));
 
     const heaviestDay = d.dayTonnageKg.reduce((best, v, i) => (v > (d.dayTonnageKg[best] ?? 0) ? i : best), 0);
     const badges: PrBadge[] = prs.map((pr) => ({ lift: oneLine(pr.lift, 60) || "Lift", result: `${formatLoad(pr.loadKg)} x ${count(pr.reps)}`, note: prNote(pr) }));
@@ -242,10 +242,10 @@ export const weeklySummaryTemplate = defineBlockEmail<WeeklySummaryData>({
         days: d.dayTonnageKg.map((kg, i) => ({ label: DAY_LABELS[i], value: Math.max(0, kg), display: formatTonnes(kg), highlight: i === heaviestDay && kg > 0 })),
       }),
       ...(badges.length > 0 ? [paragraph("Personal records this week:"), prBadges(badges)] : []),
-      ...(top.length > 0 ? [paragraph("Heaviest set of the week, by lift:"), statTiles(top)] : []),
+      ...(top.length > 0 ? [paragraph("Heaviest set of the week, by lift:"), summaryCard(top)] : []),
       ...(d.next ? [paragraph(nextName === "" ? `Next up: ${d.next.day}.` : `Next up: ${d.next.day}, ${nextName}.`)] : []),
       button({ label: "Open your week", href: `${ctx.appUrl}/log` }),
-      paragraph("Warm-up sets are not counted in sets or tonnage.", "small"),
+      paragraph("Tonnage is in kilos. Warm-up sets are not counted in sets or tonnage.", "small"),
     ];
   },
 });

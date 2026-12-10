@@ -35,7 +35,7 @@ describe("weekly summary: samples", () => {
       const { text, html } = render(d);
       expect(text, s.id).toContain(`Sessions: ${d.sessions}`);
       expect(text, s.id).toContain(`Sets: ${d.sets}`);
-      expect(text, s.id).toContain(`Tonnage, kg: ${formatKgTotal(d.tonnageKg)}`);
+      expect(text, s.id).toContain(`Tonnage: ${formatKgTotal(d.tonnageKg)}`);
       expect(text, s.id).toContain("Open your week:");
       expect(text, s.id).toContain("Manage notifications:");
       expect(visibleText(html), s.id).toContain("Open your week");
@@ -48,11 +48,11 @@ describe("weekly summary: the strong week", () => {
 
   it("shows the planned count, the change, the records and the heaviest sets", () => {
     expect(text).toContain("Sessions: 4 (of 4 planned)");
-    expect(text).toContain("Tonnage, kg: 24,350 (+12% on last week)");
+    expect(text).toContain("Tonnage: 24,350 (+12% on last week)");
     expect(text).toContain("PR: Squat, 180 kg x 3 (Heaviest yet)");
     expect(text).toContain("PR: Deadlift, 205 kg x 3 (Estimated max 226.5 kg)");
-    expect(text).toContain("Squat: 180 kg (x 3)");
-    expect(text).toContain("Bench: 112.5 kg (x 2)");
+    expect(text).toContain("Squat: 180 kg x 3");
+    expect(text).toContain("Bench: 112.5 kg x 2");
     expect(text).toContain("Mon 5.4t, Tue 0, Wed 7.2t, Thu 0, Fri 8.7t, Sat 3.1t, Sun 0");
     expect(text).toContain("You did all 4 planned sessions this week. 3 personal records in there.");
   });
@@ -83,7 +83,7 @@ describe("weekly summary: light and first weeks", () => {
     expect(text).not.toMatch(/last week/);
     expect(text).not.toContain("PR:");
     expect(text).not.toContain("Personal records");
-    expect(text).toContain("Squat: 120 kg (x 5)");
+    expect(text).toContain("Squat: 120 kg x 5");
     expect(text).not.toContain("Bench:");
     expect(text).not.toContain("Deadlift:");
     expect(text).toContain("You did 1 of 3 planned sessions this week.");
