@@ -1,0 +1,85 @@
+import { describe, expect, it } from "vitest";
+import { CONTACT_EMAIL } from "../../config";
+import { HOSTILE, TEST_CTX, urlsIn, visibleText } from "../kit/testing";
+import { athleteWelcomeTemplate as template, type AthleteWelcomeData } from "./athlete-welcome";
+
+const DATA: AthleteWelcomeData = { athleteName: "Sam Example", coachName: "Rae Example" };
+const render = (data: AthleteWelcomeData) => template.render(data, TEST_CTX);
+const flat = (t: string) => t.replace(/\s+/g, " ");
+const tagsOf = (html: string) => [...html.matchAll(/<(?!br>)[a-z!/][^>]*>/gi)].map((m) => m[0]);
+
+describe("athlete welcome", () => {
+  const mail = render(DATA);
+
+  it("is the early-access thank-you, addressed by first name, with the three next steps", () => {
+    const text = visibleText(mail.html);
+    expect(text).toContain("Thank you for joining the early access programme");
+    expect(text).toContain("Hi Sam, your account is ready");
+    expect(mail.text).toContain("1. Open the app");
+    expect(mail.text).toContain("2. Log your first session");
+    expect(mail.text).toMatch(/Tap Log, then Start a session/);
+    expect(mail.text).toContain("3. Tell us what you find");
+  });
+
+  it("has a fixed subject with no name in it, and a fixed preheader", () => {
+    expect(mail.subject).toBe("Welcome to the Sticks N Boulders early access programme");
+    for (const data of [DATA, { athleteName: HOSTILE, coachName: HOSTILE }]) expect(render(data).subject).toBe(mail.subject);
+    expect(template.preheader(DATA)).toBe("Your account is ready. Here is how to log your first session.");
+    expect(template.preheader(DATA)).not.toContain("Sam");
+  });
+
+  it("links the coach by first name only when the code linked one", () => {
+    expect(mail.text).toContain("You are linked to Rae, so they can see the sessions you log.");
+    expect(render({ athleteName: "Sam Example", coachName: null }).text).not.toContain("You are linked to");
+    expect(mail.text).not.toContain("Example");
+  });
+
+  it("points at Today in the app and at the support address, with no personal token in either", () => {
+    const urls = urlsIn(mail.html).filter((u) => !u.includes("fonts/"));
+    expect(urls).toContain(`${TEST_CTX.appUrl}/today`);
+    expect(urls).toContain(`mailto:${CONTACT_EMAIL}?subject=Sticks%20N%20Boulders%20help`);
+    expect(urls).toContain(`${TEST_CTX.appUrl}/me`);
+    expect(mail.text).toContain(`Open Sticks N Boulders: ${TEST_CTX.appUrl}/today`);
+    expect(flat(mail.text)).toContain(`Email ${CONTACT_EMAIL} and I will reply.`);
+  });
+
+  it("says why they got it and carries the manage line and the controller details", () => {
+    expect(flat(mail.text)).toContain("You are getting this because you created a Sticks N Boulders account with an early-access code.");
+    expect(mail.text).toContain("Manage notifications:");
+    expect(mail.text.replace(/\s+/g, " ")).toContain("Joey Pang, a sole trader trading as Sticks N Boulders");
+  });
+
+  it("loads no image at all: nothing to track, nothing to block", () => {
+    expect(mail.html).not.toMatch(/<img\b/i);
+    expect(mail.html).not.toMatch(/background(?:-image)?[:=]/i);
+  });
+
+  it("has a light design that adapts to dark", () => {
+    expect(template.schemes).toEqual(["light", "dark"]);
+    expect(mail.html).toContain("@media (prefers-color-scheme: dark)");
+    expect(mail.html).toContain('bgcolor="#ffffff"');
+  });
+
+  it("makes nothing a person typed into markup, in either name", () => {
+    const hostile = render({ athleteName: HOSTILE, coachName: HOSTILE });
+    const benign = render({ athleteName: "Sam", coachName: "Rae" });
+    expect(tagsOf(hostile.html).length).toBe(tagsOf(benign.html).length);
+    expect(hostile.html).not.toContain("<script");
+    expect(hostile.subject).not.toMatch(/[\r\n<>]/);
+    expect(hostile.text).not.toContain("\r");
+  });
+
+  it("keeps a very long name from running away: the greeting uses the first name, cut at 40 characters", () => {
+    const long = render({ athleteName: "x".repeat(300), coachName: "y".repeat(300) });
+    expect(long.text).toContain(`Hi ${"x".repeat(40)}, your account is ready`);
+    expect(long.text).not.toContain("x".repeat(41));
+  });
+
+  it("falls back to a neutral greeting for a name with nothing usable in it", () => {
+    expect(render({ athleteName: "<>", coachName: null }).text).toContain("Hi there, your account is ready");
+  });
+
+  it("promises nothing about price, caps, dates or scarcity", () => {
+    expect(mail.text).not.toMatch(/[£$€]|\bfree\b|\bprice\b|\bcap\b|\blimited\b|\bhurry\b|\b20\d\d\b/i);
+  });
+});
