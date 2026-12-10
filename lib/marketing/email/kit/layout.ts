@@ -158,7 +158,7 @@ ${footer}
     ...(showManage ? [`Manage notifications: ${manageHref}`] : []),
     identity,
   ].join("\n");
-  const text = wrap(plain(`${blocksText(options.blocks)}\n\n${footerText}\n`));
+  const text = wrap(plain(`${blocksText(options.blocks)}\n\n${footerText}\n`).replace(/\r\n?/g, "\n"));
 
   return { subject, html, text };
 }

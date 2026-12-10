@@ -75,6 +75,27 @@ export function paragraph(text: string, tone: Tone = "normal"): Block {
   });
 }
 
+/**
+ * A sentence with one link in it: `before`, the link, `after`. For "write to us
+ * at an address" lines, where a whole button would shout. The text part spells
+ * the address out (a mailto shows only its label, which is the address).
+ */
+export function linkParagraph(options: { before: string; label: string; href: string; after?: string }, tone: Tone = "normal"): Block {
+  const href = safeUrl(options.href);
+  const after = options.after ?? "";
+  const text = href.startsWith("mailto:") ? `${options.before}${options.label}${after}` : `${options.before}${options.label} (${href})${after}`;
+  return block(text, ({ p }) => {
+    const cls = tone === "normal" ? CLASS.text : CLASS.muted;
+    const colour = tone === "normal" ? p.text : p.muted;
+    const size = tone === "small" ? "font-size:13px;line-height:20px;" : "font-size:16px;line-height:26px;";
+    return row(
+      p,
+      "16px 36px 0 36px",
+      `<p class="${cls}" style="margin:0;${sans}${size}color:${colour};">${e(options.before)}<a href="${e(href)}" class="${CLASS.accentText}" style="color:${p.accentText};text-decoration:underline;">${e(options.label)}</a>${e(after)}</p>`,
+    );
+  });
+}
+
 export function signoff(name: string, role?: string): Block {
   return block(role ? `${name}\n${role}` : name, ({ p }) =>
     row(

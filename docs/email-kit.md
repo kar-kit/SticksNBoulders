@@ -106,6 +106,7 @@ escaped by the block; no block takes HTML.
 | :-- | :-- | :-- |
 | headline | `headline(text)` | the text |
 | paragraph | `paragraph(text, tone?)`, tone `"normal"` (default), `"muted"`, `"small"`. Line breaks kept | the text |
+| link paragraph | `linkParagraph({ before, label, href, after? }, tone?)`. A sentence with one inline link | the sentence, with the address spelled out (a mailto shows its label) |
 | signoff | `signoff(name, role?)` | name and role |
 | button | `button({ label, href })`. Bulletproof table button, square in Outlook | `Label: url` |
 | stat tiles | `statTiles([{ label, value, note? }])`, one to four. Four stack on a phone | `Label: value (note)` per line |
@@ -208,3 +209,37 @@ previews, and it reads every feature used. [Unverified] until a test message is
 opened in Apple Mail, Gmail (web and app) and Outlook for Windows. The clip
 card's poster is a background image, so Outlook for Windows shows the dark tile
 and the play badge without the picture; that is by design.
+
+## The access-code sign-up emails: what the system knows
+
+Two templates exist for early-access sign-up, **not wired to anything**:
+`athlete-welcome` (to the athlete) and `coach-athlete-joined` (to the coach the
+code was issued under). Where the trigger belongs, and what it has in hand:
+
+- **The trigger.** `performSignup` in `app/api/signup/signup.ts`, after the
+  result is `created`. At that moment the route has, in memory: the normalised
+  code, the athlete's email address (as typed, normalised), the display name they
+  chose (required, NFKC-folded, no `@`), the new user id, the claimed code's
+  `coachId` (or null), and whether linking worked (`linked`, `linkStatus`).
+  Sending must not fail the sign-up: the account and the claim are already real,
+  so a send error is logged and swallowed, never turned into a 500.
+- **The `access_codes` row** (`appwrite/documents/access-code-admin.ts`) holds:
+  `coach_id` (null if the code links nobody), `label` (the issuer's note, a first
+  name or initials, never an email), `created_at`, `expires_at`, `status`
+  (`active` or `revoked`), `uses`, `claimed_by` (user id) and `claimed_at`. There
+  is no "issued by" column: Joey is the only issuer, from the dashboard.
+- **Not stored on the code:** the athlete's email and name (they live on the
+  Appwrite account and profile), and the coach's name and email (the account
+  and profile of `coach_id`; the dashboard already resolves a coach name).
+- **"Codes left"** is not a stored quota. It is derivable: the number of rows
+  with this `coach_id` that `deriveAccessStatus` calls active (unclaimed,
+  unexpired, not revoked). That needs one list query by `coach_id` after the
+  claim. [Inference] it counts codes Joey has issued under the coach, not an
+  allowance the coach has.
+- **Privacy.** The `label` is Joey's note and can name someone other than the
+  person who redeemed it. No coach can read access codes today (`permissions: []`),
+  so showing the label in the coach's email is a new disclosure of Joey's own
+  note. Mr. Mackey's lens applies before it ships. [SME to confirm]
+- **Sending needs** the coach's email address, which is on the coach's account
+  (admin `Users.get`), not on anything the route holds. The athlete's address is
+  in hand. Sending uses `deliver.ts` and Resend, which this branch does not touch.

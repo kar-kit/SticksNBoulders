@@ -7,6 +7,7 @@ import {
   divider,
   headline,
   image,
+  linkParagraph,
   paragraph,
   prBadges,
   resolveImage,
@@ -237,6 +238,16 @@ describe("blocks", () => {
     expect(weekChart({ title: "Volume", days: [{ label: "A", value: 1 }, { label: "B", value: 2 }] }).text).toBe("Volume\nA 1, B 2");
     expect(() => weekChart({ days: [{ label: "A", value: 1 }] })).toThrow();
     expect(() => weekChart({ days: Array.from({ length: 8 }, () => ({ label: "x", value: 1 })) })).toThrow();
+  });
+
+  it("linkParagraph puts one escaped link in a sentence and spells a mailto out in the text part", () => {
+    const mail = linkParagraph({ before: "Write to ", label: "hello@example.com", href: "mailto:hello@example.com?subject=Hi", after: " any time." });
+    expect(mail.text).toBe("Write to hello@example.com any time.");
+    expect(rows(mail)).toContain('<a href="mailto:hello@example.com?subject=Hi" class="k-accent"');
+    expect(linkParagraph({ before: "See ", label: "the roster", href: "https://www.sticksnboulders.co.uk/coach/roster" }).text).toBe("See the roster (https://www.sticksnboulders.co.uk/coach/roster)");
+    expect(() => linkParagraph({ before: "", label: "x", href: "javascript:alert(1)" })).toThrow();
+    const hostile = linkParagraph({ before: HOSTILE, label: HOSTILE, href: "https://www.sticksnboulders.co.uk/", after: HOSTILE });
+    expect(rows(hostile)).not.toContain("<script");
   });
 
   it("image requires alt text in the markup and refuses an unsafe source", () => {

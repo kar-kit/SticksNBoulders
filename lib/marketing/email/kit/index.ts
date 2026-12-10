@@ -14,6 +14,7 @@ export {
   divider,
   headline,
   image,
+  linkParagraph,
   paragraph,
   prBadges,
   signoff,
