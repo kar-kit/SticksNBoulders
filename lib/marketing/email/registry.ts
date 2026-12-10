@@ -1,7 +1,9 @@
 import type { AnyEmailTemplate } from "./kit";
 import { autoReplyTemplate } from "./templates/auto-reply";
+import { clipsReadyTemplate } from "./templates/clips-ready";
 import { kitGalleryTemplate } from "./templates/kit-gallery";
 import { notificationTemplate } from "./templates/notification";
+import { workoutCompletedTemplate } from "./templates/workout-completed";
 
 /**
  * Every email template, in one list. The dashboard preview, the offline render
@@ -16,8 +18,10 @@ import { notificationTemplate } from "./templates/notification";
  */
 export const EMAIL_TEMPLATES: readonly AnyEmailTemplate[] = [
   autoReplyTemplate,
+  clipsReadyTemplate,
   kitGalleryTemplate,
   notificationTemplate,
+  workoutCompletedTemplate,
 ];
 
 export function findTemplate(id: string): AnyEmailTemplate | undefined {

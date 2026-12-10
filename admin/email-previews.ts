@@ -13,6 +13,7 @@ import type { EmailPreviews } from "./handler";
  */
 export const EMAIL_ASSET_TYPES: Readonly<Record<string, string>> = {
   "hero.gif": "image/gif",
+  "app/app-clip-poster.png": "image/png",
   "fonts/archivo-var.woff2": "font/woff2",
   "fonts/plexmono-500.woff2": "font/woff2",
 };
