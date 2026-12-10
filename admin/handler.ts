@@ -58,13 +58,23 @@ export interface EmailPreviews {
   templates: ReadonlyArray<{
     id: string;
     title: string;
+    /** Who gets it, in words. */
     audience: string;
+    /** The id of the group the page lists it under (one of `groups`). */
+    group?: string;
     schemes: readonly ("light" | "dark")[];
     preheader: string;
     note: string;
+    /** Sample-data variants, the first being the default. A template with one needs no switch on the page. */
+    samples?: ReadonlyArray<{ id: string; label: string; preheader?: string }>;
   }>;
-  /** Null for an unknown template. `scheme` null leaves the template's own prefers-color-scheme rules to the browser. */
-  render(id: string, scheme: "light" | "dark" | null): { subject: string; html: string; text: string } | null;
+  /** The groups the page lists templates under, in display order. */
+  groups?: ReadonlyArray<{ id: string; label: string }>;
+  /**
+   * Null for an unknown template or sample. `scheme` null leaves the template's own prefers-color-scheme rules to
+   * the browser. `sample` is left out (not passed as undefined) for the default sample.
+   */
+  render(id: string, scheme: "light" | "dark" | null, sample?: string): { subject: string; html: string; text: string } | null;
   /** A whitelisted asset by its path under /emails/assets/, or null. */
   asset(name: string): { type: string; bytes: Uint8Array } | null;
 }
@@ -375,9 +385,9 @@ const REVOKE_PATH = /^\/api\/codes\/([^/]+)\/revoke$/;
 /** Kept in step with LEAD_ID in appwrite/documents/early-access-admin.ts; a test pins them together. */
 const LEAD_ID = /^ea_[0-9a-f]{32}$/;
 const LEAD_ACTION_PATH = /^\/api\/leads\/([^/]+)\/(resend|delete)$/;
-const EMAIL_FRAME_PATH = /^\/emails\/frame\/([a-z-]+)\/(light|dark|auto)$/;
-const EMAIL_TEXT_PATH = /^\/emails\/text\/([a-z-]+)$/;
-const EMAIL_ASSET_PATH = /^\/emails\/assets\/((?:fonts\/)?[A-Za-z0-9._-]+)$/;
+const EMAIL_FRAME_PATH = /^\/emails\/frame\/([a-z][a-z0-9-]*)\/(light|dark|auto)(?:\/([a-z][a-z0-9-]*))?$/;
+const EMAIL_TEXT_PATH = /^\/emails\/text\/([a-z][a-z0-9-]*)(?:\/([a-z][a-z0-9-]*))?$/;
+const EMAIL_ASSET_PATH = /^\/emails\/assets\/((?:(?:fonts|fixtures)\/)?[A-Za-z0-9._-]+)$/;
 /** The rendered email sits in an iframe on /emails, from this same origin and no other. */
 const FRAME_CSP = [
   "default-src 'none'",
@@ -539,8 +549,16 @@ export function createAdminHandler(deps: AdminDeps): (req: AdminRequest) => Prom
 
   const schemeOf = (word: string): "light" | "dark" | null => (word === "light" || word === "dark" ? word : null);
 
-  function emailFrame(id: string, word: string): AdminResponse {
-    const mail = emails?.render(id, schemeOf(word));
+  /** A sample the template does not list is a 404, so the sample segment of a path cannot be anything but a listed variant. */
+  function renderEmail(id: string, scheme: "light" | "dark" | null, sample: string | undefined) {
+    if (!emails) return null;
+    if (sample === undefined) return emails.render(id, scheme);
+    const listed = emails.templates.find((t) => t.id === id)?.samples?.some((s) => s.id === sample) ?? false;
+    return listed ? emails.render(id, scheme, sample) : null;
+  }
+
+  function emailFrame(id: string, word: string, sample: string | undefined): AdminResponse {
+    const mail = renderEmail(id, schemeOf(word), sample);
     if (!mail) return fail(404, "not found");
     return {
       status: 200,
@@ -555,8 +573,8 @@ export function createAdminHandler(deps: AdminDeps): (req: AdminRequest) => Prom
     };
   }
 
-  function emailText(id: string): AdminResponse {
-    const mail = emails?.render(id, null);
+  function emailText(id: string, sample: string | undefined): AdminResponse {
+    const mail = renderEmail(id, null, sample);
     if (!mail) return fail(404, "not found");
     return {
       status: 200,
@@ -583,15 +601,23 @@ export function createAdminHandler(deps: AdminDeps): (req: AdminRequest) => Prom
 
   function emailTemplates(): AdminResponse {
     return json(200, {
+      groups: (emails?.groups ?? []).map((g) => ({ id: g.id, label: g.label })),
       templates: (emails?.templates ?? []).map((t) => ({
         id: t.id,
         title: t.title,
         audience: t.audience,
+        group: t.group ?? "",
         schemes: [...t.schemes],
         preheader: t.preheader,
         note: t.note,
         // The subject is on the rendered mail, not the template list.
         subject: emails?.render(t.id, null)?.subject ?? "",
+        samples: (t.samples ?? []).map((s) => ({
+          id: s.id,
+          label: s.label,
+          preheader: s.preheader ?? t.preheader,
+          subject: emails?.render(t.id, null, s.id)?.subject ?? "",
+        })),
       })),
     });
   }
@@ -615,9 +641,9 @@ export function createAdminHandler(deps: AdminDeps): (req: AdminRequest) => Prom
     }
     if (path === "/api/emails") return emailTemplates;
     const frame = EMAIL_FRAME_PATH.exec(path);
-    if (frame) return () => emailFrame(frame[1], frame[2]);
+    if (frame) return () => emailFrame(frame[1], frame[2], frame[3]);
     const text = EMAIL_TEXT_PATH.exec(path);
-    if (text) return () => emailText(text[1]);
+    if (text) return () => emailText(text[1], text[2]);
     const asset = EMAIL_ASSET_PATH.exec(path);
     if (asset) return () => emailAsset(asset[1]);
     return null;

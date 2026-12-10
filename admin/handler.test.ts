@@ -961,3 +961,87 @@ describe("the email template preview", () => {
     }
   });
 });
+
+describe("the email template preview: groups and sample data", () => {
+  const EMAILS_HTML = readFileSync(new URL("./emails.html", import.meta.url), "utf8");
+  const POSTER = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]);
+
+  const known = new Set(["gallery:default", "gallery:long-text", "plain:"]);
+  const render = vi.fn((id: string, scheme: "light" | "dark" | null, sample?: string) => {
+    if (!known.has(`${id}:${sample ?? (id === "gallery" ? "default" : "")}`)) return null;
+    return { subject: `Subject ${id} ${sample ?? "default"}`, html: `<html><body>${id} ${sample ?? "default"} ${scheme ?? "auto"}</body></html>`, text: `Plain ${id} ${sample ?? "default"}` };
+  });
+  const emails: EmailPreviews = {
+    html: EMAILS_HTML,
+    groups: [
+      { id: "athlete", label: "Athletes" },
+      { id: "coach", label: "Coaches" },
+    ],
+    templates: [
+      {
+        id: "gallery",
+        title: "Gallery",
+        audience: "Them",
+        group: "athlete",
+        schemes: ["light", "dark"],
+        preheader: "Pre",
+        note: "Note",
+        samples: [
+          { id: "default", label: "Default", preheader: "Pre default" },
+          { id: "long-text", label: "Long text", preheader: "Pre long" },
+        ],
+      },
+      { id: "plain", title: "Plain", audience: "You", group: "coach", schemes: ["light"], preheader: "Pre2", note: "Note2" },
+    ],
+    render,
+    asset: (name) => (name === "fixtures/poster.jpg" ? { type: "image/jpeg", bytes: POSTER } : null),
+  };
+
+  it("lists the groups, each template's group and each sample with its own subject and inbox line", async () => {
+    const { handle } = setup({ emails });
+    const data = JSON.parse((await handle(get("/api/emails"))).body);
+    expect(data.groups).toEqual([
+      { id: "athlete", label: "Athletes" },
+      { id: "coach", label: "Coaches" },
+    ]);
+    const gallery = data.templates[0];
+    expect(gallery.group).toBe("athlete");
+    expect(gallery.samples).toEqual([
+      { id: "default", label: "Default", preheader: "Pre default", subject: "Subject gallery default" },
+      { id: "long-text", label: "Long text", preheader: "Pre long", subject: "Subject gallery long-text" },
+    ]);
+    expect(data.templates[1].samples).toEqual([]);
+  });
+
+  it("serves a listed sample's frame and text, and passes the sample on", async () => {
+    const { handle } = setup({ emails });
+    const frame = await handle(get("/emails/frame/gallery/dark/long-text"));
+    expect(frame.status).toBe(200);
+    expect(frame.body).toContain("gallery long-text dark");
+    expect(render).toHaveBeenLastCalledWith("gallery", "dark", "long-text");
+    const text = await handle(get("/emails/text/gallery/long-text"));
+    expect(text.status).toBe(200);
+    expect(text.body).toBe("Plain gallery long-text");
+    // With no sample in the path the default is asked for with no third argument.
+    await handle(get("/emails/frame/gallery/light"));
+    expect(render).toHaveBeenLastCalledWith("gallery", "light");
+  });
+
+  it("404s a sample the template does not list, and a sample on a template that lists none", async () => {
+    const { handle } = setup({ emails });
+    for (const path of ["/emails/frame/gallery/dark/nope", "/emails/text/gallery/nope", "/emails/frame/plain/light/default", "/emails/text/plain/default", "/emails/frame/gallery/dark/Long-Text", "/emails/frame/gallery/dark/a/b"]) {
+      expect((await handle(get(path))).status, path).toBe(404);
+    }
+  });
+
+  it("serves a fixture picture under assets/fixtures and nothing that climbs out of it", async () => {
+    const { handle } = setup({ emails });
+    const res = await handle(get("/emails/assets/fixtures/poster.jpg"));
+    expect(res.status).toBe(200);
+    expect(res.headers["Content-Type"]).toBe("image/jpeg");
+    expect(res.bytes).toEqual(POSTER);
+    for (const path of ["/emails/assets/fixtures/other.jpg", "/emails/assets/fixtures/../poster.jpg", "/emails/assets/fixtures/a/b.jpg", "/emails/assets/other/poster.jpg"]) {
+      expect((await handle(get(path))).status, path).toBe(404);
+    }
+  });
+});

@@ -1,0 +1,33 @@
+/**
+ * The email kit's public face. A template file imports from here and nothing
+ * deeper, so the kit can move its internals without touching templates.
+ * docs/email-kit.md is the guide.
+ */
+export { defineBlockEmail, type BlockEmailSpec } from "./define";
+export { defineEmail, AUDIENCES, type AnyEmailTemplate, type Audience, type Block, type EmailContext, type EmailTemplate, type RenderedEmail, type Sample, type Scheme } from "./types";
+export { renderEmail, controllerLine, MANAGE_PATH, type LayoutOptions, type LayoutScheme } from "./layout";
+export {
+  button,
+  clip,
+  clipCard,
+  commentBubble,
+  divider,
+  headline,
+  image,
+  paragraph,
+  prBadges,
+  signoff,
+  spacer,
+  statTiles,
+  steps,
+  summaryCard,
+  weekChart,
+  type ImageRef,
+  type PrBadge,
+  type StatTile,
+  type Step,
+  type SummaryRow,
+  type Tone,
+  type WeekDay,
+} from "./blocks";
+export { firstName, safeUrl, subjectLine, ukDate, ukTime } from "./format";
