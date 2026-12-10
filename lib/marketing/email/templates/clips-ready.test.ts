@@ -63,7 +63,7 @@ describe("clips ready to review", () => {
       ...FOUR,
       athleteName: HOSTILE,
       sessionName: HOSTILE,
-      clips: FOUR.clips.map((c) => ({ exercise: HOSTILE, setLabel: HOSTILE })),
+      clips: FOUR.clips.map(() => ({ exercise: HOSTILE, setLabel: HOSTILE })),
     });
     expect(tags(hostile.html)).toBe(tags(render(FOUR).html));
     expect(hostile.html).not.toMatch(/<script|<img src=x|onerror=alert\(2\)>/i);

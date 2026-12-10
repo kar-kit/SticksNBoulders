@@ -161,11 +161,15 @@ export const workoutCompletedTemplate = defineBlockEmail<WorkoutCompletedData>({
     return [
       headline(`${who} finished ${sessionTitle(d.sessionName)}`),
       paragraph(`Finished ${ukTime(d.finishedAt)}.`, "muted"),
-      statTiles([
-        { label: "Time", value: duration(d.durationMin) },
-        { label: "Sets", value: String(Math.max(0, Math.round(d.setCount))) },
-        { label: "Tonnage", value: kg(d.tonnageKg) },
-      ]),
+      // Stacked on a phone: three tiles side by side are too narrow for "1 h 18 min" and "9,460 kg" at this size.
+      statTiles(
+        [
+          { label: "Time", value: duration(d.durationMin) },
+          { label: "Sets", value: String(Math.max(0, Math.round(d.setCount))) },
+          { label: "Tonnage", value: kg(d.tonnageKg) },
+        ],
+        { stack: true },
+      ),
       ...(d.firstSession ? [paragraph("This is their first session in the app.")] : []),
       ...(prs.length > 0 ? [paragraph(`${prs.length} new personal ${plural(prs.length, "record", "records")} in this session.`), prBadges(prs)] : []),
       ...(clips > 0 ? [paragraph(`${who} attached ${clips} ${plural(clips, "clip", "clips")} to this session.`)] : []),
