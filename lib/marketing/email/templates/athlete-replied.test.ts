@@ -1,0 +1,119 @@
+import { describe, expect, it } from "vitest";
+import { HOSTILE, TEST_CTX, urlsIn, visibleText } from "../kit/testing";
+import { athleteRepliedTemplate, type AthleteRepliedData } from "./athlete-replied";
+
+const base = athleteRepliedTemplate.samples[0].data as AthleteRepliedData;
+const render = (data: AthleteRepliedData) => athleteRepliedTemplate.render(data, TEST_CTX);
+// Line breaks inside a multi-line value are legitimate <br>s; every other tag must match.
+const tags = (html: string) => [...html.matchAll(/<\/?[a-z][a-z0-9]*/gi)].map((m) => m[0].toLowerCase()).filter((t) => t !== "<br");
+const SECRET = "ZEBRA-SENTINEL-PHRASE";
+
+describe("athlete-replied", () => {
+  it("renders every sample", () => {
+    for (const s of athleteRepliedTemplate.samples) expect(render(s.data as AthleteRepliedData).html.length, s.id).toBeGreaterThan(500);
+  });
+
+  it("has no text field in its input type: a body, snippet or comment is rejected by the compiler", () => {
+    const withBody: AthleteRepliedData = {
+      ...base,
+      // @ts-expect-error the type has no body field, so the athlete's words cannot be passed in
+      body: SECRET,
+    };
+    const withSnippet: AthleteRepliedData = {
+      ...base,
+      // @ts-expect-error the type has no snippet field
+      snippet: SECRET,
+    };
+    const withText: AthleteRepliedData = {
+      ...base,
+      // @ts-expect-error the type has no text field
+      text: SECRET,
+    };
+    expect([withBody, withSnippet, withText]).toHaveLength(3);
+  });
+
+  it("never renders comment text, even if a loosely typed caller passes some", () => {
+    const stray = { ...base, body: SECRET, snippet: SECRET, text: SECRET, comment: SECRET, message: SECRET } as unknown as AthleteRepliedData;
+    const mail = render(stray);
+    for (const [where, value] of [
+      ["html", mail.html],
+      ["text", mail.text],
+      ["subject", mail.subject],
+      ["preheader", athleteRepliedTemplate.preheader(stray)],
+    ]) expect(value, where).not.toContain(SECRET);
+  });
+
+  it("uses singular and plural wording", () => {
+    expect(visibleText(render({ ...base, newCount: 1 }).html)).toContain("1 new reply from Maya");
+    expect(visibleText(render({ ...base, newCount: 1 }).html)).not.toContain("1 new replies");
+    const three = render({ ...base, newCount: 3 });
+    expect(visibleText(three.html)).toContain("3 new replies from Maya");
+    expect(three.text).toContain("3 new replies");
+  });
+
+  it("keeps a bad count sane", () => {
+    for (const newCount of [0, -1, Number.NaN]) expect(visibleText(render({ ...base, newCount }).html), String(newCount)).toContain("1 new reply from Maya");
+  });
+
+  it("writes a subject of fixed words and the athlete's first name", () => {
+    expect(render(base).subject).toBe("Maya replied on a clip");
+    expect(render({ ...base, newCount: 3 }).subject).toBe("3 new replies from Maya on a clip");
+    expect(render({ ...base, athleteName: "" }).subject).toBe("Your athlete replied on a clip");
+  });
+
+  it("keeps the exercise and set out of the subject and preheader", () => {
+    const pre = athleteRepliedTemplate.preheader(base);
+    for (const where of [render(base).subject, pre]) {
+      expect(where).not.toContain(base.exercise);
+      expect(where).not.toContain("180");
+    }
+  });
+
+  it("keeps hostile names, exercise, set label and set id inert", () => {
+    const harmless = render(base);
+    for (const field of ["athleteName", "exercise", "setLabel", "setId"] as const) {
+      const mail = render({ ...base, [field]: HOSTILE });
+      expect(tags(mail.html), field).toEqual(tags(harmless.html));
+      expect(mail.html, field).not.toContain("<script>alert(1)");
+      expect(mail.subject, field).not.toMatch(/[\r\n<>]/);
+      for (const url of urlsIn(mail.html)) expect(url, `${field}: ${url}`).not.toMatch(/["'<> \r\n]/);
+    }
+  });
+
+  it("links to the coach's thread route, the same for everyone, with no token", () => {
+    const mail = render(base);
+    const links = urlsIn(mail.html).filter((u) => u.startsWith(TEST_CTX.appUrl));
+    expect(links).toContain(`${TEST_CTX.appUrl}/coach/replies/set_example_01`);
+    expect(links).toContain(`${TEST_CTX.appUrl}/me`);
+    for (const u of links) expect(u).not.toMatch(/[?#]/);
+    expect(mail.html).not.toMatch(/mailto:/);
+  });
+
+  it("carries no tracking: no pixel, no script, only fonts and the site's own addresses", () => {
+    const mail = render(base);
+    expect(mail.html).not.toMatch(/<img|<script|width="1"|height="1"|\btrack/i);
+    for (const url of urlsIn(mail.html)) expect(url.startsWith(TEST_CTX.assetDir) || url.startsWith(TEST_CTX.appUrl), url).toBe(true);
+  });
+
+  it("says in html and text to reply in the app, and keeps the manage footer", () => {
+    for (const s of athleteRepliedTemplate.samples) {
+      const mail = render(s.data as AthleteRepliedData);
+      expect(visibleText(mail.html), s.id).toContain("Reply in the app. Replying to this email does not reach anyone.");
+      expect(mail.text, s.id).toContain("Reply in the app.");
+      expect(visibleText(mail.html), s.id).toContain("Manage notifications");
+      expect(mail.text, s.id).toContain("Manage notifications:");
+    }
+  });
+
+  it("states the facts in the plain-text part", () => {
+    const text = render(base).text;
+    expect(text).toContain("Back squat");
+    expect(text).toContain("Set 3, 180 kg x 1, 8 Dec 2026");
+    expect(text).toContain(`${TEST_CTX.appUrl}/coach/replies/set_example_01`);
+  });
+
+  it("declares light and dark", () => {
+    expect(athleteRepliedTemplate.schemes).toEqual(["light", "dark"]);
+    expect(render(base).html).toContain("@media (prefers-color-scheme: dark)");
+  });
+});

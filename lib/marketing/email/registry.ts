@@ -1,5 +1,7 @@
 import type { AnyEmailTemplate } from "./kit";
+import { athleteRepliedTemplate } from "./templates/athlete-replied";
 import { autoReplyTemplate } from "./templates/auto-reply";
+import { coachCommentedTemplate } from "./templates/coach-commented";
 import { kitGalleryTemplate } from "./templates/kit-gallery";
 import { notificationTemplate } from "./templates/notification";
 
@@ -15,7 +17,9 @@ import { notificationTemplate } from "./templates/notification";
  * conflict. (If it does conflict, keep both lines.)
  */
 export const EMAIL_TEMPLATES: readonly AnyEmailTemplate[] = [
+  athleteRepliedTemplate,
   autoReplyTemplate,
+  coachCommentedTemplate,
   kitGalleryTemplate,
   notificationTemplate,
 ];

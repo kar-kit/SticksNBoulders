@@ -1,0 +1,152 @@
+import { describe, expect, it } from "vitest";
+import { HOSTILE, TEST_CTX, urlsIn, visibleText } from "../kit/testing";
+import { coachCommentedTemplate, type CoachCommentedData } from "./coach-commented";
+
+const base = coachCommentedTemplate.samples[0].data as CoachCommentedData;
+const render = (data: CoachCommentedData) => coachCommentedTemplate.render(data, TEST_CTX);
+// Line breaks inside a multi-line value are legitimate <br>s; every other tag must match.
+const tags = (html: string) => [...html.matchAll(/<\/?[a-z][a-z0-9]*/gi)].map((m) => m[0].toLowerCase()).filter((t) => t !== "<br");
+const SECRET = "ZEBRA-SENTINEL-PHRASE";
+
+describe("coach-commented", () => {
+  it("renders every sample", () => {
+    for (const s of coachCommentedTemplate.samples) expect(render(s.data as CoachCommentedData).html.length, s.id).toBeGreaterThan(500);
+  });
+
+  it("makes the content-free sample the default and the snippet one a variant", () => {
+    expect(coachCommentedTemplate.samples[0].id).toBe("single-comment");
+    expect((coachCommentedTemplate.samples[0].data as CoachCommentedData).snippet).toBeNull();
+    const variant = coachCommentedTemplate.samples.find((s) => s.id === "with-snippet");
+    expect(typeof (variant!.data as CoachCommentedData).snippet).toBe("string");
+  });
+
+  it("uses singular and plural wording for comments and replies", () => {
+    const one = render({ ...base, newCount: 1 });
+    expect(visibleText(one.html)).toContain("1 new comment from Rory");
+    expect(visibleText(one.html)).not.toContain("1 new comments");
+    const three = render({ ...base, newCount: 3 });
+    expect(visibleText(three.html)).toContain("3 new comments from Rory");
+    expect(three.text).toContain("3 new comments");
+    const reply = render({ ...base, kind: "reply", newCount: 1 });
+    expect(visibleText(reply.html)).toContain("1 new reply from Rory");
+    expect(visibleText(render({ ...base, kind: "reply", newCount: 4 }).html)).toContain("4 new replies from Rory");
+  });
+
+  it("keeps a bad count sane", () => {
+    for (const newCount of [0, -2, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(visibleText(render({ ...base, newCount }).html), String(newCount)).toContain("1 new comment from Rory");
+    }
+    expect(visibleText(render({ ...base, newCount: 2.9 }).html)).toContain("2 new comments");
+  });
+
+  it("writes a subject of fixed words and the coach's first name", () => {
+    expect(render(base).subject).toBe("Rory commented on your clip");
+    expect(render({ ...base, kind: "reply" }).subject).toBe("Rory replied on your clip");
+    expect(render({ ...base, newCount: 3 }).subject).toBe("3 new comments from Rory on your clip");
+    expect(render({ ...base, kind: "reply", newCount: 2 }).subject).toBe("2 new replies from Rory on your clip");
+    expect(render({ ...base, coachName: "" }).subject).toBe("Your coach commented on your clip");
+    expect(render({ ...base, coachName: "", newCount: 3 }).subject).toBe("3 new comments from your coach on your clip");
+  });
+
+  it("keeps the subject and preheader free of the exercise, the set and any comment text", () => {
+    const d = { ...base, snippet: SECRET };
+    const mail = render(d);
+    const pre = coachCommentedTemplate.preheader(d);
+    for (const where of [mail.subject, pre]) {
+      expect(where).not.toContain(SECRET);
+      expect(where).not.toContain(base.exercise);
+      expect(where).not.toContain("180");
+    }
+  });
+
+  it("shows no comment text anywhere when the snippet is null, absent, empty or blank", () => {
+    for (const snippet of [null, undefined, "", "   \n "]) {
+      const mail = render({ ...base, snippet });
+      expect(mail.html, String(snippet)).not.toMatch(/&gt;|border-radius:4px 14px 14px 14px/);
+      expect(mail.text).not.toMatch(/^> /m);
+    }
+    // Even a stray body or text field on a loosely typed caller never reaches the page.
+    const stray = { ...base, snippet: null, body: SECRET, text: SECRET, comment: SECRET } as unknown as CoachCommentedData;
+    const mail = render(stray);
+    for (const where of [mail.html, mail.text, mail.subject, coachCommentedTemplate.preheader(stray)]) expect(where).not.toContain(SECRET);
+  });
+
+  it("shows the snippet in the body and text only, never in the subject or preheader", () => {
+    const d = { ...base, snippet: SECRET };
+    const mail = render(d);
+    expect(visibleText(mail.html)).toContain(SECRET);
+    expect(mail.text).toContain(SECRET);
+    expect(mail.subject).not.toContain(SECRET);
+    expect(coachCommentedTemplate.preheader(d)).not.toContain(SECRET);
+    expect(mail.html.slice(mail.html.indexOf("<body"))).toContain(`>Rory</`);
+  });
+
+  it("truncates a long snippet to 140 characters and ends it with three full stops", () => {
+    const long = "Keep your chest up through the hole and drive the knees out. ".repeat(10);
+    const mail = render({ ...base, snippet: long });
+    // The text layout wraps long lines, so read from the quote marker to the blank line after it.
+    const start = mail.text.indexOf("> ") + 2;
+    const quoted = mail.text.slice(start, mail.text.indexOf("\n\n", start)).replace(/\n/g, " ");
+    expect(quoted.endsWith("...")).toBe(true);
+    expect([...quoted].length).toBeLessThanOrEqual(143);
+    expect(visibleText(mail.html)).not.toContain(long.trim());
+    const short = "Good depth.";
+    expect(visibleText(render({ ...base, snippet: short }).html)).toContain(short);
+  });
+
+  it("escapes the snippet", () => {
+    const harmless = render({ ...base, snippet: "plain words" });
+    const hostile = render({ ...base, snippet: HOSTILE });
+    expect(tags(hostile.html)).toEqual(tags(harmless.html));
+    expect(hostile.html).not.toContain("<script>alert(1)");
+    expect(hostile.html).not.toMatch(/<img[^>]*onerror/);
+  });
+
+  it("keeps hostile names, exercise, set label and set id inert", () => {
+    const harmless = render(base);
+    for (const field of ["coachName", "exercise", "setLabel", "setId"] as const) {
+      const mail = render({ ...base, [field]: HOSTILE });
+      expect(tags(mail.html), field).toEqual(tags(harmless.html));
+      expect(mail.html, field).not.toContain("<script>alert(1)");
+      expect(mail.subject, field).not.toMatch(/[\r\n<>]/);
+      for (const url of urlsIn(mail.html)) expect(url, `${field}: ${url}`).not.toMatch(/["'<> \r\n]/);
+    }
+  });
+
+  it("builds the same address for every recipient, to the athlete's clip, with no token", () => {
+    const mail = render(base);
+    const links = urlsIn(mail.html).filter((u) => u.startsWith(TEST_CTX.appUrl));
+    expect(links).toContain(`${TEST_CTX.appUrl}/history/clips/set_example_01`);
+    expect(links).toContain(`${TEST_CTX.appUrl}/me`);
+    for (const u of links) expect(u).not.toMatch(/[?#]/);
+    expect(render(base).html).toBe(mail.html);
+  });
+
+  it("carries no tracking: no pixel, no script, only fonts and the site's own addresses", () => {
+    const mail = render(base);
+    expect(mail.html).not.toMatch(/<img|<script|width="1"|height="1"|\btrack/i);
+    for (const url of urlsIn(mail.html)) expect(url.startsWith(TEST_CTX.assetDir) || url.startsWith(TEST_CTX.appUrl), url).toBe(true);
+  });
+
+  it("says in html and text to reply in the app, and keeps the manage footer", () => {
+    for (const s of coachCommentedTemplate.samples) {
+      const mail = render(s.data as CoachCommentedData);
+      expect(visibleText(mail.html), s.id).toContain("Reply in the app. Replying to this email does not reach anyone.");
+      expect(mail.text, s.id).toContain("Reply in the app.");
+      expect(visibleText(mail.html), s.id).toContain("Manage notifications");
+      expect(mail.text, s.id).toContain("Manage notifications:");
+    }
+  });
+
+  it("states the facts in the plain-text part", () => {
+    const text = render(base).text;
+    expect(text).toContain("Back squat");
+    expect(text).toContain("Set 3, 180 kg x 1, 8 Dec 2026");
+    expect(text).toContain(`${TEST_CTX.appUrl}/history/clips/set_example_01`);
+  });
+
+  it("declares light and dark", () => {
+    expect(coachCommentedTemplate.schemes).toEqual(["light", "dark"]);
+    expect(render(base).html).toContain("@media (prefers-color-scheme: dark)");
+  });
+});
