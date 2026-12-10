@@ -2,6 +2,7 @@ import type { AnyEmailTemplate } from "./kit";
 import { autoReplyTemplate } from "./templates/auto-reply";
 import { kitGalleryTemplate } from "./templates/kit-gallery";
 import { notificationTemplate } from "./templates/notification";
+import { weeklySummaryTemplate } from "./templates/weekly-summary";
 
 /**
  * Every email template, in one list. The dashboard preview, the offline render
@@ -18,6 +19,7 @@ export const EMAIL_TEMPLATES: readonly AnyEmailTemplate[] = [
   autoReplyTemplate,
   kitGalleryTemplate,
   notificationTemplate,
+  weeklySummaryTemplate,
 ];
 
 export function findTemplate(id: string): AnyEmailTemplate | undefined {
