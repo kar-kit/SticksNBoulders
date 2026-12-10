@@ -49,12 +49,12 @@ export const athleteRepliedTemplate = defineBlockEmail<AthleteRepliedData>({
   samples: [
     {
       id: "single-reply",
-      label: "One reply",
+      label: "Reply",
       data: { athleteName: "Maya Example", exercise: "Back squat", setLabel: "Set 3, 180 kg x 1", sessionDate: "2026-12-08T17:30:00.000Z", setId: "set_example_01", newCount: 1 },
     },
     {
       id: "three-replies",
-      label: "Three new replies",
+      label: "3 replies",
       data: { athleteName: "Maya Example", exercise: "Competition-pause bench press", setLabel: "Set 2, 112.5 kg x 2", sessionDate: "2026-12-07T09:05:00.000Z", setId: "set_example_02", newCount: 3 },
     },
   ],

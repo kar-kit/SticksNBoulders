@@ -58,22 +58,22 @@ export const coachCommentedTemplate = defineBlockEmail<CoachCommentedData>({
   samples: [
     {
       id: "single-comment",
-      label: "One comment",
+      label: "Comment",
       data: { coachName: "Rory Example", exercise: "Back squat", setLabel: "Set 3, 180 kg x 1", sessionDate: "2026-12-08T17:30:00.000Z", setId: "set_example_01", newCount: 1, kind: "comment", snippet: null },
     },
     {
       id: "single-reply",
-      label: "One reply",
+      label: "Reply",
       data: { coachName: "Rory Example", exercise: "Back squat", setLabel: "Set 3, 180 kg x 1", sessionDate: "2026-12-08T17:30:00.000Z", setId: "set_example_01", newCount: 1, kind: "reply", snippet: null },
     },
     {
       id: "three-comments",
-      label: "Three new comments",
+      label: "3 comments",
       data: { coachName: "Rory Example", exercise: "Competition-pause bench press", setLabel: "Set 2, 112.5 kg x 2", sessionDate: "2026-12-07T09:05:00.000Z", setId: "set_example_02", newCount: 3, kind: "comment", snippet: null },
     },
     {
       id: "with-snippet",
-      label: "One comment with snippet (pending decision)",
+      label: "Snippet",
       data: {
         coachName: "Rory Example",
         exercise: "Back squat",
