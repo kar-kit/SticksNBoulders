@@ -166,6 +166,13 @@ const heading = (title: string) => {
 
 /** Rows this run wrote, for teardown. Never anything it did not write. */
 const createdRows: { table: string; id: string }[] = [];
+/**
+ * Every outbox row the audit plans, real or forged, is due a year from now, so
+ * the email flusher (which claims only rows that are due) can never act on one,
+ * even if a run is killed before teardown deletes it (Tweek, 2026-12-11). The
+ * teardown deletes by id and again by `recipient_id`.
+ */
+const INERT_DUE_AT = () => new Date(Date.now() + 365 * 86_400_000).toISOString();
 const createdFiles: { bucketId: string; fileId: string }[] = [];
 const createdUsers: string[] = [];
 
@@ -861,7 +868,7 @@ try {
     recipientId: A.id,
     subjectId: `audit${stamp}`.slice(0, 36),
     seq: 1,
-    dueAt: new Date(Date.now() + 365 * 86_400_000),
+    dueAt: new Date(INERT_DUE_AT()),
   });
   targets.email_outbox = outboxId;
   createdRows.push({ table: "email_outbox", id: outboxId });
@@ -1095,7 +1102,7 @@ try {
     // v34: a row in A's name is a switch flipped for A, or an email made to
     // land in A's inbox. No actor may write either, A included (server-only).
     await forged(ruleFor("email_prefs"), actor, "email_prefs", ID.unique(), { user_id: A.id, email_on: false, updated_at: now() }, readableByEveryone(), `createRow switching A's emails off, ${EVERYONE}`);
-    await forged(ruleFor("email_outbox"), actor, "email_outbox", ID.unique(), { kind: "weekly_summary", recipient_id: A.id, subject_id: `forged${ACTORS.indexOf(actor)}`, seq: 1, status: "pending", due_at: now(), attempts: 0 }, readableByEveryone(), `createRow planning an email to A, ${EVERYONE}`);
+    await forged(ruleFor("email_outbox"), actor, "email_outbox", ID.unique(), { kind: "weekly_summary", recipient_id: A.id, subject_id: `forged${ACTORS.indexOf(actor)}`, seq: 1, status: "pending", due_at: INERT_DUE_AT(), attempts: 0 }, readableByEveryone(), `createRow planning an email to A, ${EVERYONE}`);
     await forged(ruleFor("coach_athlete_links"), actor, "coach_athlete_links", ID.unique(), { coach_id: forgerId(actor), athlete_id: actor === "coach" ? B.id : A.id, status: "active", linked_at: now() }, readableByEveryone(), "createRow granting themselves a coach link");
     // Programming for A, written by anyone but the route. Every table of it.
     const programBase = { coach_id: forgerId(actor), athlete_id: A.id };

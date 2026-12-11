@@ -1,0 +1,19 @@
+# Runs snb-email-flush.service every minute, a minute after the last run ends,
+# as the clip-proxy timer does. Install with the service, then
+# `systemctl enable --now snb-email-flush.timer`. NOT installed by the repo, and
+# harmless until /etc/snb/email.env says EMAIL_NOTIFICATIONS_LIVE=on: every run
+# before that is a read-only dry run.
+#
+# The weekly summary is NOT on this timer. It needs its own producer and its own
+# Sunday 18:00 Europe/London timer, which belong to the weekly-summary producer
+# PR (docs/email-notifications.md, "What is not built yet").
+[Unit]
+Description=Run the SNB email flusher every minute
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=1min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

@@ -18,7 +18,18 @@ import { REACTION_EMOJIS } from "./reaction";
 import { isDayKey, normaliseSickNote, sickRangeProblem } from "./sick";
 import { CONSENT_TABLE } from "./consent";
 import { EMAIL_PREFS_TABLE, emailPrefsColumns, type EmailPrefs } from "@/lib/email/prefs";
-import { EMAIL_OUTBOX_TABLE, ID_MAX, isOutboxKind, type OutboxKind } from "@/lib/email/outbox";
+import {
+  EMAIL_OUTBOX_TABLE,
+  ID_MAX,
+  MAX_ATTEMPTS,
+  PROVIDER_ID_MAX,
+  SKIP_REASONS,
+  isOutboxKind,
+  isOutboxStatus,
+  type OutboxKind,
+  type OutboxStatus,
+  type SkipReason,
+} from "@/lib/email/outbox";
 import { CURRENT_VERSIONS, isConsentKind, isConsentSource, type ConsentKind, type ConsentSource } from "@/lib/legal/versions";
 import {
   bodyweightPermissions,
@@ -2274,6 +2285,56 @@ export async function createEmailOutboxRow(deps: WriteDeps, input: CreateEmailOu
     },
     permissions: emailOutboxPermissions(),
   });
+}
+
+/** What the flusher may change on an outbox row. Every field optional; `null` clears a datetime. */
+export interface EmailOutboxPatch {
+  status?: OutboxStatus;
+  attempts?: number;
+  dueAt?: Date;
+  claimedAt?: Date | null;
+  sentAt?: Date;
+  cutoff?: Date;
+  skipReason?: SkipReason;
+  providerId?: string | null;
+}
+
+/**
+ * The flusher's only mutation of an outbox row (claim, release, finish). It
+ * names the row by id, so it can change a row that exists and nothing else,
+ * and it refuses a value the schema or the state machine would not allow: an
+ * unknown status or reason, attempts beyond the cap. A provider id is cut to
+ * its column. Re-stamps the empty permission set, like every server-only write.
+ */
+export async function updateEmailOutboxRow(deps: WriteDeps, rowId: string, patch: EmailOutboxPatch) {
+  if (!/^eo_[a-f0-9]{30}$/.test(rowId)) throw new Error("email outbox: rowId must come from outboxRowId");
+  if (patch.status !== undefined && !isOutboxStatus(patch.status)) throw new Error("email outbox: unknown status");
+  if (patch.attempts !== undefined && !(Number.isInteger(patch.attempts) && patch.attempts >= 0 && patch.attempts <= MAX_ATTEMPTS)) {
+    throw new Error("email outbox: attempts must be 0 to the cap");
+  }
+  if (patch.skipReason !== undefined && !(SKIP_REASONS as readonly string[]).includes(patch.skipReason)) throw new Error("email outbox: unknown skip reason");
+  return deps.writer.updateRow({
+    databaseId: deps.databaseId,
+    tableId: EMAIL_OUTBOX_TABLE,
+    rowId,
+    data: {
+      ...(patch.status !== undefined && { status: patch.status }),
+      ...(patch.attempts !== undefined && { attempts: patch.attempts }),
+      ...(patch.dueAt !== undefined && { due_at: iso(patch.dueAt) }),
+      ...(patch.claimedAt !== undefined && { claimed_at: patch.claimedAt === null ? null : iso(patch.claimedAt) }),
+      ...(patch.sentAt !== undefined && { sent_at: iso(patch.sentAt) }),
+      ...(patch.cutoff !== undefined && { cutoff: iso(patch.cutoff) }),
+      ...(patch.skipReason !== undefined && { skip_reason: patch.skipReason }),
+      ...(patch.providerId !== undefined && { provider_id: patch.providerId === null ? null : patch.providerId.slice(0, PROVIDER_ID_MAX) }),
+    },
+    permissions: emailOutboxPermissions(),
+  });
+}
+
+/** The retention prune: a row that is over, after 90 days. Never a pending or sending one. */
+export async function deleteEmailOutboxRow(deps: WriteDeps, rowId: string) {
+  if (!/^eo_[a-f0-9]{30}$/.test(rowId)) throw new Error("email outbox: rowId must come from outboxRowId");
+  return deps.writer.deleteRow({ databaseId: deps.databaseId, tableId: EMAIL_OUTBOX_TABLE, rowId });
 }
 
 export { circleTeamId };
