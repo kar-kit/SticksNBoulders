@@ -23,6 +23,7 @@
     "dsar:delete": "tsx --env-file-if-exists=.env.local --env-file-if-exists=.local.env scripts/delete-account.mts",
     "email:flush": "tsx --env-file-if-exists=.env.local --env-file-if-exists=.local.env scripts/email-flush.mts",
     "health:prune": "tsx --env-file-if-exists=.env.local --env-file-if-exists=.local.env scripts/health-prune.mts",
+    "email:weekly": "tsx --env-file-if-exists=.env.local --env-file-if-exists=.local.env scripts/email-weekly.mts",
     "health:sync": "tsx --env-file-if-exists=.env.local --env-file-if-exists=.local.env scripts/health-sync.mts",
     "clips:sweep": "tsx --env-file-if-exists=.env.local --env-file-if-exists=.local.env scripts/sweep-orphan-clips.mts",
     "clips:posters": "tsx --env-file-if-exists=.env.local --env-file-if-exists=.local.env scripts/backfill-clip-posters.mts",

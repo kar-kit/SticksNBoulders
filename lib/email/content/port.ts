@@ -2,7 +2,11 @@ import type { BuiltForSend, ContentPort, Facts, OutboxRow, Skip } from "../flush
 import { b2Rule, type Cleared, type ThreadVariant } from "../consent-policy";
 import type { PrefKind } from "../prefs";
 import { sessionStats } from "../session-input";
-import { competitionLiftOf, weeklySummaryInput, type WeeklyExerciseInfo, type WeeklySessionRow, type WeeklySetRow } from "../weekly-input";
+import type { WeeklySetRow } from "../weekly-input";
+import { programChangeOf } from "../producers/program-events";
+import { buildWeeklySummary } from "../weekly/source";
+import type { WeeklySource } from "../weekly/source";
+import { parseMonday, weekRunOf, weeklyRowIsLate } from "../weekly/week";
 import { SITE_URL } from "@/lib/marketing/config";
 import { findTemplate } from "@/lib/marketing/email/registry";
 import type { EmailContext } from "@/lib/marketing/email/kit/types";
@@ -33,10 +37,11 @@ import { flag, listAll, num, str, when, type ContentReader, type Row } from "./r
  * The port logs nothing. It holds no address beyond the one build call, and the
  * per-run memo keeps rows (names, exercises), never an address.
  *
- * ROW CONVENTIONS (what the producers write; docs/email-notifications.md):
- *   access_redeemed  recipient coach, ref athlete
- *   welcome          recipient athlete, ref coach (null for a code that links nobody)
- *   program_updated  recipient athlete, subject program, ref week (null: a block), `since` set only on a publish
+ * ROW CONVENTIONS (what the producers write: docs/email-producers.md for 3, 5, 6, 7;
+ * docs/email-notifications.md, "What the content port consumes", for 1, 2, 4):
+ *   access_redeemed  recipient coach, subject the code's hash, ref the athlete who joined
+ *   welcome          recipient athlete, subject the code's hash, ref the coach the email may name (or null)
+ *   program_updated  recipient athlete, subject program, ref the wording (null edit, program id block, week id that week)
  *   workout_completed recipient coach, subject session
  *   clips_ready      recipient coach, subject session
  *   weekly_summary   recipient athlete, subject the London Monday as YYYY-MM-DD
@@ -48,7 +53,6 @@ export const DEFAULT_CONTEXT: EmailContext = { assetDir: `${SITE_URL}/email`, ap
 
 /** How much history one email reads before it stops claiming records. */
 const SET_HISTORY_MAX = 5000;
-const SESSION_MAX = 2000;
 /** The comments of one thread read for one email. The template shows three and counts the rest. */
 const THREAD_MAX = 200;
 const NAME_MAX = 60;
@@ -76,12 +80,14 @@ interface Plan {
 
 export interface ContentPortDeps {
   reader: ContentReader;
+  /** The weekly summary's own read-only source (`appwriteWeeklySource`): W27's `buildWeeklySummary` builds the email from it. */
+  weekly: WeeklySource;
   now: () => Date;
   ctx?: EmailContext;
 }
 
 export function createContentPort(deps: ContentPortDeps): ContentPort {
-  const { reader, now } = deps;
+  const { reader, weekly, now } = deps;
   const ctx = deps.ctx ?? DEFAULT_CONTEXT;
 
   // Per run, so a coach with twelve athletes is one profile read, not twelve. Rows only: never an address.
@@ -203,26 +209,38 @@ export function createContentPort(deps: ContentPortDeps): ContentPort {
     if (coachId === null) return skip("empty");
     if (!(await linked(coachId, row.recipientId))) return skip("unlinked");
 
-    let week: Row | null;
-    if (row.refId !== null) {
-      week = await getRow("program_weeks", row.refId);
-    } else {
-      // A whole block went out: say it about the first week an athlete will see.
-      const published = await listAll(reader, "program_weeks", { program_id: row.subjectId, status: "published" }, { max: 60, orderAsc: "position" });
-      week = published.rows[0] ?? null;
+    // The producer's `ref_id` is the wording (program-events.ts): null an edit of a published week, the program's own id a
+    // published program, a week id that week published.
+    const change = programChangeOf({ subjectId: row.subjectId, refId: row.refId });
+    let week: Row | null = null;
+    if (change === "week-published") {
+      week = await getRow("program_weeks", row.refId as string);
+      if (!week || str(week, "program_id") !== row.subjectId || str(week, "status") !== "published") return skip("empty");
+    } else if (change === "block-published") {
+      // The first week an athlete will see.
+      week = (await listAll(reader, "program_weeks", { program_id: row.subjectId, status: "published" }, { max: 60, orderAsc: "position" })).rows[0] ?? null;
+      if (!week) return skip("empty");
     }
-    if (!week || str(week, "program_id") !== row.subjectId || str(week, "status") !== "published") return skip("empty");
-    const weekRow: Row = week;
+    const weekRow = week;
 
     return {
       facts: { prefKind: "program_updated", b2: "always", consentAthleteId: null },
       async build() {
-        const days = (await listAll(reader, "program_days", { week_id: str(weekRow, "$id") ?? "" }, { max: 14, orderAsc: "position" })).rows;
-        const dated = days.map((d) => str(d, "scheduled_on")).filter((d): d is string => d !== null && /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
-        if (days.length === 0) return skip("empty");
-        const firstDay = dated[0] ?? "";
-        const names = dated.map(dayName).filter((n): n is string => n !== null);
-        const change = row.refId === null ? "block-published" : row.since !== null ? "week-published" : "week-edited";
+        let weekData = { weekNumber: 0, trainingDays: -1, firstDay: "", startsToday: false, dayNames: [] as string[] };
+        if (weekRow) {
+          const days = (await listAll(reader, "program_days", { week_id: str(weekRow, "$id") ?? "" }, { max: 14, orderAsc: "position" })).rows;
+          if (days.length === 0) return skip("empty");
+          const dated = days.map((d) => str(d, "scheduled_on")).filter((d): d is string => d !== null && /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+          const firstDay = dated[0] ?? "";
+          weekData = {
+            weekNumber: (num(weekRow, "position") ?? 0) + 1,
+            trainingDays: days.length,
+            firstDay,
+            startsToday: firstDay !== "" && firstDay === londonDate(now()),
+            dayNames: dated.map(dayName).filter((n): n is string => n !== null),
+          };
+        }
+        // An edit says which week only when the row can: it records none, so the email names none (the template reads that as "your week").
         return {
           template: "program-updated",
           data: {
@@ -230,11 +248,7 @@ export function createContentPort(deps: ContentPortDeps): ContentPort {
             athleteName: await nameOf(row.recipientId),
             programName: clean(str(program, "name"), 80),
             change,
-            weekNumber: (num(weekRow, "position") ?? 0) + 1,
-            trainingDays: days.length,
-            firstDay,
-            startsToday: firstDay !== "" && firstDay === londonDate(now()),
-            dayNames: names,
+            ...weekData,
           },
           unsubscribe: "program_updated",
         };
@@ -349,38 +363,15 @@ export function createContentPort(deps: ContentPortDeps): ContentPort {
   // ---- 4: an athlete, the week -------------------------------------------------------------------
 
   async function weeklySummary(row: OutboxRow): Promise<Plan | Skip> {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(row.subjectId)) return skip("empty");
-    const weekOf = new Date(`${row.subjectId}T12:00:00Z`);
-    if (Number.isNaN(weekOf.getTime())) return skip("empty");
+    const monday = parseMonday(row.subjectId);
+    if (monday === null) return skip("empty");
+    // The generator's own test: a Monday email never says "Sunday".
+    if (weeklyRowIsLate(row.subjectId, now())) return skip("late");
     return {
       facts: { prefKind: "weekly_summary", b2: "always", consentAthleteId: null },
       async build() {
-        const history = await athleteSets(row.recipientId);
-        const sessionRows = (await listAll(reader, "sessions", { athlete_id: row.recipientId }, { max: SESSION_MAX, orderAsc: "started_at" })).rows;
-        const sessions: WeeklySessionRow[] = sessionRows.flatMap((s) => {
-          const id = str(s, "$id");
-          const startedAt = when(s, "started_at");
-          return id && startedAt ? [{ id, startedAt, finished: when(s, "finished_at") !== null }] : [];
-        });
-        const exercises = new Map<string, WeeklyExerciseInfo>();
-        for (const id of new Set(history.sets.map((s) => s.exerciseId))) {
-          const ex = await exerciseOf(id);
-          exercises.set(id, {
-            name: clean(str(ex, "name"), NAME_MAX) || "Exercise",
-            lift: competitionLiftOf({ normalisedName: str(ex, "normalised_name") ?? "", isGlobal: flag(ex, "is_global") }),
-          });
-        }
-        const data = weeklySummaryInput({
-          athleteName: await nameOf(row.recipientId),
-          weekOf,
-          sessions,
-          sets: history.sets,
-          historyComplete: history.complete,
-          exercises,
-          // [Unverified] Nothing defines "planned" or "next" yet (the template says so): null shows neither line.
-          sessionsPlanned: null,
-          next: null,
-        });
+        // The figures, the records and "of N planned" are the weekly generator's (lib/email/weekly), rebuilt now from the rows.
+        const data = await buildWeeklySummary(weekly, { userId: row.recipientId, displayName: await nameOf(row.recipientId) }, weekRunOf(monday));
         if (data === null) return skip("empty");
         return { template: "weekly-summary", data, unsubscribe: "weekly_summary" };
       },

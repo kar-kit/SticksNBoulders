@@ -14,6 +14,7 @@ import { serverAppwriteConfig } from "../appwrite/env";
 import { createServerClient } from "../appwrite/server-client";
 import { dedupeSdkWarnings } from "../appwrite/dedupe-sdk-warning";
 import { adminContentReader, adminContentTables } from "../appwrite/documents/email-content-admin";
+import { appwriteWeeklySource } from "../appwrite/documents/weekly-source-admin";
 import { adminOutboxStore, adminOutboxTables } from "../appwrite/documents/email-outbox-admin";
 import { adminEmailPrefsTables, readEmailPrefs } from "../appwrite/documents/email-prefs-admin";
 import { consentHeld, restPort } from "../appwrite/documents/health-gate-fn";
@@ -39,7 +40,7 @@ const real = async (): Promise<RealPorts> => {
     prefs: (userId) => readEmailPrefs(prefsCtx, userId),
     held: (athleteId) => consentHeld(port, athleteId),
     // Read-only: names, a program, a session, a comment, and the address from Users.get at send time.
-    content: createContentPort({ reader: adminContentReader(adminContentTables(client), config.databaseId), now }),
+    content: createContentPort({ reader: adminContentReader(adminContentTables(client), config.databaseId), weekly: appwriteWeeklySource(client, config.databaseId), now }),
     makeMailer: (apiKey) => createResendMailer({ apiKey }),
   };
 };

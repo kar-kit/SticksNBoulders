@@ -60,6 +60,14 @@ export interface SignupDeps {
   /** Resolves with the link's status; `redeemInviteCode`'s vocabulary. */
   link(userId: string, coachId: string): Promise<{ status: string }>;
   log(message: string, error?: unknown): void;
+  /**
+   * Called once, after an account exists and the link outcome is known, with
+   * what the notification emails need (lib/email/producers/signup-events.ts).
+   * Optional, and never allowed to affect the result: a throw or a rejection
+   * is logged and swallowed. It may hand the work to `after()`, so it is not
+   * awaited for longer than it takes to schedule.
+   */
+  onCreated?(event: { userId: string; coachId: string | null; code: string; linkStatus: string | null }): void | Promise<void>;
 }
 
 export interface SignupInput {
@@ -196,25 +204,44 @@ export async function performSignup(deps: SignupDeps, input: SignupInput): Promi
     deps.log(`[signup] account ${userId} created but the claim on ${maskCode(claim.code)} was not recorded`, error);
   }
 
-  if (claim.coachId === null) return { status: "created", linked: false };
+  const { result, linkStatus } = await linkNewAccount(deps, claim, userId);
+  if (deps.onCreated) {
+    try {
+      await deps.onCreated({ userId, coachId: claim.coachId, code: claim.code, linkStatus });
+    } catch (error) {
+      // A notification that could not be queued is not a reason to fail a
+      // signup that has made an account and spent a code.
+      deps.log(`[signup] account ${userId} created but the notification hook failed`, error);
+    }
+  }
+  return result;
+}
+
+/** The link step, with the raw status it ended on (null when none was tried or the call threw). */
+async function linkNewAccount(
+  deps: SignupDeps,
+  claim: { code: string; coachId: string | null },
+  userId: string,
+): Promise<{ result: SignupResult; linkStatus: string | null }> {
+  if (claim.coachId === null) return { result: { status: "created", linked: false }, linkStatus: null };
 
   try {
     const link = await deps.link(userId, claim.coachId);
     switch (link.status) {
       case "linked":
       case "already-linked":
-        return { status: "created", linked: true };
+        return { result: { status: "created", linked: true }, linkStatus: link.status };
       case "linked-not-visible":
         deps.log(`[signup] ${userId} is linked to coach ${claim.coachId} but the coach cannot see them yet`);
-        return { status: "created", linked: true, linkStatus: "linked-not-visible" };
+        return { result: { status: "created", linked: true, linkStatus: "linked-not-visible" }, linkStatus: link.status };
       default:
         // unknown-code, self, other-coach: none can happen for an account
         // made a moment ago, so one is a bug or a deleted coach.
         deps.log(`[signup] ${userId} was not linked to coach ${claim.coachId}: ${link.status}`);
-        return { status: "created", linked: false };
+        return { result: { status: "created", linked: false }, linkStatus: link.status };
     }
   } catch (error) {
     deps.log(`[signup] ${userId} created but linking to coach ${claim.coachId} failed`, error);
-    return { status: "created", linked: false };
+    return { result: { status: "created", linked: false }, linkStatus: null };
   }
 }

@@ -7,6 +7,7 @@ import { UNSUBSCRIBE_TARGET } from "@/lib/marketing/email/kit/headers";
 import { HOSTILE, visibleText } from "@/lib/marketing/email/kit/testing";
 import { defaultEmailPrefs } from "../prefs";
 import { createContentPort, clean } from "./port";
+import { fixtureSession, fixtureSet, fixtureSource } from "../weekly/fixture-source";
 import { fakeReader, type FakeReader } from "./test-kit";
 import type { Row } from "./reader";
 
@@ -88,12 +89,24 @@ function world(over: { tables?: Record<string, Row[]>; emails?: Record<string, s
   return reader;
 }
 
-const portFor = (reader: FakeReader) => createContentPort({ reader, now: () => NOW });
+/** The weekly generator's own source (its fixture), holding the same athlete: one finished session on Tuesday 8 December, a record on it, three planned days. */
+const weeklyWorld = (withSession = true) =>
+  fixtureSource([
+    {
+      userId: "ath1",
+      displayName: "Alex Athlete",
+      sessions: withSession ? [fixtureSession("s1", "2026-12-08T17:00:00.000Z")] : [],
+      sets: [fixtureSet("s0", "sq", 180, 3, "2026-12-01T17:30:00.000Z"), ...(withSession ? [fixtureSet("s1", "sq", 200, 1, "2026-12-08T17:30:00.000Z")] : [])],
+      planned: { "2026-12-07": 3 },
+    },
+  ]);
+
+const portFor = (reader: FakeReader, weekly = weeklyWorld()) => createContentPort({ reader, weekly, now: () => NOW });
 
 const ROWS = {
   access_redeemed: row({ kind: "access_redeemed", recipientId: "coach1", subjectId: "code1", refId: "ath1" }),
   welcome: row({ kind: "welcome", recipientId: "ath1", subjectId: "ath1", refId: "coach1" }),
-  program_updated: row({ kind: "program_updated", recipientId: "ath1", subjectId: "prog1", refId: "wk1", since: new Date("2026-12-13T17:00:00.000Z") }),
+  program_updated: row({ kind: "program_updated", recipientId: "ath1", subjectId: "prog1", refId: "wk1" }),
   workout_completed: row({ kind: "workout_completed", recipientId: "coach1", subjectId: "s1" }),
   weekly_summary: row({ kind: "weekly_summary", recipientId: "ath1", subjectId: "2026-12-07" }),
   clips_ready: row({ kind: "clips_ready", recipientId: "coach1", subjectId: "s1", since: new Date("2026-12-13T17:40:00.000Z") }),
@@ -171,7 +184,8 @@ describe("every kind produces an email the kit would pass", () => {
 
     const week = await built(port, ROWS.weekly_summary);
     expect(week.subject).toContain("Alex");
-    expect(visibleText(week.html)).toContain("1 session");
+    expect(visibleText(week.html)).toContain("You did 1 of 3 planned sessions");
+    // "Of N planned" is the generator's: three published days that week, one done.
   });
 
   it("names the clip on the workout email only when B2 cleared the clip line", async () => {
@@ -187,6 +201,51 @@ describe("every kind produces an email the kit would pass", () => {
     if ("skip" in withClips || "skip" in without) throw new Error("fixture");
     expect(visibleText(withClips.html)).toMatch(/clip/i);
     expect(visibleText(without.html)).not.toMatch(/clip/i);
+  });
+});
+
+describe("program_updated reads its wording from ref_id, as the program producer writes it", () => {
+  const prog = (refId: string | null) => row({ id: `r-prog-${refId}`, kind: "program_updated", recipientId: "ath1", subjectId: "prog1", refId });
+
+  it("a week id is that week published, the program id is the block, null is an edit of a published week", async () => {
+    const port = portFor(world());
+    const week = await built(port, prog("wk1"));
+    expect(week.subject).toMatch(/published Week 3/);
+    expect(visibleText(week.html)).toContain("3 training days");
+    const block = await built(port, prog("prog1"));
+    expect(block.subject).toMatch(/published your new program/);
+    expect(visibleText(block.html)).toContain("Week 3");
+    // An edit records no week, so the email names none and does not invent a day count.
+    const edit = await built(port, prog(null));
+    expect(edit.subject).toMatch(/updated your program/);
+    expect(visibleText(edit.html)).not.toMatch(/training day|Week \d/);
+  });
+
+  it("an edit or a block of a program that is no longer published says nothing, and so does a draft week", async () => {
+    const draftProgram = world({ tables: { programs: [{ $id: "prog1", coach_id: "coach1", athlete_id: "ath1", name: "x", status: "archived" }] } });
+    for (const ref of [null, "prog1", "wk1"]) {
+      const f = await portFor(draftProgram).facts(prog(ref));
+      expect(f, String(ref)).toEqual({ skip: "empty" });
+    }
+    const f = await portFor(world({ tables: { program_weeks: [{ $id: "wk1", program_id: "prog1", position: 2, status: "draft" }] } })).facts(prog("wk1"));
+    expect(f).toEqual({ skip: "empty" });
+  });
+
+  it("a week id that belongs to another program is not trusted", async () => {
+    const f = await portFor(world({ tables: { program_weeks: [{ $id: "wk1", program_id: "other", position: 2, status: "published" }] } })).facts(prog("wk1"));
+    expect(f).toEqual({ skip: "empty" });
+  });
+});
+
+describe("the weekly email is the generator's", () => {
+  it("skips a week the generator says is empty, and a row more than twelve hours past Sunday 18:00 as late", async () => {
+    const port = portFor(world(), weeklyWorld(false));
+    const r = ROWS.weekly_summary;
+    const facts = await port.facts(r);
+    if ("skip" in facts) throw new Error("fixture");
+    expect(await port.build(r, cleared("always"))).toEqual({ skip: "empty" });
+    const lateNow = createContentPort({ reader: world(), weekly: weeklyWorld(), now: () => new Date("2026-12-14T08:00:00.000Z") });
+    expect(await lateNow.facts(r)).toEqual({ skip: "late" });
   });
 });
 
@@ -263,8 +322,10 @@ describe("what the port skips, with the reason the engine records", () => {
     expect(await skipOf(world({ tables: { program_weeks: [{ $id: "wk1", program_id: "prog1", position: 2, status: "draft" }] } }), ROWS.program_updated)).toBe("empty");
     expect(await skipOf(world({ tables: { sessions: [{ $id: "s1", athlete_id: "ath1", started_at: "2026-12-08T17:00:00.000Z", finished_at: null }] } }), ROWS.workout_completed)).toBe("empty");
     expect(await skipOf(world({ tables: { sets: [st("set-a", "s1", 0, 200, 1, "2026-12-08T17:30:00.000Z")] } }), ROWS.clips_ready, "build")).toBe("empty");
-    expect(await skipOf(world(), row({ kind: "weekly_summary", recipientId: "ath1", subjectId: "2026-11-02" }), "build")).toBe("empty");
+    expect(await skipOf(world(), row({ kind: "weekly_summary", recipientId: "ath1", subjectId: "2026-11-02" }))).toBe("late");
     expect(await skipOf(world(), row({ kind: "weekly_summary", recipientId: "ath1", subjectId: "not-a-date" }))).toBe("empty");
+    // A date that is not a Monday is not a week label.
+    expect(await skipOf(world(), row({ kind: "weekly_summary", recipientId: "ath1", subjectId: "2026-12-08" }))).toBe("empty");
   });
 
   it("no address: the account has none, or is gone", async () => {
@@ -423,7 +484,7 @@ describe("the whole engine with the real port", () => {
         store,
         prefs: async () => defaultEmailPrefs(),
         consent: { gate, held: async () => held },
-        content: createContentPort({ reader, now: () => NOW }),
+        content: createContentPort({ reader, weekly: weeklyWorld(), now: () => NOW }),
         mailer: async (email) => {
           sent.push(email as never);
           return { ok: true, id: "prov-1" };

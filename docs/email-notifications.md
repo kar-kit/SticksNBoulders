@@ -255,19 +255,33 @@ switch, which B2 rule, whose consent) without resolving an address and without
 reading comment text. `build(row, cleared)` runs only after B2 cleared it, and
 resolves the address last (`Users.get`, never stored, never logged).
 
-**Row conventions the producers must write** [Unverified: assumed from the design
-and not yet matched against the producer PRs; the weekly generator branch
-`email-route-producers-weekly` did not exist when this was written]:
+**Row conventions.** The port conforms to what the producers actually write
+(`docs/email-producers.md` for 3, 5, 6, 7; "What the content port consumes" below
+for 1, 2, 4). [Fact: read from the producer code on dev and PR #175, not assumed.]
 
 | Kind | `recipient_id` | `subject_id` | `ref_id` | Window |
 | :-- | :-- | :-- | :-- | :-- |
-| `access_redeemed` (1a) | the coach | the code row | the athlete | |
-| `welcome` (1b) | the athlete | the athlete | the coach, or null for a code that links nobody | |
-| `program_updated` (2) | the athlete | the program | the week, or null for a whole block | `since` set **only** on a publish (its presence is what says "published", not "edited") |
-| `workout_completed` (3) | the coach | the session | | |
-| `clips_ready` (5) | the coach | the session | | |
+| `access_redeemed` (1a) | the coach | hash of the code | the athlete who joined | |
+| `welcome` (1b) | the athlete | hash of the code | the coach the email may name, or null | |
+| `program_updated` (2) | the athlete | the program | the wording (`programChangeOf`): null an edit of a published week, the program id a published program, a week id that week published | none: one row per program, `due_at` moves with each write |
+| `workout_completed` (3) | the coach | the session | | none: once per session per coach |
+| `clips_ready` (5) | the coach | the session | | `(since, cutoff]` over clip upload times |
 | `weekly_summary` (4) | the athlete | the London Monday, `YYYY-MM-DD` | | |
-| `thread` (6, 7a, 7b) | the other party | the set | | `since` to `cutoff`, both inclusive; the producer starts the next row at the previous `cutoff` plus 1 ms |
+| `thread` (6, 7a, 7b) | the other party | the set | | `(since, cutoff]` over comment times |
+
+A batch window is read as `(since, cutoff]`, exclusive below: the producer sets
+`since` to the previous window's `cutoff`, or one millisecond before the opener,
+so the opener is inside. The upper bound is the row's `cutoff`, else the moment
+the port builds. The port hands it back and the flusher writes it on the row in
+the **same update as the claim**, so a producer opening the next window the moment
+the row stops being pending reads it. A clip is placed by its file's creation
+time (the upload finishing), the way the producer places it, else the set's last
+change. A counted send failure clears the cutoff when the row goes back to
+`pending` (otherwise a new item would find an "open" window that excludes it); a
+crash recovery keeps it, so the same window is sent again with the same
+idempotency key. Residuals [Inference]: an item that arrives between the port's
+read and the claim, or while a failing row is `sending`, can fall in no email or
+in two; both windows are seconds wide.
 
 **What each kind reads and says.**
 
@@ -275,10 +289,10 @@ and not yet matched against the producer PRs; the weekly generator branch
 | :-- | :-- | :-- |
 | 1a | profile names, the active link (its `linked_at`) | `unlinked` (link revoked), `empty` (no athlete on the row) |
 | 1b | profile names, the link | none: the thank-you still goes when the link is gone, and then names no coach |
-| 2 | the program, the week, its days (count, dates, weekday names) | `empty` (not published, wrong athlete), `unlinked` |
+| 2 | the program; for a published week or program also the week, its days (count, dates, weekday names). An edit names no week: the row records none | `empty` (program or week not published, wrong athlete, a week of another program), `unlinked` |
 | 3 | the session, the athlete's sets (up to 5000), exercise names, earlier sessions (first-session test), clips only when B2 cleared them | `empty` (unfinished, no sets), `unlinked` |
-| 4 | the athlete's sessions and sets, run through `weeklySummaryInput`; "planned" and "next" are null | `empty` (no finished session that week, bad subject) |
-| 5 | the session's sets that have a clip, up to five listed | `empty` (no clip), `unlinked` |
+| 4 | nothing itself: W27's `buildWeeklySummary` over `appwriteWeeklySource` rebuilds the data (figures, records, "of N planned" from published program days; no next-up line) | `empty` (no finished session that week, subject not a Monday), `late` (`weeklyRowIsLate`) |
+| 5 | the session's clips that uploaded inside the window, up to five listed | `empty` (none in the window), `unlinked` |
 | 6, 7a, 7b | the set's comments inside the window, the other party's only; text trimmed to one line and 280 characters | `no-content` (deleted, or only blank), `empty` (every comment in the window is the recipient's own), `unlinked` |
 
 Any email without an address is `no-address` (the engine also re-validates). A
@@ -297,13 +311,15 @@ Safety of text: names, program names and exercise names are flattened to one lin
 and capped at 60 to 80 characters; comment text at 280. The kit escapes every
 field when it renders (tested with hostile names and comments).
 
+**Clip batching.** The producer opens a clip window at the first clip and makes it
+due ten minutes later; a later clip joins the open window and does **not** push
+`due_at` on (a fixed ten-minute window, not a rolling quiet period). The port
+needs no "try later" result for that: a clip that lands after the cutoff opens the
+next window. Design D2's rolling quiet period would be a producer change.
+
 **Known gaps (not built):**
 
-- The clips quiet period (design D2: push `due_at` forward while the athlete is
-  still uploading) is not in the port: the `ContentPort` contract has no "try
-  again later" outcome. A producer that wants it sets `due_at` itself.
-- "Planned sessions" and "next session" on the weekly email have no defined source
-  (the template says so), so both are null and the email shows neither line.
+- A program edit says "a week" without naming it, because the row records no week.
 - A program with several blocks numbers a week by its `position` inside its block.
 
 ## Going live (Joey's steps, in order)
@@ -344,13 +360,12 @@ altogether, `systemctl disable --now snb-email-flush.timer`.
 
 ## What is not built yet
 
-- **Producers.** The notify Function's producers (workout completed, clips ready,
-  comments and replies) are built, off by default, in `docs/email-producers.md`.
-  Still to do: `POST /api/signup`, `POST /api/program` via `after()`, the weekly
-  summary job (design C3, D1 to D5). One small PR each.
-- **Matching the producers to the content port's row conventions** (table above).
-- **The weekly timer.** `OnCalendar=Sun *-*-* 18:00:00 Europe/London`, with the
-  producer (design D4). Test the DST edges, 2027-03-28 and 2027-10-31.
+- **Producers.** All of them are built, each off by default: the notify Function's
+  (workout completed, clips ready, comments and replies, `docs/email-producers.md`),
+  the signup and program routes, and the weekly summary generator (the last
+  section). Which switch gates which is in "The switches" there.
+- **Installing the weekly timer.** The unit files are written and the DST edges
+  tested (the last section); installing them is Joey's step.
 
 ## Privacy wording for Joey's go
 
@@ -381,3 +396,152 @@ and what is left open:
   emailing an athlete's reply to their coach needs the health agreement's own
   wording (`HEALTH_COPY`) to say so. If yes, that bumps `HEALTH_CONSENT_VERSION` and
   re-asks every grant.
+
+## Producers and the weekly summary (route producers PR)
+
+Status: **queues rows, sends nothing.** Everything here writes `email_outbox`
+rows (ids and timings) and nothing else. The flusher (PR 3) is what resolves an
+address and sends, and only when it is live.
+
+### The switches
+
+There are three, in three places, and they do different jobs. None of them can
+make an email leave on its own: only `EMAIL_NOTIFICATIONS_LIVE` on the flusher does.
+
+| Switch | Set where | Gates | Default |
+| :-- | :-- | :-- | :-- |
+| `EMAIL_OUTBOX_PRODUCERS=on` | the server environment of the Next app (Vercel), never `NEXT_PUBLIC_` | the **route** producers: `POST /api/signup` (1a, 1b) and `POST /api/program` (2). Read on each request. | off |
+| `EMAIL_PRODUCERS=on` | the **deploying shell** of `npm run appwrite:functions` (it writes it into the notify Function's variables and adds the `sessions` subscription) | the **Function** producers: workout completed, clips ready, comments, replies (`docs/email-producers.md`). Needs a redeploy to change. | off |
+| `EMAIL_NOTIFICATIONS_LIVE=on` | the flusher's env file on forge | whether the flusher really sends. Off is a read-only dry run. | off |
+
+The weekly generator has no producer switch: it is run on purpose
+(`npm run email:weekly`, a dry run unless `--yes`), and the service is a dry run
+unless `SNB_EMAIL_WEEKLY_ENABLE=yes`.
+
+With `EMAIL_OUTBOX_PRODUCERS` off the signup and program routes behave exactly as
+before email existed and touch no table. Rows can be queued, and read by the
+flusher's dry run, long before anything can go out. The two producer families
+write the same table with the same row-id derivation (`outboxRowId`), so a row
+is one row whichever path planned it.
+
+### Signup (emails 1a and 1b)
+
+`app/api/signup/signup.ts` calls an optional `onCreated` hook once the account
+exists and the link outcome is known. The route queues two rows, after the
+response, through `after()`:
+
+| Row | Recipient | `subject_id` | `ref_id` | When |
+| :-- | :-- | :-- | :-- | :-- |
+| `welcome` (1b) | the new athlete | hash of the code | the coach, when the link is `linked` or `already-linked` | every created account |
+| `access_redeemed` (1a) | the coach the code was issued under | same hash | the athlete who joined | only when the link ended `linked`; never for a null coach, a failed link or `linked-not-visible` |
+
+The code is stored only as a hash. A failure to queue is logged (ids only) and
+never changes the signup result. The response body is unchanged.
+
+### Program updated (email 2)
+
+`app/api/program/route.ts` reads the state a write will change, runs the write,
+and classifies it (`lib/email/producers/program-events.ts`):
+
+- **publish**: `publishProgram`, `publishWeek`, `updateWeek` to published,
+  `updateProgram` to published, when that really changes what is published.
+- **edit**: a content write (a day, a line, an order, a removal) to a week that
+  is published, in a program that is published.
+- **nothing**: a draft program or week, a template, a coach programming
+  themselves, unpublishing, copies and duplicates (they land as drafts), blocks,
+  and the program's own name and notes.
+
+One row per (program, athlete) at a time: `kind program_updated`, `subject_id` the
+program, due 15 minutes after the latest qualifying write. A burst of edits moves
+`due_at`; once the row is claimed or sent, the next write opens `seq + 1`.
+**`ref_id` says which wording the flusher uses** (`programChangeOf`): null is "the
+coach edited a published week", the program id is "the whole program was
+published", a week id is "that week was published". A stronger change raises a
+pending row's wording and a later edit never lowers it.
+
+### Weekly summary (email 4)
+
+`npm run email:weekly` (`scripts/email-weekly.mts`, logic in
+`lib/email/weekly/`) decides who gets the Sunday summary and queues a
+`weekly_summary` row for each: `recipient_id` the athlete, `subject_id` the London
+Monday ("2026-12-07"), `seq` 1, due now. It does not send and does not store any
+figure.
+
+- **Who.** Every user with a profile, then only those with at least one finished
+  session that week. An empty week gets no row. A week is Monday to Sunday in
+  Europe/London (`weekStart`), decided by calendar date, so the two clock
+  changes (2027-03-28 and 2027-10-31) cannot move a session across a week
+  boundary.
+- **Idempotent.** The row id is deterministic (`outboxRowId`). A rerun, a retry
+  and a `Persistent` catch-up of the timer create nothing new.
+- **Late.** A run more than 12 hours after Sunday 18:00 London queues nothing, so
+  a Monday email never says "Sunday". The flusher has its own cover for a row
+  queued on time and flushed late (`MAX_AGE_MS`, 12 hours past `due_at`). The
+  generator's test, `weeklyRowIsLate(subjectId, now)`, measures from Sunday 18:00
+  itself and is there for the content port.
+- **Figures.** `buildWeeklySummary` (`lib/email/weekly/source.ts`) builds the
+  email's data from the athlete's sessions and sets with `weeklySummaryInput`.
+  The flusher should call it at send time for a `weekly_summary` row, so what is
+  sent is what the data says then. It reads no notes, bodyweight, comments or
+  clips.
+- **"Of N planned".** The number of the athlete's published program days dated
+  in that Monday to Sunday, counting only days whose week and program are both
+  published and whose program is the athlete's. Omitted (null) when there are
+  none, and when the athlete did more sessions than were planned, because "5 of 3
+  planned" is a claim the data does not support. [Unverified] that a published
+  program day is a planned session: confirm with Ruairi.
+- **No next-up line.** The template has an optional "next up" session; nothing
+  defines one yet, so it is not shown.
+- **Records.** Read against the athlete's whole history, up to 5,000 sets. Past
+  that the read is marked incomplete and no record is claimed.
+- **No promotion.** The email's own tests ban promotional wording; the generator
+  adds none.
+
+```
+npm run email:weekly -- --dry-run          counts only, writes nothing (also the default)
+npm run email:weekly -- --yes              queue the rows (still sends nothing)
+npm run email:weekly -- --fixture          dry run on the built-in invented athletes, no Appwrite
+npm run email:weekly -- --week 2026-12-07  a named London Monday
+npm run email:weekly -- --now 2026-12-13T18:00:00Z   what a run at that moment would do (dry run only)
+```
+
+It prints counts and the week label, never a name or an address. With no Appwrite
+configuration in the environment a dry run falls back to the fixture and says so
+on its first line.
+
+### The timer (not installed)
+
+`deploy/systemd/snb-email-weekly.service` and `.timer`. The timer is
+`OnCalendar=Sun *-*-* 18:00:00 Europe/London`, `Persistent=true`, which fires at
+18:00 GMT in winter and 17:00 UTC in summer from one line
+(`systemd-analyze calendar` on forge, 2026-12-11: Sun 2027-03-28 17:00 UTC and
+Sun 2027-10-31 18:00 UTC). The service is a dry run unless
+`/etc/snb/email-weekly.env` sets `SNB_EMAIL_WEEKLY_ENABLE=yes`, and it runs under
+`with-snb-env.sh` like the prune. It needs no Resend key.
+
+Install steps, **not run, Joey's go required**: copy both files to
+`/etc/systemd/system`, `systemctl daemon-reload`, run the service once by hand
+(`systemctl start snb-email-weekly.service`, a dry run, then read
+`journalctl -u snb-email-weekly`), create `/etc/snb/email-weekly.env` with
+`SNB_EMAIL_WEEKLY_ENABLE=yes` only when schema v34 is applied and
+`EMAIL_OUTBOX_PRODUCERS` is on, then `systemctl enable --now
+snb-email-weekly.timer`.
+
+### What the content port consumes from this PR
+
+| Export | File | Use |
+| :-- | :-- | :-- |
+| `programChangeOf(row)` | `lib/email/producers/program-events.ts` | `{ subjectId, refId }` of a `program_updated` row to `"week-edited"` (`refId` null), `"block-published"` (`refId` equals the program id) or `"week-published"` (`refId` is the week id). These are the template's `ProgramChange` values. |
+| `buildWeeklySummary(source, athlete, week)` | `lib/email/weekly/source.ts` | the `WeeklySummaryData` for a `weekly_summary` row, or null when the athlete finished nothing that week (then skip as `empty`). `athlete` is `{ userId, displayName }`; `week` is `weekRunOf(parseMonday(row.subjectId))`. |
+| `appwriteWeeklySource(client, databaseId)` | `appwrite/documents/weekly-source-admin.ts` | the admin-key, read-only `WeeklySource` to pass it. Authentic rows only. |
+| `weekRunOf`, `parseMonday`, `weeklyRowIsLate` | `lib/email/weekly/week.ts` | the London week of a row's `subject_id`, and the "more than 12 hours past Sunday 18:00" test. |
+| `signupEmailRows` | `lib/email/producers/signup-events.ts` | the rows, and so the meaning of `ref_id`: for `welcome`, the coach the email may name (set only when the coach can see the athlete); for `access_redeemed`, the athlete who joined. |
+
+### What the content port must still do
+
+- Decode `program_updated` with `programChangeOf`, and `welcome` /
+  `access_redeemed` from `ref_id` as the table shows.
+- For `weekly_summary`: rebuild the data with `buildWeeklySummary` and skip as
+  `empty` if it comes back null. Optionally refuse a row `weeklyRowIsLate` calls late.
+- Supply link, preference and consent facts as for every kind; the flusher
+  re-checks them at send time.
