@@ -170,7 +170,10 @@ These are the early-access emails' principles (header of `auto-reply.ts`), kept.
   per-recipient token or an email address, but a stable athlete id in a
   coach-side path (`/coach/athletes/<id>`, design row 3) is allowed. It is an id
   the coach already sees in the app, not a token, and a test pins that the link
-  has no query string or fragment. The web fonts are the only asset requests, and
+  has no query string or fragment. The one-clip link in `clips-ready` (design D2,
+  `coachClipPath`) is the other: the same athlete id plus the set id in a `?clip=`
+  query, the same address for every coach of that athlete, and the only query a
+  test allows. The web fonts are the only asset requests, and
   they are one address for all. [Inference] Joey should confirm this rule when he
   answers G5, which relaxes the same principle for the signed unsubscribe link.
 - **Images are slots with alt text.** A clip poster is decoration (the title
@@ -201,7 +204,8 @@ script, form, link tag, import, pixel or `track`; every address https or mailto,
 on our asset directory or app origin, with no personal query key; every image on
 our own origins; a font on every paragraph and heading; no em or en dash, banned
 word, American spelling or "Sick" in the page, text, subject and preheader; a
-plain-text part with no markup and no line over 72 characters; and a clean render
+plain-text part with no markup and no line of words over 72 characters (a long
+address on its own line is kept whole); and a clean render
 through the preview.
 
 `kit.test.ts` covers the kit itself: contrast of both palettes, escaping in every
