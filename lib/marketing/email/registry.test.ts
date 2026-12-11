@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { escapeHtml } from "./escape";
-import { AUDIENCES, MANAGE_NOTIFICATIONS_LIVE } from "./kit";
+import { AUDIENCES, MANAGE_NOTIFICATIONS_LIVE, MANAGE_PATH } from "./kit";
 import { MANAGE_CLAIM, PROMOTIONAL, TEST_CTX, urlsIn, visibleText } from "./kit/testing";
 import { PREVIEW_CONTEXT, PREVIEW_GROUPS, PREVIEW_TEMPLATES, renderPreview } from "./previews";
 import { EMAIL_TEMPLATES, findTemplate } from "./registry";
@@ -16,6 +16,9 @@ const BANNED_WORDS =
 const AMERICAN = /\b(color|colors|favorite|center|analyze|organize|behavior|gray)\b/i;
 // A query key that would make an address personal to one recipient.
 const PERSONAL_QUERY = /[?&](token|key|sig|signature|email|uid|user|userid|session|secret|auth|code)=/i;
+
+// Not built on the kit footer: the two early-access emails (lib/marketing/email/notification.ts, auto-reply.ts).
+const LEGACY_NO_MANAGE = new Set(["auto-reply", "notification"]);
 
 const flat = (t: string) => t.replace(/\s+/g, " ");
 
@@ -137,17 +140,28 @@ describe.each(cases)("$name", ({ t, s, scheme }) => {
     for (const line of mail.text.split("\n")) if (line.includes(" ")) expect(line.length, line).toBeLessThanOrEqual(72);
   });
 
-  // No control for email notifications exists (design E1 to E3, not built), so nothing may promise one:
-  // not the footer, not a template's own `reason` or body. A promise that is false when sent is the
-  // finding the council filed (Wendy 1 and 2, Mackey 1). Invert with MANAGE_NOTIFICATIONS_LIVE.
-  it("promises no way to change, manage or turn off notifications while the kit switch is off", () => {
-    expect(MANAGE_NOTIFICATIONS_LIVE).toBe(false);
-    for (const where of [visible, flat(mail.text), mail.subject, t.preheader(s.data)]) expect(where).not.toMatch(MANAGE_CLAIM);
+  // The control exists now (Email in Me, /me/email, signed one-click unsubscribe), so the footer may say so
+  // and must say it the same way everywhere: one link to MANAGE_PATH in the page and in the text. The
+  // subject and preheader still promise nothing, and the footer line is the only place that says so.
+  it("carries one manage line to the settings page (kit templates), and promises nothing in the subject or preheader", () => {
+    expect(MANAGE_NOTIFICATIONS_LIVE).toBe(true);
+    const manage = `${TEST_CTX.appUrl}${MANAGE_PATH}`;
+    if (LEGACY_NO_MANAGE.has(t.id)) {
+      // The early-access path predates the kit and sends its own footer. It is not a notification email.
+      expect(urlsIn(mail.html)).not.toContain(manage);
+    } else {
+      expect(urlsIn(mail.html).filter((u) => u === manage)).toHaveLength(1);
+      expect(mail.text.split(manage)).toHaveLength(2);
+      expect(visible).toContain("Manage email notifications");
+    }
+    for (const where of [mail.subject, t.preheader(s.data)]) expect(where).not.toMatch(MANAGE_CLAIM);
   });
 
   it("renders through the preview in both schemes it allows", () => {
     const preview = renderPreview(t.id, scheme, s.id);
     expect(preview.html.length).toBeGreaterThan(500);
+    // The dashboard shows the same footer a recipient gets, link included.
+    expect(preview.html.includes(`${PREVIEW_CONTEXT.appUrl}${MANAGE_PATH}`)).toBe(!LEGACY_NO_MANAGE.has(t.id));
     expect(urlsIn(preview.html).filter((u) => u.startsWith(PREVIEW_CONTEXT.assetDir) || u.startsWith("mailto:") || u.startsWith(PREVIEW_CONTEXT.appUrl)).length).toBe(urlsIn(preview.html).length);
   });
 });

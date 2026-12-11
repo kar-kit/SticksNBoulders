@@ -39,3 +39,4 @@ export {
   type WeekDay,
 } from "./blocks";
 export { firstName, safeUrl, subjectLine, ukDate, ukTime } from "./format";
+export { UNSUBSCRIBE_TARGET, carriesUnsubscribe, listUnsubscribeHeaders, type UnsubscribeHeaders } from "./headers";
