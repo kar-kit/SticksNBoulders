@@ -21,7 +21,7 @@ export function MockAvatar({
       aria-hidden
       className={cn(
         "inline-flex flex-none items-center justify-center rounded-full bg-accent-fill/25 font-semibold text-foreground",
-        ring && "ring-2 ring-accent-fill ring-offset-2 ring-offset-surface",
+        ring && "ring-2 ring-accent-fill ring-offset-1 ring-offset-surface",
         className,
       )}
       style={{ width: size, height: size, fontSize: Math.max(10, Math.round(size * 0.4)) }}

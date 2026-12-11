@@ -33,11 +33,12 @@ export function MockTabBar() {
             href={href}
             aria-current={active ? "page" : undefined}
             className={cn(
-              "athlete:tap flex h-[62px] flex-col items-center justify-center gap-[5px]",
+              "athlete:tap flex h-[62px] flex-col items-center justify-center gap-[6px]",
               active ? "text-accent-fill" : "text-muted-2",
             )}
           >
-            <span className="relative flex h-5 items-center justify-center">
+            {/* 28px slot on every tab: the Me avatar plus its ring (3px out) clears the label, and the labels line up. */}
+            <span className="relative flex h-7 items-center justify-center">
               {label === "Home" ? <HomeIcon /> : null}
               {label === "Log" ? <LogIcon /> : null}
               {label === "History" ? <HistoryIcon /> : null}
