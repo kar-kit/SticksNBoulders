@@ -92,8 +92,9 @@ layouts, so those files only register them.
 | `subject(data)`, `preheader(data)` | See "Subjects and preheaders" |
 | `render(data, ctx)` | Returns `{ subject, html, text }`. `defineBlockEmail` builds it from `blocks` |
 
-`ctx` is `{ assetDir, appUrl, appImages? }`: where fonts and shared images are served from,
-the app origin for buttons, and an optional switch that leaves the app pictures out. Both come from configuration, never from a
+`ctx` is `{ assetDir, appUrl, appImages?, animations? }`: where fonts and shared images are served from,
+the app origin for buttons, an optional switch that leaves the app pictures out, and an optional
+switch that drops every animation (`animations: false`, see "Motion"). All come from configuration, never from a
 person. In the preview `assetDir` is `/emails/assets` (served by the dashboard)
 and `appUrl` is the site.
 
@@ -132,7 +133,7 @@ hand-built block list, `controllerLine()`.
 
 ### What the layout adds
 
-A preheader, a wordmark header, your blocks, and a footer with: the `reason`
+A preheader, the brand header (below), your blocks, and a footer with: the `reason`
 sentence and the controller line built from `LEGAL` in `lib/marketing/config.ts`,
 the same constant the legal pages print. The plain text ends with the same footer
 after a `--` line.
@@ -153,6 +154,56 @@ that it is there. To switch the line on: ship the preferences page, set
 tests (`kit.test.ts` "manage line GUARD" and "WIRING GATE", and the "promises no way
 to change" test in `registry.test.ts`) in the same PR. A test fails today if the
 claim renders while the switch is off.
+
+### Brand header
+
+Every kit email opens with the app's own logo, top left, above the content: the mark
+from `public/mark-transparent.png` (the file the marketing site header draws), with the
+name "Sticks N Boulders" in live text beside it. The mark is **not redrawn**:
+`scripts/email-assets/build-brand.mts` only resizes it into `public/email/brand/snb-mark.png`
+(38 by 36) and `snb-mark@2x.png`, and writes `public/email/brand/manifest.json` (size, bytes,
+a 20 KB budget each, alt "Sticks N Boulders"). Its background is transparent, so the one file
+serves the light and the dark design; the name beside it recolours through the kit's `k-text`
+class like any other text. The mark links to the site root (`${ctx.appUrl}/`, https, no query,
+the same for everyone). Its alt text says the name, so the live text beside it is marked
+`aria-hidden`. The plain-text part starts with the line `Sticks N Boulders`.
+
+It comes from `layout.ts`, so a template does nothing to get it. The two early-access
+emails (`templates/auto-reply.ts`, `templates/notification.ts`) predate the kit and keep their
+own layouts: the auto-reply carries the mark and name inside its hero GIF, not as a separate
+image; the notification to Joey has no picture. Template tests that count the pictures or
+addresses a template adds use `withoutLogo(html)` from `kit/testing.ts`, so the header does not count.
+
+## Motion
+
+Each kit email can open with one animated header band, directly under the logo and above the
+headline: `motion({ name: "athlete-welcome" })` as the first block. The name is the template's own
+id. Eight bands exist (athlete-welcome, coach-athlete-joined, program-updated, weekly-summary,
+workout-completed, clips-ready, coach-commented, athlete-replied), drawn by
+`scripts/email-assets/motion-scene.ts` and built by `npx tsx scripts/email-assets/build-motion.mts`
+(Chromium and ImageMagick, the same pipeline as the early-access hero) into
+`public/email/motion/<name>.gif`, `<name>-still.png` and `manifest.json`.
+
+The rules every band keeps, and the tests hold:
+
+- **Generic, shapes only.** No text, no recipient data, no figure. Nothing in a band can
+  state a name, a number or a result, so nothing can disagree with the live words under it.
+  (The workout band ends on a gold tick, not a "PR" badge: a session need not have a PR. The
+  weekly band's bars are decoration with no axis or label.)
+- **Frame 1 is the finished scene**, a complete design, because Outlook for Windows shows only
+  the first frame. The last frame is pixel-identical to it, so the GIF loops twice more
+  (`MOTION_LOOPS`, a finite count) and rests on that frame.
+- **528 by 176 CSS pixels** (the card's content width), drawn at 2x so it stays sharp on a phone,
+  under the 400 KB animation budget (`ANIMATION_BUDGET_BYTES`; each is far smaller, see the manifest).
+  Alt text comes from the manifest.
+- **Dark-mode safe.** The band has its own dark ground and a 1px border in the scheme's border
+  colour, so it sits on the light and the dark card alike.
+- **One animation an email.** The kit allows one large picture, and a band is the animation.
+- `ctx.animations === false` sends `<name>-still.png` (frame 1) instead of the GIF: the design
+  stays, nothing moves. It is for a send that must not animate. Nothing in the plain-text part.
+
+`npx tsx scripts/email-assets/render-motion-previews.mts [outDir]` renders every band inside
+the real layout: frame 1, frame strips, the resting frame, desktop and phone, light and dark.
 
 ## The rules
 
@@ -222,6 +273,13 @@ plain-text part with no markup and no line of words over 72 characters (a long
 address on its own line is kept whole); and a clean render
 through the preview.
 
+`kit/brand-motion.test.ts` covers the brand header (the logo is the first picture, linked
+to the site root, plain text starts with the name) in every kit template and sample, and the
+motion bands (files exist and sit in budget, a finite loop count, alt text, no token in any
+address, `animations: false` sends the still, at most one band, under the logo and above the
+headline). `scripts/email-assets/motion-scene.test.ts` checks the scenes draw without bad
+numbers and carry no text.
+
 `kit.test.ts` covers the kit itself: contrast of both palettes, escaping in every
 block, the palette-class rule, the layout's meta tags, footer and text.
 
@@ -265,7 +323,9 @@ more.
 
 None of this has been opened in a real mail client. Chromium renders the
 previews, and it reads every feature used. [Unverified] until a test message is
-opened in Apple Mail, Gmail (web and app) and Outlook for Windows. The clip
+opened in Apple Mail, Gmail (web and app) and Outlook for Windows. That includes
+the animated bands: GIF support differs by client (Outlook for Windows shows frame 1 only, and
+some clients ignore the loop count). The clip
 card's poster is a background image, so Outlook for Windows shows the dark tile
 and the play badge without the picture; that is by design.
 

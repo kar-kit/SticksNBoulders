@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CONTACT_EMAIL } from "../../config";
-import { HOSTILE, MANAGE_CLAIM, TEST_CTX, urlsIn, visibleText } from "../kit/testing";
+import { HOSTILE, MANAGE_CLAIM, TEST_CTX, urlsIn, visibleText, withoutLogo } from "../kit/testing";
 import { athleteWelcomeTemplate as template, type AthleteWelcomeData } from "./athlete-welcome";
 
 const DATA: AthleteWelcomeData = { athleteName: "Sam Example", coachName: "Rae Example", linkStatus: "linked" };
@@ -66,10 +66,10 @@ describe("athlete welcome", () => {
   });
 
   it("loads at most the one app picture, from our own asset directory: no pixel, no background image", () => {
-    const imgs = mail.html.match(/<img\b[^>]*>/gi) ?? [];
+    const imgs = withoutLogo(mail.html).match(/<img\b[^>]*>/gi) ?? [];
     expect(imgs).toHaveLength(1);
     expect(imgs[0]).toContain(`src="${TEST_CTX.assetDir}/app/`);
-    expect(template.render(DATA, { ...TEST_CTX, appImages: false }).html).not.toMatch(/<img\b/i);
+    expect(withoutLogo(template.render(DATA, { ...TEST_CTX, appImages: false }).html)).not.toMatch(/<img\b/i);
     expect(mail.html).not.toMatch(/background(?:-image)?[:=]/i);
   });
 

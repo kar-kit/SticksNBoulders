@@ -36,6 +36,14 @@ export function visibleText(html: string): string {
     .trim();
 }
 
+/**
+ * The page without the layout's header logo (the mark, linked to the site root). Template tests about
+ * "the pictures and addresses a template adds" use this, so the logo every email carries does not count.
+ */
+export function withoutLogo(html: string): string {
+  return html.replace(/<a href="[^"]*"[^>]*><img src="[^"]*\/brand\/snb-mark\.png"[^>]*><\/a>/, "");
+}
+
 /** Every src, href, background attribute and url() in a page. */
 export function urlsIn(html: string): string[] {
   return [...html.matchAll(/(?:src|href|background)="([^"]*)"|url\(([^)]*)\)/g)].map((m) => m[1] ?? m[2]);
