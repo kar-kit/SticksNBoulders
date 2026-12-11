@@ -11,7 +11,7 @@ import { useSession } from "@/lib/auth/session-context";
  * Best lifts, sex and bodyweight, from Me: the same step /welcome asks, for an
  * athlete who skipped it or predates it. What is already stored is shown
  * read-only (a reported max beside its marker) and only what is missing is
- * asked. Everything is optional; "Not now" goes back to Me.
+ * asked. Everything is optional; "Not now" goes back to Home, where the stats card links here.
  */
 export function StatsScreen() {
   const router = useRouter();
@@ -34,7 +34,7 @@ export function StatsScreen() {
         variant="me"
         onFinish={(outcome) => {
           if (outcome === "saved") setSaved((n) => n + 1);
-          else router.push("/me");
+          else router.push("/today");
         }}
       />
     </div>

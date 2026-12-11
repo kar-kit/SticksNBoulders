@@ -42,11 +42,11 @@ const mount = () =>
   );
 
 describe("Me > Best lifts", () => {
-  it("asks the lifts, offers Save and Not now, and goes back to Me on Not now", async () => {
+  it("asks the lifts, offers Save and Not now, and goes back to Home on Not now", async () => {
     mount();
     expect(await screen.findByLabelText("Squat, kg")).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "Not now" }));
-    expect(push).toHaveBeenCalledWith("/me");
+    expect(push).toHaveBeenCalledWith("/today");
     expect(table("reference_maxes").size).toBe(0);
   });
 
