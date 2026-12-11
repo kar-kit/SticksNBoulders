@@ -23,6 +23,14 @@ export type Mode = "coach" | "athlete";
 /** The prefs keys. Namespaced, because prefs are a bag the whole account shares. */
 export const MODE_PREF_KEY = "snb_mode";
 export const CHOSE_COACH_PREF_KEY = "snb_chose_coach";
+/**
+ * "done" once the best-lifts, sex and bodyweight step has been answered or put
+ * off for good: finished or skipped in /welcome, or "Not now" on the card
+ * (docs/onboarding.md). Account prefs, like the mode, and for the same reason:
+ * it belongs to the account, only its own session writes it, and a column on
+ * the profile would be readable by a coach for no reason.
+ */
+export const STATS_PROMPT_PREF_KEY = "snb_stats_prompt";
 
 export interface ModePrefs {
   /** The side they were on last. Null for an account that has never chosen. */
@@ -35,6 +43,12 @@ export interface ModePrefs {
    * only way back to their roster would be typing the URL.
    */
   choseCoach: boolean;
+  /**
+   * The athlete has finished, skipped or dismissed the best-lifts step, so the
+   * card never shows. Present only when true: an account that never answered
+   * has the same shape it always had.
+   */
+  statsPromptDone?: true;
 }
 
 export const NO_MODE: ModePrefs = { mode: null, choseCoach: false };
@@ -61,7 +75,14 @@ export function readModePrefs(prefs: unknown): ModePrefs {
     // Choosing coach implies it, so an account with mode "coach" and the flag
     // somehow missing still gets its way back.
     choseCoach: prefs[CHOSE_COACH_PREF_KEY] === true || mode === "coach",
+    ...(prefs[STATS_PROMPT_PREF_KEY] === "done" ? { statsPromptDone: true as const } : {}),
   };
+}
+
+/** The prefs object to write once the step is answered or dismissed: everything already there, plus the flag. */
+export function withStatsPromptDone(current: unknown): Record<string, unknown> {
+  const base = isRecord(current) ? current : {};
+  return { ...base, [STATS_PROMPT_PREF_KEY]: "done" };
 }
 
 /**

@@ -97,6 +97,9 @@ export function world(): FakeStore {
   s.addRow("reference_maxes", { $id: "rmA", $permissions: referenceMaxPermissions({ athleteId: A }), athlete_id: A, exercise_id: "exSquat", kind: "tested", value_kg: 120, effective_from: "2026-09-01T00:00:00.000Z", recorded_by: C, created_at: "2026-09-01T00:00:00.000Z" });
   s.addRow("reference_maxes", { $id: "rmB", $permissions: referenceMaxPermissions({ athleteId: B }), athlete_id: B, exercise_id: "exSquat", kind: "tested", value_kg: 90, effective_from: "2026-09-01T00:00:00.000Z", recorded_by: C, created_at: "2026-09-01T00:00:00.000Z" });
 
+  // v33: the athlete's own unproven word, recorded by the athlete, so the coach-anonymise rule must leave it alone.
+  s.addRow("reference_maxes", { $id: "rmA2", $permissions: referenceMaxPermissions({ athleteId: A }), athlete_id: A, exercise_id: "exBench", kind: "tested", source: "self_reported", value_kg: 100, effective_from: "2026-12-01T00:00:00.000Z", recorded_by: A, created_at: "2026-12-01T00:00:00.000Z" });
+
   const program = (id: string, athlete: string | null) => {
     const perms = programPermissions({ coachId: C, athleteId: athlete });
     s.addRow("programs", { $id: id, $permissions: perms, coach_id: C, athlete_id: athlete, name: `Block ${id}`, status: athlete ? "published" : "draft", start_on: athlete ? "2026-10-05" : null, notes: `Coach note on ${id}`, template_id: null, created_at: "2026-10-01T00:00:00.000Z", updated_at: "2026-10-01T00:00:00.000Z" });

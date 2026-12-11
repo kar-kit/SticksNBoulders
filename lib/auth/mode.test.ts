@@ -6,7 +6,9 @@ import {
   modeToRecord,
   NO_MODE,
   readModePrefs,
+  STATS_PROMPT_PREF_KEY,
   withMode,
+  withStatsPromptDone,
   type Mode,
 } from "./mode";
 
@@ -126,5 +128,34 @@ describe("who is offered the way into coach mode", () => {
     [true, true, true],
   ])("chose coach %s, has athletes %s -> %s", (choseCoach, hasLinks, expected) => {
     expect(canCoach({ mode: "athlete", choseCoach }, hasLinks)).toBe(expected);
+  });
+});
+
+describe("the best-lifts prompt pref", () => {
+  it("is absent for an account that never answered, so the shape it always had is unchanged", () => {
+    expect(readModePrefs({})).toEqual({ mode: null, choseCoach: false });
+    expect(readModePrefs({ [MODE_PREF_KEY]: "athlete" })).not.toHaveProperty("statsPromptDone");
+  });
+
+  it("reads only the exact value, because prefs are free-form JSON any session can write", () => {
+    expect(readModePrefs({ [STATS_PROMPT_PREF_KEY]: "done" })).toMatchObject({ statsPromptDone: true });
+    for (const wrong of [true, 1, "yes", "DONE", null, {}]) {
+      expect(readModePrefs({ [STATS_PROMPT_PREF_KEY]: wrong })).not.toHaveProperty("statsPromptDone");
+    }
+  });
+
+  it("is written merged into whatever is there, because updatePrefs replaces the object", () => {
+    expect(withStatsPromptDone({ theme: "dark", [MODE_PREF_KEY]: "athlete" })).toEqual({
+      theme: "dark",
+      [MODE_PREF_KEY]: "athlete",
+      [STATS_PROMPT_PREF_KEY]: "done",
+    });
+    expect(withStatsPromptDone(null)).toEqual({ [STATS_PROMPT_PREF_KEY]: "done" });
+  });
+
+  it("survives the mode being written afterwards, and does not disturb the mode", () => {
+    const done = withStatsPromptDone({ [MODE_PREF_KEY]: "athlete" });
+    expect(withMode(done, "coach")[STATS_PROMPT_PREF_KEY]).toBe("done");
+    expect(readModePrefs(done).mode).toBe("athlete");
   });
 });

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { schema } from "@/appwrite/schema";
 import { NO_CONSENT, type ConsentState } from "./consent";
 import {
@@ -101,6 +103,14 @@ describe("what the gate covers", () => {
       }
     }
     expect(undecided, "gate it in lib/legal/health-gate.ts, or decide it here and in NOT_GATED").toEqual([]);
+  });
+
+  it("lists every not-gated item that docs/health-consent-gate.md names, so the two read the same list", () => {
+    const doc = readFileSync(join(process.cwd(), "docs/health-consent-gate.md"), "utf8");
+    for (const entry of ["sex", "self-reported maxes"]) {
+      expect(NOT_GATED.map((e) => e.what)).toContain(entry);
+      expect(doc.toLowerCase()).toContain(`**${entry}`);
+    }
   });
 
   it("says why each thing it leaves alone is left alone", () => {

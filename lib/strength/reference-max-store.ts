@@ -35,6 +35,8 @@ export interface SetMaxRequest {
   valueKg: number;
   /** Omitted means "from now". */
   effectiveFrom?: Date;
+  /** The athlete's own unproven word (v33). Only ever set by `reportMax`. */
+  source?: "self_reported";
 }
 
 /**
@@ -60,16 +62,36 @@ export async function setReferenceMax(input: SetMaxRequest): Promise<string> {
       kind: input.kind,
       valueKg: input.valueKg,
       effectiveFrom: input.effectiveFrom?.toISOString(),
+      ...(input.source ? { source: input.source } : {}),
     }),
   });
 
-  const body = (await response.json().catch(() => ({}))) as { rowId?: string; reason?: string };
+  const body = (await response.json().catch(() => ({}))) as { rowId?: string; reason?: string; error?: string };
+  if (response.status === 409 && body.error === "exists") throw new MaxExistsError();
   if (!response.ok) {
     // The server's reason when it has one -- "A max over 600kg is a typo" is
     // worth showing; "failed" is not.
     throw new Error(body.reason ?? `could not set max: ${response.status}`);
   }
   return body.rowId ?? "";
+}
+
+/** The lift already has a max row from somebody, so a reported one was refused. */
+export class MaxExistsError extends Error {
+  constructor() {
+    super("that lift already has a max");
+  }
+}
+
+/**
+ * The athlete's own word for the best one rep max they have ever lifted, on a
+ * lift they have not done in the app. Stored as a self-reported `tested` row
+ * that no percentage, record or DOTS score ever reads
+ * (lib/strength/reference-max.ts). Refused with `MaxExistsError` when the lift
+ * already has a row from anyone.
+ */
+export function reportMax(input: { athleteId: string; exerciseId: string; valueKg: number }): Promise<string> {
+  return setReferenceMax({ ...input, kind: "tested", source: "self_reported" });
 }
 
 /** Removes a max. The undo for a typo, and the table's only edit. */

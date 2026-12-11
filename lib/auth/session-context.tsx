@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useRouter } from "next/navigation";
 import { currentUser } from "./session";
 import { modeToRecord, readModePrefs, type Mode, type ModePrefs } from "./mode";
-import { saveMode } from "./mode-store";
+import { saveMode, saveStatsPromptDone } from "./mode-store";
 import { fetchCoachStatus, NOT_A_COACH, type CoachStatus } from "./role";
 import { forgetUser, recallUser, rememberUser } from "./remembered-user";
 
@@ -41,6 +41,8 @@ interface SessionContextValue {
   refresh: () => Promise<SessionState>;
   /** Best effort. Saves which side they are on; see `useRecordMode`. */
   recordMode: (mode: Mode) => Promise<void>;
+  /** Best effort. The best-lifts step is answered or put off for good; the card never shows again. */
+  recordStatsPromptDone: () => Promise<void>;
 }
 
 const SessionContext = createContext<SessionContextValue | null>(null);
@@ -97,11 +99,27 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     const current = stateRef.current;
     if (current.status !== "signed-in" || current.offline) return;
     if (!modeToRecord(current.prefs, mode)) return;
-    const prefs: ModePrefs = { mode, choseCoach: current.prefs.choseCoach || mode === "coach" };
+    const prefs: ModePrefs = { ...current.prefs, mode, choseCoach: current.prefs.choseCoach || mode === "coach" };
     const next = { ...current, prefs };
     commit(next);
     rememberUser(next.user, next.coach, prefs);
     await saveMode(mode).catch(() => {});
+  }, [commit]);
+
+  /**
+   * The best-lifts card's "Not now", and the end of the /welcome step. Applied
+   * locally first so the card goes at once, then saved; a failed save is
+   * swallowed (the card would simply be offered once more, and dismissing it
+   * again is one tap). Never from a remembered session.
+   */
+  const recordStatsPromptDone = useCallback(async () => {
+    const current = stateRef.current;
+    if (current.status !== "signed-in" || current.offline || current.prefs.statsPromptDone) return;
+    const prefs: ModePrefs = { ...current.prefs, statsPromptDone: true };
+    const next = { ...current, prefs };
+    commit(next);
+    rememberUser(next.user, next.coach, prefs);
+    await saveStatsPromptDone().catch(() => {});
   }, [commit]);
 
   useEffect(() => {
@@ -132,8 +150,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         return next;
       },
       recordMode,
+      recordStatsPromptDone,
     }),
-    [state, recordMode, commit],
+    [state, recordMode, recordStatsPromptDone, commit],
   );
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }

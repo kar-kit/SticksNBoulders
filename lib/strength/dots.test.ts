@@ -413,6 +413,73 @@ describe("DOTS for an athlete, and the four ways it can be absent", () => {
   });
 });
 
+describe("a self-reported max and DOTS (v33)", () => {
+  const reported = (exerciseId: string, valueKg: number): ReferenceMaxEntry => ({
+    ...max(exerciseId, "tested", valueKg),
+    id: `rep-${exerciseId}-${valueKg}`,
+    recordedBy: "joey",
+    source: "self_reported",
+  });
+  const base = {
+    exercises: LIBRARY,
+    asOf: ASOF,
+    sex: "male" as const,
+    bodyweight: [weighIn("2026-09-16", 82.4)],
+    today: "2026-09-16",
+  };
+
+  it("gives no score on its own: three reported lifts are not a total", () => {
+    const result = dotsFor({
+      ...base,
+      entries: [reported("sq", 300), reported("bn", 200), reported("dl", 350)],
+      estimated: estimates({}),
+    });
+    expect(result.status).toBe("incomplete-total");
+  });
+
+  it("is left out of the total even when it is far heavier than what is proven", () => {
+    const proven = dotsFor({
+      ...base,
+      entries: [max("sq", "tested", 212.5), max("bn", "tested", 140), max("dl", "tested", 200)],
+      estimated: estimates({}),
+    });
+    const withReported = dotsFor({
+      ...base,
+      entries: [
+        max("sq", "tested", 212.5),
+        max("bn", "tested", 140),
+        max("dl", "tested", 200),
+        reported("sq", 400),
+        reported("bn", 300),
+        reported("dl", 450),
+      ],
+      estimated: estimates({}),
+    });
+    expect(proven.status).toBe("ready");
+    expect(withReported).toEqual(proven);
+  });
+
+  it("cannot complete a total that is missing a lift: the proven two plus a reported third is still incomplete", () => {
+    const result = dotsFor({
+      ...base,
+      entries: [max("sq", "tested", 212.5), max("bn", "tested", 140), reported("dl", 320)],
+      estimated: estimates({}),
+    });
+    expect(result).toMatchObject({ status: "incomplete-total", missing: ["deadlift"] });
+  });
+
+  it("is not picked as a lift's best either: bestCompetitionLifts never returns it", () => {
+    const { found, missing } = bestCompetitionLifts({
+      entries: [reported("sq", 400)],
+      estimated: estimates({ sq: 200 }),
+      exercises: LIBRARY,
+      asOf: ASOF,
+    });
+    expect(found.find((f) => f.lift === "squat")).toMatchObject({ valueKg: 200, kind: "estimated" });
+    expect(missing).toEqual(["bench press", "deadlift"]);
+  });
+});
+
 describe("formatting", () => {
   it("keeps one decimal, because a block moves DOTS by a point or two", () => {
     expect(formatDots(374.5163)).toBe("374.5");

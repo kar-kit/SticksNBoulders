@@ -459,6 +459,26 @@ describe("GET /api/v1/maxes", () => {
   });
 });
 
+describe("GET /api/v1/maxes and a self-reported max (v33)", () => {
+  it("leaves it out entirely: not tested, not preferred, not a lift of its own", async () => {
+    const stamp = referenceMaxPermissions({ athleteId: JOEY });
+    appwrite.tables.reference_maxes.push(
+      // A heavier word on a lift that has a proven number, and one on a lift that has none.
+      { $id: "max_r1", athlete_id: JOEY, exercise_id: SQUAT, kind: "tested", source: "self_reported", value_kg: 300, effective_from: "2026-11-01T00:00:00.000Z", recorded_by: JOEY, $permissions: stamp },
+      { $id: "max_r2", athlete_id: JOEY, exercise_id: BENCH, kind: "tested", source: "self_reported", value_kg: 200, effective_from: "2026-11-01T00:00:00.000Z", recorded_by: JOEY, $permissions: stamp },
+    );
+    const body = (await (await get(maxesRoute, "/api/v1/maxes", joey.token)).json()) as { lifts: Array<Record<string, unknown>> };
+    const squat = body.lifts.find((l) => (l.exercise as { id: string }).id === SQUAT)!;
+    const bench = body.lifts.find((l) => (l.exercise as { id: string }).id === BENCH)!;
+    expect(squat.tested).toEqual({ valueKg: 210, asOf: "2026-06-01T00:00:00.000Z" });
+    expect(squat.preferred).toEqual({ kind: "training", valueKg: 200 });
+    expect(bench.tested).toBeNull();
+    expect(bench.preferred).toEqual({ kind: "estimated", valueKg: 115 });
+    expect(JSON.stringify(body)).not.toContain("300");
+    expect(JSON.stringify(body)).not.toContain("self_reported");
+  });
+});
+
 describe("GET /api/v1/bodyweight", () => {
   const DAY = 24 * 60 * 60 * 1000;
   const daysAgo = (n: number) => new Date(Date.now() - n * DAY).toISOString().slice(0, 10);

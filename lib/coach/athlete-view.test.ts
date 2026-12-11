@@ -185,6 +185,35 @@ const entry = (over: Partial<ReferenceMaxEntry> = {}): ReferenceMaxEntry => ({
   ...over,
 });
 
+describe("the current maxes grid and a self-reported max (v33)", () => {
+  const reported = (over: Partial<ReferenceMaxEntry> = {}) =>
+    entry({ id: "r1", kind: "tested", source: "self_reported", valueKg: 250, recordedBy: "athlete-1", ...over });
+
+  it("shows it in its own slot and leaves tested empty", () => {
+    const [squat] = maxGrid([reported()], LIBRARY, new Map(), NOW);
+    expect(squat.tested).toBeNull();
+    expect(squat.reported).toMatchObject({ valueKg: 250, selfReported: true });
+  });
+
+  it("never makes it the number a percentage uses", () => {
+    const [squat] = maxGrid([reported()], LIBRARY, new Map(), NOW);
+    expect(squat.usedForPercent).toBeNull();
+    const [withEstimate] = maxGrid([reported()], LIBRARY, new Map([[SQUAT.id, { valueKg: 190, asOf: "2026-09-14" }]]), NOW);
+    expect(withEstimate.usedForPercent).toBe("estimated");
+  });
+
+  it("keeps it beside a coach's tested number, which stays the tested one", () => {
+    const [squat] = maxGrid([reported(), entry({ id: "t", kind: "tested", valueKg: 200 })], LIBRARY, new Map(), NOW);
+    expect(squat.tested?.valueKg).toBe(200);
+    expect(squat.reported?.valueKg).toBe(250);
+  });
+
+  it("is not an upcoming tested max either", () => {
+    const [squat] = maxGrid([reported({ effectiveFrom: "2030-01-01T00:00:00.000Z" })], LIBRARY, new Map(), NOW);
+    expect(squat.upcoming.tested).toBeNull();
+  });
+});
+
 describe("the current maxes grid", () => {
   it("always has squat, bench and deadlift, so there is somewhere to type the first max", () => {
     const rows = maxGrid([], LIBRARY, new Map(), NOW);

@@ -119,7 +119,12 @@ export const NOT_GATED: ReadonlyArray<{ what: string; where: string; why: string
   {
     what: "sex",
     where: "profiles.sex",
-    why: "Needed for DOTS and collected at onboarding as an ordinary profile field. Whether it is special category data is a solicitor question (Legal Council Packet, question 3).",
+    why: "Needed for DOTS, asked at onboarding (11 Dec 2026) and shown to a linked coach, as an ordinary profile field. Whether it is special category data is a solicitor question (Legal Council Packet, question 3); the Privacy Policy wording on it is on the review list.",
+  },
+  {
+    what: "self-reported maxes",
+    where: "reference_maxes rows with source = self_reported",
+    why: "Training performance the athlete typed at onboarding, marked as their own unproven word. Not health information, so the coach sees it once linked.",
   },
   {
     what: "RPE, load, reps, failed flag, cardio duration and level",

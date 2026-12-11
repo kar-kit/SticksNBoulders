@@ -1550,6 +1550,12 @@ export interface CreateReferenceMaxInput {
    * a coach entering Monday's test on Wednesday means Monday. Defaults to now.
    */
   effectiveFrom?: Date;
+  /**
+   * v33: the athlete's own unproven word, written at onboarding. Only ever
+   * sent for a self-reported row, so a coach's write is byte-identical to what
+   * it was before the column existed and works before it is applied.
+   */
+  source?: "self_reported";
 }
 
 /**
@@ -1589,6 +1595,7 @@ export async function createReferenceMax(
       effective_from: iso(input.effectiveFrom ?? now),
       recorded_by: actor.userId,
       created_at: iso(now),
+      ...(input.source ? { source: input.source } : {}),
     },
     permissions: referenceMaxPermissions({ athleteId: input.athleteId }),
   });

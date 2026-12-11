@@ -83,6 +83,9 @@ export async function readReferenceMaxes(
         valueKg,
         effectiveFrom: String(row.effective_from),
         recordedBy: String(row.recorded_by),
+        // Only the one known marker. Anything else, or none, is a row a coach
+        // or a test wrote; the marker can only ever make a number LESS trusted.
+        ...(row.source === "self_reported" ? { source: "self_reported" as const } : {}),
       });
     }
 

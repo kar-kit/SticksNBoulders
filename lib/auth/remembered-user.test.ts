@@ -37,6 +37,17 @@ it("remembers that a coach is a coach, so the mode switch does not vanish", () =
   expect(recallUser()?.coach).toEqual(coach);
 });
 
+it("remembers that the best-lifts prompt was answered, and does not trust anything else in that slot", () => {
+  rememberUser(USER, NOT_A_COACH, { mode: "athlete", choseCoach: false, statsPromptDone: true });
+  expect(recallUser()?.prefs).toEqual({ mode: "athlete", choseCoach: false, statsPromptDone: true });
+
+  localStorage.setItem(
+    "snb.last-user",
+    JSON.stringify({ user: USER, coach: NOT_A_COACH, prefs: { mode: "athlete", statsPromptDone: "yes" } }),
+  );
+  expect(recallUser()?.prefs).toEqual({ mode: "athlete", choseCoach: false });
+});
+
 it("forgets on sign-out", () => {
   rememberUser(USER, NOT_A_COACH, NO_MODE);
   forgetUser();

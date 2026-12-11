@@ -35,7 +35,7 @@ describe("dry run", () => {
       stats_rollups: { delete: 1, anonymise: 0, retain: 0 },
       bodyweight_entries: { delete: 1, anonymise: 0, retain: 0 },
       sick_days: { delete: 1, anonymise: 0, retain: 0 },
-      reference_maxes: { delete: 1, anonymise: 0, retain: 0 },
+      reference_maxes: { delete: 2, anonymise: 0, retain: 0 },
       prescriptions: { delete: 0, anonymise: 1, retain: 0 },
       program_days: { delete: 0, anonymise: 1, retain: 0 },
       program_weeks: { delete: 0, anonymise: 1, retain: 0 },
@@ -84,6 +84,9 @@ describe("--yes", () => {
 
     // Nothing left that names A, in a column or a permission.
     expect(mentions(store, A)).toEqual([]);
+
+    // Both of A's maxes go: the coach's row and A's own self-reported one (v33).
+    expect([...store.rows.get("reference_maxes")!.keys()]).toEqual(["rmB"]);
 
     // The program C wrote for A is now C's unassigned template, off the calendar.
     const program = store.rows.get("programs")!.get("prgA")!;

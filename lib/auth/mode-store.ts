@@ -1,7 +1,7 @@
 "use client";
 
 import { browserAppwrite } from "@/appwrite/browser-client";
-import { readModePrefs, withMode, type Mode, type ModePrefs } from "./mode";
+import { readModePrefs, withMode, withStatsPromptDone, type Mode, type ModePrefs } from "./mode";
 
 /**
  * Saving the landing mode to the account's prefs.
@@ -16,6 +16,19 @@ export async function saveMode(mode: Mode): Promise<ModePrefs> {
   const { account } = browserAppwrite();
   const current = await account.getPrefs();
   const next = withMode(current, mode);
+  await account.updatePrefs({ prefs: next });
+  return readModePrefs(next);
+}
+
+/**
+ * Records that the best-lifts, sex and bodyweight step is answered or put off
+ * for good, so its card never shows again. The same read, merge, write as
+ * `saveMode`, for the same reason: `updatePrefs` replaces the object.
+ */
+export async function saveStatsPromptDone(): Promise<ModePrefs> {
+  const { account } = browserAppwrite();
+  const current = await account.getPrefs();
+  const next = withStatsPromptDone(current);
   await account.updatePrefs({ prefs: next });
   return readModePrefs(next);
 }

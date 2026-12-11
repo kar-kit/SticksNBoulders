@@ -3,6 +3,7 @@
 import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
+import { StatsForm } from "@/components/onboarding/stats-form";
 import { PhotoSettings } from "@/components/profile/photo-settings";
 import { FieldLabel, TextField } from "@/components/ui/input";
 import { cn } from "@/lib/cn";
@@ -56,7 +57,7 @@ const CHOICES: { mode: Mode; title: string; body: string }[] = [
 export function WelcomeScreen() {
   const router = useRouter();
   const state = useRequireSession();
-  const { refresh } = useSession();
+  const { refresh, recordStatsPromptDone } = useSession();
   const nameId = useId();
 
   const user = state.status === "signed-in" ? state.user : null;
@@ -70,6 +71,9 @@ export function WelcomeScreen() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [photoFor, setPhotoFor] = useState<{ mode: Mode; name: string } | null>(null);
+  // An athlete's best lifts, sex and bodyweight come between the saved choice
+  // and the photo. Null for a coach, who is never asked.
+  const [statsFor, setStatsFor] = useState<{ mode: Mode; name: string } | null>(null);
   const [consented, setConsented] = useState(WelcomeConsent === null);
   const saved = useRef(false);
 
@@ -127,8 +131,30 @@ export function WelcomeScreen() {
     }
     saved.current = true;
     setBusy(false);
-    setPhotoFor({ mode: submission.mode, name: submission.name });
+    const next = { mode: submission.mode, name: submission.name };
+    if (submission.mode === "athlete") setStatsFor(next);
+    else setPhotoFor(next);
   };
+
+  if (statsFor && !photoFor) {
+    return (
+      <main className="pt-safe-8 flex min-h-dvh flex-col gap-7 px-6 pb-8">
+        <StatsForm
+          userId={user.id}
+          variant="welcome"
+          onFinish={(outcome) => {
+            // Saved or skipped, the step is answered for good, so the card on
+            // Today never offers it again. A step that could not load is not:
+            // the card is the second chance. Both best effort: nothing here
+            // may stand between someone and the photo.
+            if (outcome !== "failed") void recordStatsPromptDone();
+            setPhotoFor(statsFor);
+            setStatsFor(null);
+          }}
+        />
+      </main>
+    );
+  }
 
   if (photoFor) {
     const finish = async () => {

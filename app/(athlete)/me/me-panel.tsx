@@ -56,6 +56,19 @@ export function MePanel() {
 
       <TrainingSettings />
 
+      {/* Best lifts, sex and bodyweight: the /welcome step, kept here for anyone
+          who skipped it or predates it (docs/onboarding.md). Always shown, so
+          the card on Today has somewhere to point and a reported max somewhere
+          to be reviewed or corrected. */}
+      <Link
+        href="/me/stats"
+        id="best-lifts"
+        className="flex items-center justify-between rounded-control border border-border px-3 py-2.5"
+      >
+        <span className="text-body">Best lifts</span>
+        <span className="text-ui text-muted">Add &amp; review ›</span>
+      </Link>
+
       {/* The blueprint puts bodyweight in TRAINING as a row that opens its own
           screen, and reaches that screen from here or from Today. It is not a
           tab: a screen visited once a morning does not earn a permanent

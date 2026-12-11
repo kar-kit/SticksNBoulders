@@ -263,8 +263,8 @@ describe("access codes (v29)", () => {
 describe("early-access requests (v32)", () => {
   const column = (key: string) => table("early_access_requests").columns.find((c) => c.key === key);
 
-  it("is schema version 32 and the last table appended, so applying it rewrites no existing row", () => {
-    expect(schema.version).toBe(32);
+  it("is the last table appended (v32), so applying it rewrote no existing row", () => {
+    expect(schema.version).toBeGreaterThanOrEqual(32);
     expect(schema.tables.at(-1)?.id).toBe("early_access_requests");
   });
 
@@ -1060,5 +1060,36 @@ describe("health holds (v30, B1)", () => {
       { key: "idx_athlete", type: "key", columns: ["athlete_id"] },
       { key: "idx_source", type: "key", columns: ["source_table", "source_id"] },
     ]);
+  });
+});
+
+describe("self-reported maxes (v33)", () => {
+  const column = (key: string) => table("reference_maxes").columns.find((c) => c.key === key);
+
+  it("is schema version 33", () => {
+    expect(schema.version).toBe(33);
+  });
+
+  it("adds one optional enum column to reference_maxes, last, so applying it rewrites no existing row", () => {
+    expect(columnKeys("reference_maxes").at(-1)).toBe("source");
+    expect(column("source")).toMatchObject({ type: "enum", required: false });
+    // No default and not required: a coach's write never carries it, and every
+    // row written before it reads as null.
+    expect(column("source")).not.toHaveProperty("default");
+  });
+
+  it("names the self-reported marker, and keeps `kind` exactly what it was", () => {
+    const source = column("source");
+    expect(source?.type === "enum" ? source.elements : []).toContain("self_reported");
+    // An enum's elements cannot change without a manual column change, which
+    // is why the marker is a column and not a third kind.
+    const kind = column("kind");
+    expect(kind?.type === "enum" ? kind.elements : []).toEqual(["tested", "training"]);
+  });
+
+  it("leaves the table's permissions alone: still server-only, with no table-level create", () => {
+    expect(table("reference_maxes").permissions).toEqual([]);
+    expect(table("reference_maxes").rowSecurity).toBe(true);
+    expect(SERVER_ONLY_TABLES).toContain("reference_maxes");
   });
 });

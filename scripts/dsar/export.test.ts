@@ -97,6 +97,18 @@ describe("dsar export", () => {
     }
   });
 
+  it("exports a self-reported max with its source marker, and not another athlete's max", async () => {
+    const dir = join(root, "out");
+    await writeExport(world(), A, { outDir: dir });
+    const maxes = await readJson(dir, "tables/reference_maxes.json");
+    expect(maxes.rows.map((r: { id: string }) => r.id).sort()).toEqual(["rmA", "rmA2"]);
+    const reported = maxes.rows.find((r: { id: string }) => r.id === "rmA2");
+    expect(reported.data).toMatchObject({ source: "self_reported", value_kg: 100, kind: "tested" });
+    expect(reported.writtenBy).toBe("you");
+    // The coach's row carries no marker, so the two can be told apart in the export.
+    expect(maxes.rows.find((r: { id: string }) => r.id === "rmA").data.source).toBeUndefined();
+  });
+
   it("withholds credentials but says they exist", async () => {
     const dir = join(root, "out");
     await writeExport(world(), A, { outDir: dir });

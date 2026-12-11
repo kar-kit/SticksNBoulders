@@ -13,8 +13,8 @@
  */
 
 export const TERMS_VERSION = "2026-12-09";
-export const PRIVACY_VERSION = "2026-12-09";
-export const HEALTH_CONSENT_VERSION = "2026-12-09";
+export const PRIVACY_VERSION = "2026-12-11";
+export const HEALTH_CONSENT_VERSION = "2026-12-11";
 
 /**
  * The four things recorded.

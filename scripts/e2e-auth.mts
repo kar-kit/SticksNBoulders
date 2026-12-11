@@ -52,6 +52,8 @@ check(
 );
 await page.getByRole("radio", { name: /Athlete/ }).click();
 await page.getByRole("button", { name: "Continue" }).click();
+// The optional best-lifts, sex and bodyweight step (e2e:onboarding walks it).
+await page.getByRole("button", { name: "Skip this step" }).click({ timeout: 20000 }).catch(() => {});
 // The optional photo step. Skipped: this script is about sign-in, not pictures.
 await page.getByRole("button", { name: "Skip for now" }).click({ timeout: 20000 }).catch(() => {});
 await page.waitForURL("**/today", { timeout: 20000 }).catch(() => {});

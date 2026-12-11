@@ -40,6 +40,73 @@ When nothing names a kind, `preferredMax` picks training, then tested, then the
 estimate — weakest last, because the athlete never agreed to it. Order 18 lets
 a prescription name one explicitly.
 
+## Self-reported maxes: the athlete's word, not proof (schema v33, 11 Dec 2026)
+
+Onboarding asks a new athlete for their highest-ever 1RM on squat, bench and
+deadlift (docs/onboarding.md). Joey's rule: **those numbers are user-reported
+and not proven**, so they are stored with a marker and kept out of everything
+that treats a max as fact.
+
+**Stored.** A `reference_maxes` row with `kind: "tested"` and the new optional
+enum column `source`: `"self_reported"`, or absent (a coach's row and every
+row from before v33). `"recorded"` exists only to give the enum its required
+second element and is never written. The marker is the only difference; the row
+is stamped like any other.
+
+**Excluded at the one choke point.** `currentMax` drops any entry for which
+`isSelfReported(entry)` is true, so every consumer that goes through it is
+correct by construction: `resolveMaxes`, `preferredMax`, DOTS
+(`bestCompetitionLifts`), the session plan's `basisMaxesFor`, the v1 API, the
+coach's max grid and the program editor. Prescription basis rules are
+unchanged: a percentage still resolves training, then tested, then estimated,
+and a reported number is none of them. `nextUpcoming` ignores it too. The
+reported value is exposed separately as `resolveMaxes(...).reported`
+(`currentReportedMax`), newest wins among reported rows, and nothing else reads
+it.
+
+**Shown, with the marker.** To the athlete: "Reported by you, not yet proven in
+the app", with a "self-reported" badge (`SelfReportedBadge`). To the coach: the
+tested cell of CURRENT MAXES shows the proven figure first, the reported one
+beneath it with the badge, plus a one-line caption when any is on show. A reported
+number is never marked as the percentage basis. A later, heavier **proven** lift
+therefore shows first (it is the `tested` figure) and the reported one stays
+visible beneath it as history; nothing overwrites or deletes it.
+
+**Append-only, so onboarding reads first.** The server (`checkSelfReported` in
+`appwrite/documents/reference-max-admin.ts`, behind `POST /api/reference-max`
+with `source: "self_reported"`) enforces, because a browser is not a boundary:
+
+| Rule | Refusal |
+| --- | --- |
+| the caller is the athlete, about themselves | `403` (a coach cannot put words in an athlete's mouth) |
+| `kind` is `tested` | `400` |
+| the exercise is a global competition lift | `400` |
+| value 1 to 600 kg (`MAX_PLAUSIBLE_MAX_KG`) | `400` |
+| the athlete has **no** `reference_maxes` row for that lift, of any kind, source or date | `409 { error: "exists" }` |
+
+The form reads first and skips (or shows read-only) any lift that already has a
+row from anyone, and the 409 covers the race. A reported row ignores
+`effectiveFrom` and takes effect now. A replayed request writes one row.
+
+**Athlete Remove.** On Me, Best lifts, and on the welcome step, the athlete can
+delete their own reported row (a typo) and the lift is asked again. That is
+`DELETE /api/reference-max`, and the rule is in the code, not only the button:
+`removeReferenceMax` lets the athlete delete a row only when its `source` is
+`self_reported`. A row a coach set or tested is refused to the athlete (403)
+whoever calls it. A linked coach keeps the right to delete an athlete's
+reported row, as before.
+
+**Coach path unchanged.** A coach's write sends no `source`, so it is
+byte-identical to before and works against a project still on v32.
+
+**Applying v33.** Additive and optional, so no existing row is rewritten:
+`npm run appwrite:setup -- --dry-run` shows exactly one `create-column`
+(`reference_maxes.source`), then apply it by hand. Apply before or with the
+deploy: until the column exists, the onboarding save of a self-reported lift is
+refused by Appwrite and shown as a partial failure ("Couldn’t save your squat.
+You can add it later on Me."); nothing else breaks. `appwrite/schema/plan.test.ts`
+asserts the plan.
+
 ## Per exercise, not per base lift
 
 A max is held against an `exercise_id`. A 3-0-0 tempo bench and a competition
@@ -137,4 +204,5 @@ case deletion exists for; there is still no update path.
 | `lib/strength/reference-max-store.ts` | Reads (rows + rollups) and the write boundary |
 | `appwrite/documents/reference-max-admin.ts` | `mayWriteFor`, `setReferenceMax`, `removeReferenceMax` |
 | `app/api/reference-max/route.ts` | POST and DELETE, caller from the JWT only |
-| `components/coach/current-maxes.tsx` | The CURRENT MAXES panel |
+| `components/coach/current-maxes.tsx` | The CURRENT MAXES panel, with the self-reported line and badge |
+| `lib/onboarding/stats.ts`, `components/onboarding/` | The onboarding step that writes self-reported rows (docs/onboarding.md) |
