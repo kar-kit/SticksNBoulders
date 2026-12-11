@@ -1,5 +1,6 @@
 import { escapeHtml as e, plain } from "../escape";
 import { MONO, SANS } from "../tokens";
+import { APP_IMAGE_CAPTION, APP_IMAGE_DIR, appImage } from "./app-images";
 import { escapeLines, safeAssetPath, safeUrl } from "./format";
 import { ACCENT_FILL, CLASS, ON_ACCENT } from "./theme";
 import type { Block, EmailContext, Palette, RenderEnv } from "./types";
@@ -292,6 +293,55 @@ export function image(options: { src: ImageRef; alt: string; width: number; heig
       `<img src="${e(resolveImage(options.src, env.ctx))}" width="${options.width}" height="${options.height}" alt="${e(options.alt)}" style="display:block;width:100%;max-width:${options.width}px;height:auto;border:0;${sans}font-size:14px;line-height:20px;color:${env.p.text};">`,
     ),
   );
+}
+
+/** A file name from the manifest: letters, digits, dot, hyphen, underscore and the "@" of "@2x". Never a path. */
+function appFile(file: string): string {
+  if (!/^[A-Za-z0-9._@-]+$/.test(file) || file.startsWith(".")) throw new Error(`email kit: "${file}" is not a safe picture file name`);
+  return file;
+}
+
+/**
+ * A real-app picture from public/email/app, by its manifest name ("app-today"). The
+ * real UI over invented data, never a real athlete or clip frame (docs/email-media.md).
+ *
+ *   - Alt text, size and the 2x file come from the manifest (kit/app-images.ts), not from
+ *     the template, so they cannot be mistyped or drift.
+ *   - A picture that shows fixture figures always prints the fixed example caption under
+ *     it, so nothing in it reads as the recipient's own result. A template cannot turn it off.
+ *   - The address is `${ctx.assetDir}/app/<file>`: https, the same for every recipient, no
+ *     query and no token. `href` makes the picture a link to one of the template's own
+ *     addresses (the same one its button uses).
+ *   - The picture is an optional slot. `ctx.appImages === false` leaves the whole row out; with
+ *     images off in a client the alt text shows in a bordered tile of the same size. The plain
+ *     text never carries it (the facts are all in the text blocks), so a render without it differs
+ *     only by this row.
+ *   - Dark: the app is dark only, so the picture is the same in both schemes. A 1px border from the
+ *     palette's border slot (it re-colours in dark) sets it off from the card in either.
+ *
+ * One of these per email, and not beside a poster-backed clip card: the kit allows one large
+ * picture an email (media.test.ts).
+ */
+export function appScreenshot(options: { name: string; href?: string }): Block {
+  const img = appImage(options.name);
+  const href = options.href ? safeUrl(options.href) : null;
+  return block("", (env) => {
+    if (env.ctx.appImages === false) return "";
+    const { p } = env;
+    const base = `${env.ctx.assetDir}/${APP_IMAGE_DIR}`;
+    const src = safeUrl(`${base}/${appFile(img.file)}`);
+    const srcset = img.file2x ? ` srcset="${e(src)} 1x, ${e(safeUrl(`${base}/${appFile(img.file2x)}`))} 2x"` : "";
+    const tag = `<img src="${e(src)}"${srcset} width="${img.width}" height="${img.height}" alt="${e(img.alt)}" class="${CLASS.border}" style="display:block;width:100%;max-width:${img.width}px;height:auto;box-sizing:border-box;border:1px solid ${p.border};border-radius:8px;${sans}font-size:14px;line-height:20px;color:${p.text};">`;
+    const picture = href ? `<a href="${e(href)}" style="text-decoration:none;">${tag}</a>` : tag;
+    const caption = img.showsFigures
+      ? `<tr><td align="center" class="${CLASS.muted}" style="padding:8px 0 0 0;${sans}font-size:13px;line-height:18px;color:${p.muted};">${e(APP_IMAGE_CAPTION)}</td></tr>`
+      : "";
+    return row(
+      p,
+      "24px 36px 0 36px",
+      `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td align="center"><table role="presentation" width="${img.width}" align="center" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:${img.width}px;"><tr><td>${picture}</td></tr>${caption}</table></td></tr></table>`,
+    );
+  });
 }
 
 // --- Conversation ----------------------------------------------------------

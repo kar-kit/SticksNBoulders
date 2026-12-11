@@ -387,7 +387,7 @@ const LEAD_ID = /^ea_[0-9a-f]{32}$/;
 const LEAD_ACTION_PATH = /^\/api\/leads\/([^/]+)\/(resend|delete)$/;
 const EMAIL_FRAME_PATH = /^\/emails\/frame\/([a-z][a-z0-9-]*)\/(light|dark|auto)(?:\/([a-z][a-z0-9-]*))?$/;
 const EMAIL_TEXT_PATH = /^\/emails\/text\/([a-z][a-z0-9-]*)(?:\/([a-z][a-z0-9-]*))?$/;
-const EMAIL_ASSET_PATH = /^\/emails\/assets\/((?:(?:fonts|fixtures)\/)?[A-Za-z0-9._-]+)$/;
+const EMAIL_ASSET_PATH = /^\/emails\/assets\/((?:(?:fonts|fixtures|app)\/)?[A-Za-z0-9._-]+)$/;
 /** The rendered email sits in an iframe on /emails, from this same origin and no other. */
 const FRAME_CSP = [
   "default-src 'none'",

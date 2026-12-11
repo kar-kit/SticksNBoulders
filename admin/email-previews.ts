@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { appImageFiles } from "../lib/marketing/email/kit/app-images";
 import { PREVIEW_GROUPS, PREVIEW_TEMPLATES, isPreviewId, isPreviewSample, renderPreview } from "../lib/marketing/email/previews";
 import type { EmailPreviews } from "./handler";
 
@@ -15,6 +16,8 @@ export const EMAIL_ASSET_TYPES: Readonly<Record<string, string>> = {
   "hero.gif": "image/gif",
   "fonts/archivo-var.woff2": "font/woff2",
   "fonts/plexmono-500.woff2": "font/woff2",
+  // The real-app pictures (public/email/app): every file the manifest lists, and nothing else.
+  ...Object.fromEntries(appImageFiles().map((f) => [f.path, f.type])),
 };
 
 /**
