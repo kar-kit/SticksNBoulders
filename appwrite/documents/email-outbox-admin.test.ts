@@ -2,6 +2,7 @@
 import { appwrite, resetAppwrite } from "@/app/api/route-test-kit";
 import { outboxRowId } from "@/lib/email/outbox-id";
 import { outboxRowOf, flushOnce, type ContentPort } from "@/lib/email/flusher";
+import { runEmailFlush } from "../../scripts/email-flush-core";
 import { defaultEmailPrefs } from "@/lib/email/prefs";
 import { MAX_ATTEMPTS, RETENTION_MS } from "@/lib/email/outbox";
 
@@ -186,6 +187,48 @@ describe("counting and pruning", () => {
     expect(await adminOutboxStore(ctx()).countSentSince("athlete_sam", new Date(NOW.getTime() - 86_400_000))).toBe(1);
   });
 
+  it("counts everything sent since an instant, to anyone, by the total and not the page, and nothing before it", async () => {
+    const store = adminOutboxStore(ctx());
+    const day = new Date("2026-12-12T00:00:00.000Z");
+    const when = ["2026-12-11T23:59:59.999Z", "2026-12-12T00:00:00.000Z", "2026-12-12T08:00:00.000Z", "2026-12-12T11:59:00.000Z"];
+    for (const [i, sentAt] of when.entries()) {
+      const id = await plan({ subjectId: `s${i}`, recipientId: `athlete_${i}` });
+      Object.assign(row(id), { status: "sent", sent_at: sentAt });
+    }
+    const skipped = await plan({ subjectId: "skipped" });
+    Object.assign(row(skipped), { status: "skipped", sent_at: "2026-12-12T09:00:00.000Z" });
+    const pending = await plan({ subjectId: "pending" });
+    expect(row(pending).status).toBe("pending");
+    expect(await store.countAllSentSince(day)).toBe(3);
+    expect(await store.countAllSentSince(new Date("2026-12-12T00:00:00.001Z"))).toBe(2);
+    expect(await store.countAllSentSince(new Date("2026-12-13T00:00:00.000Z"))).toBe(0);
+  });
+
+  it("counts past one page of rows: a hundred and fifty sends are a hundred and fifty", async () => {
+    for (let i = 0; i < 150; i += 1) {
+      appwrite.tables.email_outbox.push({ $id: `eo_${String(i).padStart(30, "0")}`, $permissions: [], kind: "welcome", recipient_id: `athlete_${i}`, subject_id: "x", seq: 1, status: "sent", due_at: NOW.toISOString(), sent_at: NOW.toISOString(), attempts: 0 });
+    }
+    expect(await adminOutboxStore(ctx()).countAllSentSince(new Date(NOW.getTime() - 3_600_000))).toBe(150);
+  });
+
+  it("refuses to read a count it was not given, rather than reading it as zero", async () => {
+    const noTotal = { ...tables(), listRows: async () => ({ rows: [] }) };
+    await expect(adminOutboxStore({ tables: noTotal, databaseId: config.databaseId, now: () => NOW }).countAllSentSince(NOW)).rejects.toThrow("no total");
+  });
+
+  it("lists due rows of the kinds asked for only, oldest first, and all kinds when none are named", async () => {
+    const store = adminOutboxStore(ctx());
+    const weekly = await plan({ subjectId: "w", dueAt: new Date(NOW.getTime() - 3_600_000) });
+    const welcomeBase = { kind: "welcome" as const, recipientId: "athlete_sam", subjectId: "athlete_sam", seq: 1 };
+    const welcome = outboxRowId(welcomeBase);
+    await createEmailOutboxRow(deps(), { rowId: welcome, ...welcomeBase, dueAt: new Date(NOW.getTime() - 60_000) });
+    expect((await store.listDue(NOW, 50, ["welcome"])).map((r) => r.$id)).toEqual([welcome]);
+    expect((await store.listDue(NOW, 50, ["weekly_summary"])).map((r) => r.$id)).toEqual([weekly]);
+    expect((await store.listDue(NOW, 50, ["welcome", "weekly_summary"])).map((r) => r.$id)).toEqual([weekly, welcome]);
+    expect((await store.listDue(NOW, 50)).map((r) => r.$id)).toEqual([weekly, welcome]);
+    expect((await store.listDue(NOW, 50, [])).map((r) => r.$id)).toEqual([weekly, welcome]);
+  });
+
   it("lists over rows older than the retention and deletes them", async () => {
     const store = adminOutboxStore(ctx());
     const stale = await plan({ subjectId: "a", dueAt: new Date(NOW.getTime() - RETENTION_MS - 60_000) });
@@ -240,5 +283,60 @@ describe("a whole run against the Appwrite store", () => {
     expect(sent).toEqual([]);
     expect(row(id).status).toBe("pending");
     expect(appwrite.writes.filter((w) => w.op !== "create")).toEqual([]);
+  });
+});
+
+describe("a budget-deferred row against the real store and the heartbeat", () => {
+  const content: ContentPort = {
+    facts: async () => ({ prefKind: "weekly_summary", b2: "always", consentAthleteId: null }),
+    build: async () => ({ to: "sam@example.com", subject: "s", html: "h", text: "t", unsubscribe: null }),
+  };
+  const flush = (now: Date, daily: number) =>
+    flushOnce({
+      store: adminOutboxStore(ctx()),
+      prefs: async () => defaultEmailPrefs(),
+      consent: { gate: "off", held: async () => true },
+      content,
+      mailer: async () => ({ ok: true, id: "prov" }),
+      live: true,
+      allowlist: { mode: "everyone" },
+      unsubscribe: null,
+      now: () => now,
+      log: () => {},
+      budget: { daily },
+    });
+  const heartbeat = async (now: Date) => {
+    const logs: string[] = [];
+    const code = await runEmailFlush({
+      argv: ["--heartbeat"],
+      env: { EMAIL_NOTIFICATIONS_LIVE: "on" },
+      log: (line) => logs.push(line),
+      real: async () => ({ store: adminOutboxStore(ctx()), prefs: async () => defaultEmailPrefs(), held: async () => true, content, makeMailer: () => async () => ({ ok: true, id: "x" }) }),
+      now: () => now,
+    });
+    return { code, logs: logs.join("\n") };
+  };
+
+  it("is not due until the budget resets, so the heartbeat does not call it stale, and it is sent after midnight", async () => {
+    const spent = await plan({ subjectId: "spent", recipientId: "athlete_a" });
+    Object.assign(row(spent), { status: "sent", sent_at: new Date(NOW.getTime() - 3_600_000).toISOString() });
+    // A transactional-style row, due two hours ago; one send of budget, already used.
+    const base = { kind: "welcome" as const, recipientId: "athlete_b", subjectId: "athlete_b", seq: 1 };
+    const waiting = outboxRowId(base);
+    await createEmailOutboxRow(deps(), { rowId: waiting, ...base, dueAt: new Date(NOW.getTime() - 2 * 3_600_000) });
+    row(waiting).$createdAt = new Date(NOW.getTime() - 2 * 3_600_000).toISOString();
+    // Without the budget the heartbeat would shout: the row has waited two hours.
+    expect((await heartbeat(NOW)).code).toBe(1);
+    const report = await flush(NOW, 1);
+    expect(report).toMatchObject({ sent: 0, budgetDeferred: 1 });
+    expect(row(waiting)).toMatchObject({ status: "pending", due_at: "2026-12-13T00:00:00.000Z", attempts: 0 });
+    const quiet = await heartbeat(NOW);
+    expect(quiet.code).toBe(0);
+    expect(quiet.logs).toContain("nothing due");
+    // The next day it is due, and sent.
+    const morning = new Date("2026-12-13T00:00:30.000Z");
+    expect((await heartbeat(morning)).code).toBe(0);
+    expect(await flush(morning, 1)).toMatchObject({ sent: 1, budgetDeferred: 0 });
+    expect(row(waiting).status).toBe("sent");
   });
 });

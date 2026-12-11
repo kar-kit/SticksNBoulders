@@ -1,17 +1,28 @@
 # Email notifications
 
-Status: **foundation built, nothing sends.** Schema v34 is applied to the live
-Appwrite project [Fact: SNB Manager 4, 2026-12-11, after PR #170 merged]. No
-producer writes an outbox row yet, the real content builders are not written,
-and the flusher is a dry run until `EMAIL_NOTIFICATIONS_LIVE=on`. The design is in
+Status: **built end to end, and off by default.** Schema v34 is applied to the live
+Appwrite project [Fact: SNB Manager 4, 2026-12-11, after PR #170 merged]. Every part is
+merged to `dev`: preferences, unsubscribe, the flusher, the producers (the notify Function's
+and the route and weekly ones) and the real content port for all nine emails. Nothing sends
+until three things are switched on separately: the producers (`EMAIL_OUTBOX_PRODUCERS`,
+`EMAIL_PRODUCERS`, see "The switches"), the flusher (`EMAIL_NOTIFICATIONS_LIVE=on`, which
+also needs an explicit allowlist, a daily budget and a declared consent gate, below) and
+the forge units, which are written but **not installed** (Joey's step). [Unverified]: which
+of those switches is set in production right now; check the Vercel and forge env before
+relying on "off". The design is in
 `SticksNBoulders HQ Resources/Email Notifications Design.md` (Joey's local
 workspace); this file is what the repo does about it.
 
 | PR | What it adds | State |
 | :-- | :-- | :-- |
 | 1 `email-prefs-v34` | Schema v34 (two server-only tables), the preferences library, `/api/email-prefs`, the Email section in Me | merged (#170) |
-| 2 `email-unsubscribe` | Signed token, `/unsubscribe`, one-click headers, the live footer link, the thank-you disclosure | #171 |
-| 3 `email-outbox-flusher` | Flusher engine (no producers), the B2 consent policy, safety rails, dry-run script and demo, forge unit files (not installed), this runbook | this one (stacked on PR 2) |
+| 2 `email-unsubscribe` | Signed token, `/unsubscribe`, one-click headers, the live footer link, the thank-you disclosure | merged (#171) |
+| 3 `email-outbox-flusher` | Flusher engine, the B2 consent policy, safety rails, dry-run script and demo, forge unit files (not installed), this runbook | merged (#173) |
+| 4a notify-Function producers | Workout completed, clips ready, comments and replies (`docs/email-producers.md`) | merged (#174) |
+| 4b route producers and weekly | Signup and program routes, the weekly summary generator | merged (#175) |
+| 4c `email-content-port` | The real content port for every kind, and the go-live fixes from the Tweek and Mackey reviews (idempotency, authorship, alerts, B2 for coach text, live rails) | merged (#176) |
+| 5 consent copy | The health agreement's wording for clip and reply emails, the privacy page, `HEALTH_CONSENT_VERSION` 2026-12-12 | merged (#177) |
+| 6 `email-daily-budget` | The daily send budget, the 5-a-second pace, priority for every kind over the weekly summary, and these doc corrections | this one |
 
 ## Schema v34 (applied live)
 
@@ -227,6 +238,12 @@ dropped from the body by the same flag (the email then says only that a coach
 commented). The producer enqueues 6 whatever the consent and 7b only when the athlete
 is not withheld, exactly as 7a.
 
+**The athlete-reply rule** (7a, and 7b by the same rule): the email is sent while the
+athlete's health consent is **held, or the consent gate is off**. Withheld: not sent.
+Unknown: deferred. Production runs with the gate **on** [Fact: SNB Manager 3 handoff,
+Build Checkpoint V2, via design B1, as cited under "Reading the gate"], so in production
+it means "consent held".
+
 `held: null` (an outdated wording version or an unreadable consent row) is never a
 send. The row is put off a minute (then 5, then 30) with `attempts + 1`, looked at
 again, and after the fifth look reads as `skipped: no-consent`. The build step
@@ -274,9 +291,10 @@ see "Idempotency and retries"). The rules:
 **Logging.** One summary line per run, counts only: no address, no subject, no
 body, no row or user id.
 
-**The retention prune** deletes sent, skipped and failed rows whose `due_at` is
-more than 90 days old (live runs only). Pending and sending rows are never
-pruned.
+**The retention prune** deletes a sent, skipped or failed row **90 days after its
+`due_at`** (not after `sent_at`, so a few hours earlier than "90 days after it was
+sent"), and only in a **live** run: a dry run never prunes. Pending and sending rows
+are never pruned.
 
 ### The rails
 
@@ -284,11 +302,82 @@ pruned.
 | :-- | :-- | :-- |
 | Master switch | `EMAIL_NOTIFICATIONS_LIVE` | Only the exact string `on` is on. While off the run is read-only: it evaluates and renders every due row, counts what it would do, and never claims, sends, updates, recovers or prunes. |
 | Allowlist | `EMAIL_NOTIFICATIONS_ALLOWLIST` | Comma-separated user ids, or the deliberate `*` (everyone eligible). **Live refuses to start** unless it is one of those: empty, unset or a list with no valid id is not a choice (Mackey F3: a lost line must not widen to every account). A dry run is unchanged: empty reads as everyone, a list with no valid id as nobody. |
+| Daily budget | `EMAIL_DAILY_BUDGET` | Whole number of emails the flusher may send per **UTC day**, to anyone. **Required when live** (refuses to start without it); optional in a dry run. See "Send budget and pace". |
+| Pace | fixed, 5 a second | Not configurable. See "Send budget and pace". |
 | Gate acknowledgement | `EMAIL_ACK_GATE_OFF` | Live with `HEALTH_CONSENT_GATE=off` refuses to start unless this is exactly `yes`: a gate line that disagrees with the live Functions would send clips and athlete replies to athletes who withheld consent. With the gate on it is ignored. |
 | Consent | B2, above | Re-checked at send time. |
 | Cap | 20 per recipient per 24 hours | `skipped: capped`. |
 | Attempts | 5 definitive refusals | Then `failed`. An ambiguous failure does not count, and ages out as `late` instead. |
 | Logs | counts only | No address, content or id. |
+
+### Send budget and pace
+
+Two limits belong to the provider and one rule to us. [Fact: resend.com/docs/api-reference/rate-limit and
+resend.com/docs/knowledge-base/account-quotas-and-limits, read 2026-12-11] The default rate limit is
+**10 requests a second per team**, shared by every API key. The **daily quota applies only to the Free
+plan** (100 emails a day), is a **UTC calendar day** that resets at 00:00 UTC (not a rolling 24 hours),
+counts **received** mail as well as sent, and counts every To, CC and BCC. Over it, the API answers
+**429 `daily_quota_exceeded`** and does not queue or retry the email. Paid plans have a monthly quota
+only. [Unverified] which plan this account is on; read it on Resend's Usage page.
+
+**`EMAIL_DAILY_BUDGET`** is the most this flusher sends in one UTC day. Set it **below** the provider's
+quota: the quota is shared with every other email the team sends (password resets and the waiting-list
+emails, if they go through Resend, and mail received on the domain), and the flusher cannot see those.
+Live refuses to start without a whole number of 1 or more. The day's spend is counted from the outbox
+(`sent` rows with `sent_at` since 00:00 UTC), so a restart does not reset it, and it resets at midnight
+UTC with the provider's. A send whose recording failed, and an ambiguous failure that may have landed,
+are not counted until the row is read as sent: expect the count to run a few under the truth, which is
+one more reason to leave headroom.
+
+**A row the budget has no room for** is not failed and not skipped. It is put back to the **next UTC
+midnight**, attempts unchanged (so the same idempotency key), and counted as `budgetDeferred` in the
+summary line (`budget=<used>/<daily> budgetDeferred=<n>`). Because it is not due until then:
+
+- the **heartbeat** does not see it (the heartbeat measures the oldest *due* pending row), so a spent
+  budget is not a false stale alarm;
+- the flusher does not re-evaluate it every minute;
+- it still **ages out as `late`** from its creation (12 hours for the weekly summary, 24 for the rest),
+  so a Sunday summary is never sent on Tuesday.
+
+**The once-a-day line.** A spent budget is not a failure (exit 0, no `OnFailure=`), but a budget spent
+early leaves transactional email waiting for midnight, which nobody would otherwise see. So the first
+time a **live** run defers a row for budget in a UTC day, the flusher sends **one** Telegram line
+through the same forge notifier the alerts use (`tg-notify.sh`, run by path; its `telegram.env` is
+never opened here): "SNB email: the daily budget of N is spent. M email(s) wait for 00:00 UTC; nothing
+is lost. See: journalctl ...". Counts only, no address, name or id. It is throttled by an empty marker
+file per UTC date, `budget-notice-YYYY-MM-DD`, in the unit's state directory
+(`StateDirectory=snb-email`, so `/var/lib/snb-email`, which systemd exports as `STATE_DIRECTORY`).
+The marker is written **before** the message so two runs cannot both send; if the message fails the
+marker is removed and the next run (a minute on) tries again. With no state directory (a hand run
+outside the unit) or an unusable one, no line is sent and the journal says why, because it could not
+be throttled. A dry run sends nothing. Delete today's marker to have it say it again.
+
+Only a row that would actually send consumes or is deferred by the budget. A row that skips (opted out,
+not allowed, late, no consent) or defers for consent costs nothing.
+
+**Priority.** The weekly summary is a bulk send (every athlete at once on Sunday evening) and must not
+starve a welcome email, a coach's "workout completed" or a comment. So (1) each run lists and sends
+**every kind but the weekly summary first**, then the weekly summary, whatever their ages, and (2) the
+weekly summary may spend only the budget **less a reserve of 20% (at least one send)**: with a budget of
+10 it stops at 8, and the last two are held for the other kinds. A budget of 1 therefore sends no weekly
+summary.
+
+**Pace.** Sends are spaced to at most **5 a second** (200 ms apart, counting the time a send took),
+half of the provider's limit, so account emails sent at the same moment still fit. A run of 50 takes
+about ten seconds; the unit's 5-minute timeout is far above that. A 429 that is not the daily quota is
+still read as ambiguous: the same key is sent again five minutes later.
+
+**If the provider's quota runs out before the budget does** (`429 daily_quota_exceeded`), the row goes
+back to the next UTC midnight with the same key, the rest of the run is deferred as if the budget were
+spent, and the run **exits 1** (the alert fires): it means `EMAIL_DAILY_BUDGET` is set above what is
+really left. Lower it. A **monthly** quota error is not special-cased: it reads as ambiguous and is
+retried every five minutes until the row ages out; on a paid plan watch the monthly figure on Resend's
+Usage page.
+
+**Residuals** [Inference]: a run that straddles midnight counts its sends against the day it started;
+a budget that is spent early in the day leaves transactional emails waiting until midnight (set it
+with that in mind, not at the quota's exact edge); and the count is one read per run, so it is exact
+only while exactly one flusher runs (the single-instance rule above).
 
 ### Trying it without sending anything
 
@@ -313,7 +402,9 @@ them with the flusher units, and only on his go.
 
 **Exit code of `npm run email:flush`.** 0 for a run that went as planned. 1 when
 something needs a person: a port threw (`errors`), a row failed for good (`failed`,
-the fifth definitive refusal), or a send is unconfirmed (`unconfirmed`). 2 when it
+the fifth definitive refusal), a send is unconfirmed (`unconfirmed`), or the provider's own
+daily quota ran out before our budget did (`quota`). Rows the budget deferred
+(`budgetDeferred`) are **not** a failure: they wait for midnight UTC. 2 when it
 refused to start (a missing variable in live mode). 75 (another run holds the lock)
 is success, by `SuccessExitStatus=75`. A retry that heals itself (an ambiguous
 failure) is not an alert on its own. A silent failure used to exit 0.
@@ -334,7 +425,9 @@ keys, nothing claimed or written. While `EMAIL_NOTIFICATIONS_LIVE=on`, if the ol
 the flusher is down, stuck or failing every run, which the flusher itself cannot
 report. With the switch off it logs that and exits 0; it is harmless to enable first.
 It sees a backlog of more than a batch (50) as well, because the oldest row is the
-one it measures.
+one it measures. A row the daily budget deferred is put back to the next midnight UTC, so it
+is not *due* and the heartbeat does not count it ("Send budget and pace"); it counts again
+from midnight, and the flusher sends it within a run or two, well inside 15 minutes.
 
 | Unit | Role |
 | :-- | :-- |
@@ -343,7 +436,8 @@ one it measures.
 | `snb-email-alert@.service` | the one-line Telegram alert, instance = the failing unit |
 | `snb-email-heartbeat.service` / `.timer` | the staleness check, every five minutes |
 
-Install order on forge: copy all of them to `/etc/systemd/system/`,
+The flush unit also needs its `StateDirectory=snb-email` (systemd creates `/var/lib/snb-email` owned by
+the service user on start; nothing to make by hand). Install order on forge: copy all of them to `/etc/systemd/system/`,
 `systemctl daemon-reload`, `systemctl start snb-email-alert@test.service` once to see
 the Telegram line arrive (it stamps `snb-email-alert-test.stamp`; delete the stamp to
 test again), then enable the timers. [Unverified]: that `tg-notify.sh` still works
@@ -532,7 +626,8 @@ Nothing here has been run. Each step is Joey's call.
    as the live Functions), `HEALTH_CONSENT_VERSION` (as the Functions have it),
    and for the first window `EMAIL_NOTIFICATIONS_ALLOWLIST=<Joey's own user id>`.
    Live refuses to start without an allowlist line, so write one on purpose (ids,
-   or `*`). Never set `EMAIL_ACK_GATE_OFF` unless the live Functions really run
+   or `*`), and without `EMAIL_DAILY_BUDGET` (a whole number per UTC day, below
+   Resend's daily quota and with headroom for the other mail the team sends). Never set `EMAIL_ACK_GATE_OFF` unless the live Functions really run
    with the gate off. Leave `EMAIL_NOTIFICATIONS_LIVE` out.
 5. **Install the units**: copy the units in `deploy/systemd/` (the flush, weekly,
    alert and heartbeat services and their timers; see "Alerts") to
@@ -540,8 +635,10 @@ Nothing here has been run. Each step is Joey's call.
    `systemctl start snb-email-flush.service` once and read
    `journalctl -u snb-email-flush.service -n 50`. It must say `dry run (nothing is
    sent or written)`.
-6. **Producers and content builders** must exist first (below). Until they do there
-   is nothing to send and going live changes nothing.
+6. **Producers and content builders** are merged (#174, #175, #176) and off by
+   default. Switch the producers on (`EMAIL_OUTBOX_PRODUCERS`, `EMAIL_PRODUCERS`,
+   below) only after a dry run of the flusher reads right: until a producer writes
+   a row there is nothing to send and going live changes nothing.
 7. **First live window**: add `EMAIL_NOTIFICATIONS_LIVE=on` to the env file with the
    allowlist still set to Joey alone, enable the timer
    (`systemctl enable --now snb-email-flush.timer`), cause one event for Joey's own
@@ -556,12 +653,18 @@ altogether, `systemctl disable --now snb-email-flush.timer`.
 
 ## What is not built yet
 
-- **Producers.** All of them are built, each off by default: the notify Function's
-  (workout completed, clips ready, comments and replies, `docs/email-producers.md`),
-  the signup and program routes, and the weekly summary generator (the last
-  section). Which switch gates which is in "The switches" there.
-- **Installing the weekly timer.** The unit files are written and the DST edges
-  tested (the last section); installing them is Joey's step.
+Everything in the email build is merged. What is still open, none of it code in this
+repo:
+
+- **Installing the units** (flush, weekly, alert, heartbeat and their timers) on forge
+  and the env file: Joey's steps, in "Going live" above.
+- **Address verification.** A recipient's address is not verified at signup, so a mistyped
+  one would receive what its account's emails carry (Mackey F4). Needs Joey's recorded
+  acceptance for a named alpha cohort, or verification before open signup.
+- **Resend facts and the coach paperwork:** processing region, the transfer route, Resend's
+  log retention on this plan, Coach Agreement Schedule 1.
+- **Installing the weekly timer.** The unit files are written and the DST edges tested
+  (the last section).
 
 ## Privacy wording for Joey's go
 

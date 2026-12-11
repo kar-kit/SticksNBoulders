@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { createPacer } from "./budget";
 import { AMBIGUOUS_RETRY_MS, DAILY_CAP, DRY_RUN_BUILD_CAP, MAX_ATTEMPTS, MAX_AGE_MS, RETENTION_MS, RETRY_DELAYS_MS, SENDING_TIMEOUT_MS, type OutboxKind } from "./outbox";
 import { defaultEmailPrefs, mergeEmailPrefs, type EmailPrefs, type PrefKind } from "./prefs";
 import { classifySendFailure, flushOnce, outboxRowOf, summaryLine, type ConsentPort, type ContentPort, type FlushDeps, type OutboxRow, type OutboxStore } from "./flusher";
@@ -29,15 +30,16 @@ const raw = (over: Raw = {}): Raw => ({
 });
 
 /** An in-memory outbox that applies what the flusher tells it, and remembers every mutation. */
-function memoryStore(rows: Raw[], opts: { sentToday?: Record<string, number>; claimFails?: boolean; finishThrowsOn?: string; honest?: boolean } = {}) {
+function memoryStore(rows: Raw[], opts: { sentToday?: Record<string, number>; claimFails?: boolean; finishThrowsOn?: string; honest?: boolean; countAllFails?: boolean } = {}) {
   const calls: string[] = [];
   const claims: Array<{ id: string; cutoff?: Date }> = [];
   const store: OutboxStore = {
     // Deliberately returns EVERY pending row, due or not: the engine must not trust the query alone.
-    async listDue(now, limit) {
+    async listDue(now, limit, kinds) {
+      const ofKind = (r: Raw) => !kinds || kinds.includes(r.kind as OutboxKind);
       // `honest` behaves like the real query: due rows only, oldest first, at most `limit`.
-      if (opts.honest) return rows.filter((r) => r.status === "pending" && String(r.due_at) <= now.toISOString()).sort((a, b) => String(a.due_at).localeCompare(String(b.due_at))).slice(0, limit);
-      return rows.filter((r) => r.status === "pending");
+      if (opts.honest) return rows.filter((r) => r.status === "pending" && ofKind(r) && String(r.due_at) <= now.toISOString()).sort((a, b) => String(a.due_at).localeCompare(String(b.due_at))).slice(0, limit);
+      return rows.filter((r) => r.status === "pending" && ofKind(r));
     },
     async listStaleSending(before) {
       return rows.filter((r) => r.status === "sending" && typeof r.claimed_at === "string" && r.claimed_at <= before.toISOString());
@@ -81,6 +83,11 @@ function memoryStore(rows: Raw[], opts: { sentToday?: Record<string, number>; cl
     },
     async countSentSince(recipientId) {
       return opts.sentToday?.[recipientId] ?? 0;
+    },
+    async countAllSentSince(since) {
+      calls.push("countAll");
+      if (opts.countAllFails) throw new Error("count down");
+      return rows.filter((r) => r.status === "sent" && typeof r.sent_at === "string" && r.sent_at >= since.toISOString()).length;
     },
     async listExpired(before) {
       return rows.filter((r) => ["sent", "skipped", "failed"].includes(String(r.status)) && String(r.due_at) < before.toISOString());
@@ -278,7 +285,7 @@ describe("due rows only (Tweek 3)", () => {
   });
 
   it("ignores a row that is not pending even if the store returns it, and counts a malformed one without touching it", async () => {
-    const h = harness([raw({ status: "sent" }), raw({ kind: "nonsense" })]);
+    const h = harness([raw({ status: "sent" }), raw({ due_at: "not a date" })]);
     const report = await flushOnce(h.deps);
     expect(report).toMatchObject({ sent: 0, ignored: 0, errors: 1 });
     expect(h.mem.calls).toEqual([]);
@@ -635,6 +642,10 @@ describe("how a failed send is read (classifySendFailure)", () => {
       ["http-422", undefined, "definitive"],
       ["http-408", undefined, "ambiguous"],
       ["http-429", undefined, "ambiguous"],
+      ["http-429", "daily_quota_exceeded", "quota"],
+      ["http-429", "rate_limit_exceeded", "ambiguous"],
+      ["http-429", "monthly_quota_exceeded", "ambiguous"],
+      ["http-500", "daily_quota_exceeded", "ambiguous"],
       ["http-500", undefined, "ambiguous"],
       ["http-502", undefined, "ambiguous"],
       ["http-503", undefined, "ambiguous"],
@@ -880,6 +891,250 @@ describe("the dry run builds a few, not fifty (Tweek: note)", () => {
   });
 });
 
+describe("the daily send budget (EMAIL_DAILY_BUDGET)", () => {
+  const MIDNIGHT = "2026-12-13T00:00:00.000Z";
+  const rowsFor = (n: number, over: Raw = {}) => Array.from({ length: n }, (_, i) => raw({ recipient_id: `athlete_${i}`, due_at: at(-minutes(30) + i), ...over }));
+  const sentRows = (n: number, sentAt: string) => Array.from({ length: n }, (_, i) => raw({ recipient_id: `athlete_s${i}`, status: "sent", sent_at: sentAt, due_at: sentAt }));
+  const withBudget = (rows: Raw[], daily: number, over: NonNullable<Parameters<typeof harness>[1]> = {}) => harness(rows, { budget: { daily }, ...over });
+  const claimsOf = (h: ReturnType<typeof harness>) => h.mem.claims.length;
+
+  it("sends up to the budget, and puts the rest back to the next UTC midnight with attempts unchanged, claiming none of them", async () => {
+    const rows = rowsFor(5, { kind: "welcome" });
+    const h = withBudget(rows, 3);
+    const report = await flushOnce(h.deps);
+    expect(report).toMatchObject({ sent: 3, budgetDeferred: 2, budgetUsed: 3, budgetDaily: 3, retried: 0, failed: 0, errors: 0 });
+    expect(h.sent).toHaveLength(3);
+    expect(claimsOf(h)).toBe(3);
+    const deferred = rows.filter((r) => r.status === "pending");
+    expect(deferred).toHaveLength(2);
+    for (const r of deferred) expect(r).toMatchObject({ attempts: 0, due_at: MIDNIGHT });
+    expect(h.logs[0]).toContain("budget=3/3 budgetDeferred=2");
+  });
+
+  it("counts what was already sent today, to anyone, against the budget", async () => {
+    const rows = [...sentRows(4, at(-minutes(60))), ...rowsFor(3, { kind: "welcome" })];
+    const h = withBudget(rows, 5);
+    const report = await flushOnce(h.deps);
+    expect(report).toMatchObject({ sent: 1, budgetDeferred: 2, budgetUsed: 5 });
+  });
+
+  it("is not spent by a row that skips, defers for consent, or fails to send", async () => {
+    const rows = [raw({ kind: "welcome", recipient_id: "a" }), raw({ kind: "welcome", recipient_id: "b" }), raw({ kind: "welcome", recipient_id: "c" })];
+    const h = withBudget(rows, 1, { allowlist: parseAllowlist("c") });
+    const report = await flushOnce(h.deps);
+    expect(report).toMatchObject({ sent: 1, skipped: { "not-allowed": 2 }, budgetDeferred: 0 });
+    const failing = withBudget(rowsFor(3, { kind: "welcome" }), 1);
+    failing.deps.mailer = fakeMailer(() => ({ ok: false, error: "http-422" })).mailer;
+    const r2 = await flushOnce(failing.deps);
+    expect(r2).toMatchObject({ sent: 0, retried: 3, budgetDeferred: 0, budgetUsed: 0 });
+  });
+
+  describe("across UTC midnight, on a fake clock", () => {
+    const LATE = new Date("2026-12-12T23:59:30.000Z");
+    const MORNING = new Date("2026-12-13T00:00:00.000Z");
+
+    it("defers at 23:59:30 to 00:00:00, and the next run at midnight sends it: yesterday's sends do not count today", async () => {
+      const sentAt = "2026-12-12T23:00:00.000Z";
+      const row = raw({ kind: "welcome", due_at: "2026-12-12T23:30:00.000Z" });
+      const rows = [...sentRows(2, sentAt), row];
+      const h = withBudget(rows, 2, { now: () => LATE });
+      expect(await flushOnce(h.deps)).toMatchObject({ sent: 0, budgetDeferred: 1 });
+      expect(row).toMatchObject({ status: "pending", due_at: MIDNIGHT, attempts: 0 });
+      // One second before midnight: not due, not even listed as due (an honest store), so nothing happens.
+      const honest = memoryStore(rows, { honest: true });
+      h.deps.store = honest.store;
+      h.deps.now = () => new Date("2026-12-12T23:59:59.999Z");
+      expect((await flushOnce(h.deps)).due).toBe(0);
+      // At midnight it is due and a new day: the two sends of 23:00 belong to yesterday.
+      h.deps.now = () => MORNING;
+      const report = await flushOnce(h.deps);
+      expect(report).toMatchObject({ sent: 1, budgetDeferred: 0, budgetUsed: 1, budgetDaily: 2 });
+      expect(row.status).toBe("sent");
+    });
+
+    it("counts a send at 00:00:00.000 in the new day and one at 23:59:59.999 in the old", async () => {
+      const rows = [raw({ status: "sent", recipient_id: "old", sent_at: "2026-12-12T23:59:59.999Z" }), raw({ status: "sent", recipient_id: "new", sent_at: MIDNIGHT }), ...rowsFor(2, { kind: "welcome", due_at: "2026-12-12T23:00:00.000Z" })];
+      const h = withBudget(rows, 2, { now: () => MORNING });
+      expect(await flushOnce(h.deps)).toMatchObject({ sent: 1, budgetDeferred: 1, budgetUsed: 2 });
+    });
+
+    it("a full day, then a new one: 100 sent by 23:58 close the day, and the day after starts at zero", async () => {
+      const rows = [...sentRows(100, "2026-12-12T23:58:00.000Z"), ...rowsFor(3, { kind: "welcome", due_at: "2026-12-12T23:59:00.000Z" })];
+      const h = withBudget(rows, 100, { now: () => LATE });
+      expect(await flushOnce(h.deps)).toMatchObject({ sent: 0, budgetDeferred: 3 });
+      h.deps.now = () => MORNING;
+      expect(await flushOnce(h.deps)).toMatchObject({ sent: 3, budgetDeferred: 0, budgetUsed: 3 });
+    });
+
+    it("a deferred weekly summary does not wait past its own age limit: pushed to midnight, it is `late` once it is more than 12 hours old", async () => {
+      const row = raw({ kind: "weekly_summary", due_at: "2026-12-12T18:00:00.000Z", $createdAt: "2026-12-12T18:00:00.000Z" });
+      const h = withBudget([row], 1, { now: () => new Date("2026-12-12T18:05:00.000Z") });
+      h.deps.store = memoryStore([row, ...sentRows(1, "2026-12-12T17:00:00.000Z")]).store;
+      await flushOnce(h.deps);
+      expect(row).toMatchObject({ status: "pending", due_at: MIDNIGHT });
+      h.deps.now = () => new Date("2026-12-13T06:01:00.000Z");
+      // Midnight came and went with the budget spent again; at 06:01 it is over 12 hours old.
+      h.deps.store = memoryStore([row]).store;
+      expect((await flushOnce(h.deps)).skipped).toEqual({ late: 1 });
+    });
+  });
+
+  describe("priority", () => {
+    it("sends every other kind before the weekly summary, however old the weekly rows are", async () => {
+      const weekly = Array.from({ length: 3 }, (_, i) => raw({ kind: "weekly_summary", recipient_id: `w${i}`, due_at: at(-minutes(600) + i) }));
+      const others = (["welcome", "thread", "workout_completed"] as const).map((kind, i) => raw({ kind, recipient_id: `t${i}`, due_at: at(-minutes(5) + i) }));
+      const h = withBudget([...weekly, ...others], 100);
+      const order: string[] = [];
+      h.deps.mailer = fakeMailer((email) => {
+        order.push(String(email.to));
+        return { ok: true, id: "p" };
+      }).mailer;
+      h.deps.content = fakeContent({ build: (r) => ({ to: `${r.kind}.${r.recipientId}@example.com`, subject: "s", html: "h", text: "t", unsubscribe: null }) }).content;
+      await flushOnce(h.deps);
+      expect(order.map((t) => t.split(".")[0])).toEqual(["welcome", "thread", "workout_completed", "weekly_summary", "weekly_summary", "weekly_summary"]);
+    });
+
+    it("with one send left, a welcome goes and the weekly summary waits", async () => {
+      const weekly = raw({ kind: "weekly_summary", recipient_id: "w", due_at: at(-minutes(300)) });
+      const welcome = raw({ kind: "welcome", recipient_id: "t", due_at: at(-minutes(1)) });
+      const h = withBudget([...sentRows(9, at(-minutes(60))), weekly, welcome], 10);
+      expect(await flushOnce(h.deps)).toMatchObject({ sent: 1, budgetDeferred: 1 });
+      expect(welcome.status).toBe("sent");
+      expect(weekly).toMatchObject({ status: "pending", due_at: MIDNIGHT });
+    });
+
+    it("holds a share of the day back from the weekly summary, so a Sunday burst cannot starve the day's other emails", async () => {
+      const weekly = rowsFor(12, { kind: "weekly_summary" });
+      const h = withBudget(weekly, 10);
+      expect(await flushOnce(h.deps)).toMatchObject({ sent: 8, budgetDeferred: 4, budgetUsed: 8 });
+      // Later that day: a coach's comment and two welcomes still have the reserved two.
+      const later = [raw({ kind: "thread", recipient_id: "c1" }), raw({ kind: "welcome", recipient_id: "c2" }), raw({ kind: "welcome", recipient_id: "c3" })];
+      h.mem.rows.push(...later);
+      h.deps.store = memoryStore(h.mem.rows).store;
+      expect(await flushOnce(h.deps)).toMatchObject({ sent: 2, budgetDeferred: 1, budgetUsed: 10 });
+      expect(later.map((r) => r.status)).toEqual(["sent", "sent", "pending"]);
+    });
+  });
+
+  describe("when the provider's own quota is gone first (429 daily_quota_exceeded)", () => {
+    it("puts the row back to midnight with the same key, closes the day for the rest of the run, and counts it", async () => {
+      const rows = rowsFor(4, { kind: "welcome" });
+      const h = withBudget(rows, 100);
+      const fm = fakeMailer(() => ({ ok: false, error: "http-429", detail: "daily_quota_exceeded" }));
+      h.deps.mailer = fm.mailer;
+      const report = await flushOnce(h.deps);
+      expect(report).toMatchObject({ quota: 1, sent: 0, retried: 0, failed: 0, budgetDeferred: 3 });
+      expect(fm.sent).toHaveLength(1);
+      const first = rows[0];
+      expect(first).toMatchObject({ status: "pending", attempts: 0, due_at: MIDNIGHT });
+      expect(fm.sent[0].idempotencyKey).toBe(`${first.$id}-0`);
+      for (const r of rows.slice(1)) expect(r).toMatchObject({ status: "pending", due_at: MIDNIGHT });
+      expect(h.logs[0]).toContain("quota=1");
+    });
+
+    it("is not retried in five minutes like an ordinary 429, and an ordinary 429 still is", async () => {
+      const row = raw({ kind: "welcome" });
+      const h = harness([row]);
+      h.deps.mailer = fakeMailer(() => ({ ok: false, error: "http-429" })).mailer;
+      expect(await flushOnce(h.deps)).toMatchObject({ retried: 1, quota: 0 });
+      expect(Date.parse(String(row.due_at)) - NOW.getTime()).toBe(AMBIGUOUS_RETRY_MS);
+    });
+
+    it("works with no budget set too", async () => {
+      const row = raw({ kind: "welcome" });
+      const h = harness([row]);
+      h.deps.mailer = fakeMailer(() => ({ ok: false, error: "http-429", detail: "daily_quota_exceeded" })).mailer;
+      expect(await flushOnce(h.deps)).toMatchObject({ quota: 1 });
+      expect(row.due_at).toBe(MIDNIGHT);
+    });
+  });
+
+  it("sends nothing if today's count cannot be read: a send without knowing could be the one past the quota", async () => {
+    const rows = rowsFor(3, { kind: "welcome" });
+    const mem = memoryStore(rows, { countAllFails: true });
+    const h = withBudget([], 10, { store: mem.store });
+    const report = await flushOnce(h.deps);
+    expect(report).toMatchObject({ sent: 0, errors: 1 });
+    expect(mem.calls).not.toContain("claim");
+    expect(h.sent).toEqual([]);
+    expect(rows.every((r) => r.status === "pending")).toBe(true);
+  });
+
+  it("applies in a dry run as a count only: would-send stops at the budget, the rest is budgetDeferred, and nothing is written", async () => {
+    const rows = rowsFor(4, { kind: "welcome" });
+    const h = withBudget(rows, 2, { live: false });
+    const report = await flushOnce(h.deps);
+    expect(report).toMatchObject({ wouldSend: 2, budgetDeferred: 2, budgetUsed: 2, budgetDaily: 2 });
+    expect(h.mem.calls.filter((c) => c !== "countAll")).toEqual([]);
+    expect(rows.every((r) => r.status === "pending" && r.due_at !== MIDNIGHT)).toBe(true);
+    expect(h.logs[0]).toContain("budget=2/2 budgetDeferred=2");
+  });
+
+  it("with no budget set the summary line has no budget fields and nothing is counted", async () => {
+    const h = harness([raw()]);
+    await flushOnce(h.deps);
+    expect(h.mem.calls).not.toContain("countAll");
+    expect(h.logs[0]).not.toContain("budget=");
+  });
+
+  it("handles a row a careless store returns in both lists only once", async () => {
+    const row = raw({ kind: "welcome" });
+    const mem = memoryStore([row]);
+    mem.store.listDue = async () => [row];
+    const h = withBudget([], 5, { store: mem.store });
+    expect(await flushOnce(h.deps)).toMatchObject({ sent: 1, due: 1 });
+  });
+});
+
+describe("the pace: five sends a second", () => {
+  it("waits before each request to the provider, once per send, and never for a row that skips, defers or is a dry run", async () => {
+    const events: string[] = [];
+    const rows = [raw({ kind: "welcome", recipient_id: "a" }), raw({ kind: "welcome", recipient_id: "b" }), raw({ kind: "welcome", recipient_id: "c" })];
+    const h = harness(rows, { allowlist: parseAllowlist("a,b") });
+    h.deps.pace = async () => void events.push("pace");
+    h.deps.mailer = fakeMailer(() => {
+      events.push("send");
+      return { ok: true, id: "p" };
+    }).mailer;
+    await flushOnce(h.deps);
+    expect(events).toEqual(["pace", "send", "pace", "send"]);
+    const dry = harness([raw()], { live: false });
+    const paced: string[] = [];
+    dry.deps.pace = async () => void paced.push("pace");
+    await flushOnce(dry.deps);
+    expect(paced).toEqual([]);
+  });
+
+  it("paces a failed send too, since it still used a request", async () => {
+    const paced: string[] = [];
+    const h = harness([raw({ kind: "welcome" })]);
+    h.deps.pace = async () => void paced.push("pace");
+    h.deps.mailer = fakeMailer(() => ({ ok: false, error: "http-422" })).mailer;
+    await flushOnce(h.deps);
+    expect(paced).toEqual(["pace"]);
+  });
+
+  it("spreads twelve sends over at least 2.2 seconds on a fake clock, never more than five in any second", async () => {
+    let t = Date.parse("2026-12-12T12:00:00.000Z");
+    const stamps: number[] = [];
+    const rows = Array.from({ length: 12 }, (_, i) => raw({ kind: "welcome", recipient_id: `a${i}` }));
+    const h = harness(rows);
+    h.deps.pace = createPacer({ perSecond: 5, now: () => t, sleep: async (ms) => void (t += ms) });
+    h.deps.mailer = fakeMailer(() => {
+      stamps.push(t);
+      return { ok: true, id: "p" };
+    }).mailer;
+    expect((await flushOnce(h.deps)).sent).toBe(12);
+    expect(stamps[stamps.length - 1] - stamps[0]).toBeGreaterThanOrEqual(2200);
+    for (let i = 5; i < stamps.length; i += 1) expect(stamps[i] - stamps[i - 5]).toBeGreaterThanOrEqual(1000);
+  });
+
+  it("works with no pacer at all", async () => {
+    const h = harness([raw()]);
+    expect((await flushOnce(h.deps)).sent).toBe(1);
+  });
+});
+
 describe("retention", () => {
   it("deletes over rows after 90 days and never a pending or sending one", async () => {
     const old = at(-RETENTION_MS - minutes(1));
@@ -897,7 +1152,7 @@ describe("logging", () => {
     await flushOnce(h.deps);
     expect(h.logs).toHaveLength(1);
     const line = h.logs[0];
-    expect(line).toBe(summaryLine({ live: true, due: 2, sent: 1, wouldSend: 0, skipped: { "not-allowed": 1 }, deferred: 0, retried: 0, failed: 0, ignored: 0, errors: 0, unconfirmed: 0, unbuilt: 0, built: 0, recovered: 0, pruned: 0 }));
+    expect(line).toBe(summaryLine({ live: true, due: 2, sent: 1, wouldSend: 0, skipped: { "not-allowed": 1 }, deferred: 0, retried: 0, failed: 0, ignored: 0, errors: 0, unconfirmed: 0, budgetDeferred: 0, quota: 0, budgetUsed: null, budgetDaily: null, unbuilt: 0, built: 0, recovered: 0, pruned: 0 }));
     for (const secret of ["sam@example.com", "athlete_sam", "athlete_alex", "Your week", "<p>", "eo_"]) expect(line).not.toContain(secret);
   });
 

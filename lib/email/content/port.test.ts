@@ -691,6 +691,7 @@ describe("the whole engine with the real port", () => {
       release: async () => {},
       finish: async (r, outcome) => void finished.push({ id: r.id, outcome }),
       countSentSince: async () => 0,
+      countAllSentSince: async () => 0,
       listExpired: async () => [],
       remove: async () => {},
     };

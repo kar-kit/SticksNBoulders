@@ -15,6 +15,8 @@
 #   EMAIL_NOTIFICATIONS_LIVE        on, or leave the line out
 #   EMAIL_NOTIFICATIONS_ALLOWLIST   comma-separated user ids, or * for everyone eligible. REQUIRED when live: empty or unset no
 #                                   longer means everyone, the job refuses to start (a lost line must not widen the audience)
+#   EMAIL_DAILY_BUDGET              whole number of emails per UTC day. REQUIRED when live; set it BELOW the provider's daily quota
+#                                   (shared with every other email the team sends). Rows over it wait for midnight UTC
 #   EMAIL_ACK_GATE_OFF              yes, ONLY if HEALTH_CONSENT_GATE=off is true of the live Functions too. Live with the gate
 #                                   off refuses to start without it
 #   RESEND_API_KEY                  the send key
@@ -22,7 +24,7 @@
 #   HEALTH_CONSENT_GATE             on or off, the SAME as the live Functions (production: on)
 #   HEALTH_CONSENT_VERSION          the wording the Functions judge consent against
 # Live and any of the first-listed three missing, or HEALTH_CONSENT_GATE not
-# declared, or the allowlist not an explicit choice, and the job refuses to start and names the variable.
+# declared, or the allowlist not an explicit choice, or the daily budget missing, and the job refuses to start and names the variable.
 [Unit]
 Description=SNB email flusher (a dry run until it is switched on in /etc/snb/email.env)
 Wants=network-online.target
@@ -52,6 +54,9 @@ EnvironmentFile=-/etc/snb/email.env
 # guarantee. Exit 75 means "another run holds the lock", which is not a failure.
 ExecStart=/usr/bin/flock -E 75 -n /home/websprint-server/.snb-email-flush.lock /home/websprint-server/personal/snb-ops/with-snb-env.sh npm run email:flush
 SuccessExitStatus=75
+# /var/lib/snb-email, owned by the service user: where the flusher remembers that today's budget line has been sent (one empty
+# file per UTC date, budget-notice-YYYY-MM-DD). systemd exports it as STATE_DIRECTORY. Without it no budget line is sent.
+StateDirectory=snb-email
 NoNewPrivileges=true
 PrivateTmp=true
 Nice=10
