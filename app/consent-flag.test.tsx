@@ -108,7 +108,7 @@ describe("with NEXT_PUBLIC_CONSENT_FLOW unset (production)", () => {
 });
 
 describe("with NEXT_PUBLIC_CONSENT_FLOW=on", () => {
-  it("walks a new account through 18+ and Terms, health, the alpha notice, then the coach-or-athlete question", async () => {
+  it("walks a new account through 18+ and Terms, the required health tick, the alpha notice, then the coach-or-athlete question", async () => {
     const user = userEvent.setup();
     const { WelcomeScreen } = await load("on");
     render(<WelcomeScreen />);
@@ -119,11 +119,18 @@ describe("with NEXT_PUBLIC_CONSENT_FLOW=on", () => {
     await user.click(screen.getByRole("checkbox", { name: /I accept the Terms/ }));
     await user.click(screen.getByRole("button", { name: TERMS_COPY.submit }));
 
-    await user.click(await screen.findByRole("button", { name: HEALTH_COPY.skip }));
+    // Health is a required tick for a new account: no skip, and Continue stays on the step until it is ticked.
+    await screen.findByRole("heading", { name: HEALTH_COPY.heading });
+    expect(screen.queryByRole("button", { name: HEALTH_COPY.skip })).toBeNull();
+    await user.click(screen.getByRole("button", { name: HEALTH_COPY.submit }));
+    expect(screen.getByRole("alert")).toHaveTextContent(HEALTH_COPY.missing);
+    expect(screen.queryByRole("heading", { name: QUESTION })).toBeNull();
+    await user.click(screen.getByRole("checkbox", { name: HEALTH_COPY.agree }));
+    await user.click(screen.getByRole("button", { name: HEALTH_COPY.submit }));
     await user.click(await screen.findByRole("button", { name: ALPHA_COPY.submit }));
 
     expect(await screen.findByRole("heading", { name: QUESTION })).toBeInTheDocument();
-    expect(consentServer.posts.map((p) => p.source)).toEqual(["welcome"]);
+    expect(consentServer.posts.map((p) => p.source)).toEqual(["welcome", "welcome"]);
   });
 
   it("puts the re-consent gate over the athlete app for an account with no rows", async () => {

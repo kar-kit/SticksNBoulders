@@ -48,6 +48,20 @@ describe("Me, Privacy", () => {
     expect(consentServer.rows.filter((r) => r.kind === "health").map((r) => r.granted)).toEqual([true, false]);
   });
 
+  it("still withdraws a health consent that was required at sign-up, in one tap with no confirmation", async () => {
+    // Required at /welcome changes how it is given, not how it is taken back.
+    seedConsent({ user_id: "u1", kind: "health", version: HEALTH_CONSENT_VERSION });
+    const user = userEvent.setup();
+    render(<PrivacySettings userId="u1" />);
+    const toggle = await healthSwitch();
+    await user.click(toggle);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    await waitFor(() => expect(toggle).not.toBeChecked());
+    expect(consentServer.posts).toHaveLength(1);
+    expect(consentServer.posts[0].consents).toEqual([{ kind: "health", version: HEALTH_CONSENT_VERSION, granted: false }]);
+  });
+
   it("grants health from settings when it was off", async () => {
     const user = userEvent.setup();
     render(<PrivacySettings userId="u1" />);
