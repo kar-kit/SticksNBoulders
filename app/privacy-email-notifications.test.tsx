@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 vi.stubEnv("NEXT_PUBLIC_PUBLIC_SITE", "on");
 
 import { CONTACT_EMAIL } from "@/lib/marketing/config";
+import { b2Rule } from "@/lib/email/consent-policy";
 import { HEALTH_CONSENT_VERSION, PRIVACY_VERSION, TERMS_VERSION } from "@/lib/legal/versions";
 import PrivacyPage from "./privacy/page";
 
@@ -39,27 +40,37 @@ describe("the privacy page describes the email notifications (Joey's approved wo
 
   it("says the comment emails carry the comment text, so it goes to Resend, and that it can be health information", () => {
     const s = emailSection();
-    expect(s).toMatch(/The comment emails carry the words themselves\./);
+    expect(s).toMatch(/The comment emails carry the words themselves, while you have agreed\./);
     expect(s).toMatch(/Because the text goes in the email, it also goes to Resend, and it can be health information if you or your coach write it\./);
     expect(s).toMatch(/The subject and the preview line never carry the text/);
   });
 
   it("gates an athlete's reply, and the clips-ready email, on the health agreement, checked again at sending (B2 rows 5 and 7a)", () => {
     const s = emailSection();
-    expect(s).toMatch(/An athlete's reply to their coach is emailed only while you have agreed to share health data, and we check that again at the moment of sending/);
-    expect(s).toMatch(/If you have not agreed, your replies are not emailed to your coach at all\./);
+    expect(s).toMatch(/is emailed only while the athlete has agreed to share health data, and we check that again at the moment of sending/);
+    expect(s).toMatch(/If the athlete has not agreed, replies are not emailed at all\./);
     expect(s).toMatch(/this email is sent only if the athlete has agreed to share it\./);
     expect(s).toMatch(/No email carries your bodyweight or your notes\./);
   });
 
-  // PAGE MISMATCH (Mackey wiring review F2, 2026-12-11; app/privacy/page.tsx is Joey's to edit, not changed here).
-  // The page still says a coach's comment is "emailed whether or not the athlete has agreed". The code no longer does that:
-  // email 6 degrades (the comment text only while the athlete's health agreement is held or the gate is off, else a text-free
-  // "open the app" email) and a coach's reply (7b) is emailed only while the agreement is held, like the athlete's reply (7a).
-  // `it.fails` passes while the page is wrong and goes RED when the page is corrected: then delete `.fails` and the line below it.
-  it.fails("PAGE MISMATCH: the page must say a coach's comment text, and a coach's reply, follow the health agreement (F2)", () => {
+  // Mackey F2 (#176): email 6 degrades (comment text only while the athlete's health agreement is held or the gate is off,
+  // else a text-free "A new comment from <first name>, open the app" with no count), and a reply in a thread, 7a or 7b,
+  // is emailed only while the agreement is held. lib/email/consent-policy.ts b2Rule is the code side of this claim.
+  it("says a coach's comment text, and any reply in a thread, follow the health agreement; the text-free email has no count and names neither of two coaches (F2)", () => {
     const s = emailSection();
-    expect(s).not.toMatch(/is emailed whether or not the athlete has agreed/);
+    expect(s).not.toMatch(/whether or not the athlete has agreed/);
+    expect(s).toContain("A coach's comment to an athlete includes its text only while the athlete has agreed to share health data");
+    expect(s).toContain("“A new comment from” the coach's first name and “open the app”, with no text and no count; if the batch holds comments from two coaches, it names neither");
+    expect(s).toContain("A reply in a thread, whether it is the coach's to the athlete or the athlete's to the coach, is emailed only while the athlete has agreed to share health data");
+    expect(s).toContain("When either of them replies in that thread, the other gets an email only while the athlete has agreed to share health data");
+    expect(s).toContain("they carry the other person's first name and, when the email shows text, a count");
+  });
+
+  it("pins the page's comment rules to b2Rule: 6 degrades, 7a and 7b are gated, and no comment variant is always-send", () => {
+    expect(b2Rule("thread", "comment")).toBe("degrade");
+    expect(b2Rule("thread", "coach-reply")).toBe("gated");
+    expect(b2Rule("thread", "athlete-reply")).toBe("gated");
+    expect(b2Rule("thread")).toBe("gated");
   });
 
   it("says an email cannot be taken back, here and under deletion", () => {
@@ -89,7 +100,7 @@ describe("the privacy page describes the email notifications (Joey's approved wo
 
   it("processors and retention: one Resend statement, the 90-day outbox, and what is stored", () => {
     const text = privacyText();
-    expect(text).toMatch(/For the comment and reply emails that text includes the comment or reply itself, which can be health information\./);
+    expect(text).toMatch(/For the comment and reply emails, while the athlete has agreed to share health data, that text includes the comment or reply itself, which can be health information\./);
     expect(text).toMatch(/Email notifications\. Your email switches, and a short record of each email we plan to send you: its kind, your account id, and when it was planned, sent or skipped\. The record holds no email address, no name and no text from the email\./);
     expect(text).toMatch(/Email records and switches\. The record of each email we plan to send you \(its kind, your account id and the times, with no address, name or text\) is deleted 90 days after the time the email was due to be sent, once it has been sent, skipped or has failed\./);
     expect(text).toMatch(/Resend states that it keeps each email, including its text, and its logs for 30 days\./);
