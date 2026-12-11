@@ -55,7 +55,11 @@ export interface BodyweightEntry {
   kg: number;
 }
 
-/** Newest first. Today is 11 Dec 2026 in the mock, so yesterday is the 10th. */
+/**
+ * Newest first. Today is 11 Dec 2026 in the mock, so yesterday is the 10th. Two
+ * and a half weeks of readings, so the 7-day average on the Home graph has
+ * something to smooth.
+ */
 export const BODYWEIGHT: readonly BodyweightEntry[] = [
   { date: "2026-12-10", kg: 82.4 },
   { date: "2026-12-09", kg: 82.7 },
@@ -63,6 +67,15 @@ export const BODYWEIGHT: readonly BodyweightEntry[] = [
   { date: "2026-12-07", kg: 82.9 },
   { date: "2026-12-05", kg: 83.1 },
   { date: "2026-12-03", kg: 82.6 },
+  { date: "2026-12-02", kg: 83.0 },
+  { date: "2026-12-01", kg: 82.8 },
+  { date: "2026-11-30", kg: 83.3 },
+  { date: "2026-11-29", kg: 83.0 },
+  { date: "2026-11-27", kg: 83.5 },
+  { date: "2026-11-26", kg: 83.2 },
+  { date: "2026-11-24", kg: 83.6 },
+  { date: "2026-11-22", kg: 83.4 },
+  { date: "2026-11-21", kg: 83.8 },
 ];
 
 export const UNREAD_FEEDBACK = 2;

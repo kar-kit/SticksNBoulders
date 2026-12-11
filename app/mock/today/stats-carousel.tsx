@@ -2,16 +2,17 @@
 
 import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/cn";
+import { PRESS } from "@/components/mock/shell/press";
 import { BestLifts } from "./best-lifts";
 import { BodyweightChart } from "./bodyweight-chart";
 import { ChartStyles } from "./chart-parts";
 
 /**
- * The Home stats card: two slides (best lifts, bodyweight) that rotate every
- * six seconds, can be swiped or tapped, and are mirrored by two pagination dots.
- * Auto-rotation pauses while a finger is down and never runs under
- * prefers-reduced-motion; manual swipe, tap and the dots always work.
- * Each time a slide becomes active its graph remounts, so the draw replays.
+ * The Home stats card: two slides (best lifts, bodyweight), swipeable, with two
+ * pagination dots. It rotates by itself every six seconds only until the
+ * athlete first touches it, then stays manual; under prefers-reduced-motion it
+ * never rotates. A slide change is a plain 250ms slide. Each graph draws once,
+ * the first time it is on screen. Slide titles are links to the full pages.
  */
 const SLIDES = [
   { label: "Best lifts", Content: BestLifts },
@@ -23,8 +24,9 @@ const SWIPE_PX = 40;
 
 export function StatsCarousel() {
   const [active, setActive] = useState(0);
-  const [plays, setPlays] = useState([0, 0]);
-  const [touching, setTouching] = useState(false);
+  const [seen, setSeen] = useState([true, false]); // a slide draws the first time it is active
+  const [interacted, setInteracted] = useState(false);
+  const [dragging, setDragging] = useState(false);
   const [dx, setDx] = useState(0);
   const [reduced, setReduced] = useState(false);
   const gesture = useRef<{ x: number; y: number; id: number; horizontal: boolean } | null>(null);
@@ -39,23 +41,20 @@ export function StatsCarousel() {
 
   const go = (next: number) => {
     const to = (next + SLIDES.length) % SLIDES.length;
-    setActive((current) => {
-      if (to !== current) setPlays((p) => p.map((n, i) => (i === to ? n + 1 : n)));
-      return to;
-    });
+    setActive(to);
+    setSeen((s) => s.map((v, i) => v || i === to));
   };
 
-  // Auto-rotate: one timer per (active slide, touching, reduced) state, so any
-  // manual change restarts the six seconds.
+  // Auto-rotate until the first touch, swipe or dot tap; never under reduced motion.
   useEffect(() => {
-    if (reduced || touching) return;
+    if (reduced || interacted) return;
     const timer = window.setTimeout(() => go(active + 1), ROTATE_MS);
     return () => window.clearTimeout(timer);
-  }, [active, touching, reduced]);
+  }, [active, interacted, reduced]);
 
   const onPointerDown = (e: React.PointerEvent) => {
+    setInteracted(true);
     gesture.current = { x: e.clientX, y: e.clientY, id: e.pointerId, horizontal: false };
-    setTouching(true);
   };
   const onPointerMove = (e: React.PointerEvent) => {
     const g = gesture.current;
@@ -64,6 +63,7 @@ export function StatsCarousel() {
     const my = e.clientY - g.y;
     if (!g.horizontal && Math.abs(mx) > 8 && Math.abs(mx) > Math.abs(my)) {
       g.horizontal = true;
+      setDragging(true);
       e.currentTarget.setPointerCapture(e.pointerId);
     }
     if (g.horizontal) setDx(mx);
@@ -73,12 +73,9 @@ export function StatsCarousel() {
     if (!g || g.id !== e.pointerId) return;
     gesture.current = null;
     const mx = e.clientX - g.x;
-    const my = e.clientY - g.y;
-    setTouching(false);
+    setDragging(false);
     setDx(0);
-    if (cancelled) return;
-    if (g.horizontal && Math.abs(mx) > SWIPE_PX) go(active + (mx < 0 ? 1 : -1));
-    else if (!g.horizontal && Math.abs(mx) < 8 && Math.abs(my) < 8) go(active + 1); // a tap
+    if (!cancelled && g.horizontal && Math.abs(mx) > SWIPE_PX) go(active + (mx < 0 ? 1 : -1));
   };
 
   return (
@@ -93,14 +90,12 @@ export function StatsCarousel() {
         onPointerCancel={(e) => finish(e, true)}
       >
         <div
-          className={cn("flex", !touching && !reduced && "transition-transform duration-500 ease-out")}
+          className={cn("flex", !dragging && !reduced && "transition-transform duration-[250ms] ease-out")}
           style={{ transform: `translateX(calc(${-active * 100}% + ${dx}px))` }}
         >
           {SLIDES.map(({ label, Content }, i) => (
             <div key={label} className="w-full flex-none" aria-hidden={i !== active} inert={i !== active}>
-              <div key={plays[i]}>
-                <Content />
-              </div>
+              <Content animate={seen[i]} />
             </div>
           ))}
         </div>
@@ -113,8 +108,11 @@ export function StatsCarousel() {
             type="button"
             aria-label={`Show ${label.toLowerCase()}`}
             aria-current={i === active ? "true" : undefined}
-            onClick={() => go(i)}
-            className="-my-2.5 flex h-11 w-11 items-center justify-center"
+            onClick={() => {
+              setInteracted(true);
+              go(i);
+            }}
+            className={cn(PRESS, "-my-2.5 flex h-11 w-11 items-center justify-center rounded-full")}
           >
             <span
               aria-hidden

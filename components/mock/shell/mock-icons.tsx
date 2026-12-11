@@ -59,3 +59,9 @@ export const ScaleIcon = (props: IconProps) => (
     <path d="M6.5 8a4.5 4.5 0 0 1 7 0M10 8.2l1.6-1.4" />
   </Icon>
 );
+
+export const ChevronRightIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="m7.5 4.5 5 5.5-5 5.5" />
+  </Icon>
+);

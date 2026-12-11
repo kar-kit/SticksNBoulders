@@ -9,7 +9,7 @@ export function PlaceholderScreen({ title, note }: { title: string; note?: strin
       {note ? <p className="m-0 text-ui text-muted-2">{note}</p> : null}
       <Link
         href="/mock/today"
-        className="mt-2 flex h-11 w-fit items-center rounded-control border border-border bg-surface px-[18px] text-body font-medium"
+        className="athlete:tap mt-2 flex h-11 w-fit items-center rounded-control border border-border bg-surface px-[18px] text-body font-medium"
       >
         Back to Home
       </Link>

@@ -1,11 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { cn } from "@/lib/cn";
 import { LogIcon, HistoryIcon } from "@/components/ui/icons";
 import { MOCK_USER, UNREAD_FEEDBACK } from "@/lib/mock/data";
 import { HomeIcon } from "./mock-icons";
+import { homeFlags, parseHomeState } from "./home-state";
+import { PRESS } from "./press";
 import { MockAvatar } from "./mock-avatar";
 
 /**
@@ -21,19 +23,21 @@ const TABS = [
 
 export function MockTabBar() {
   const pathname = usePathname();
+  const unread = homeFlags(parseHomeState(useSearchParams().get("state")), UNREAD_FEEDBACK).unread;
 
   return (
     <nav aria-label="Main" className="pb-safe-nav grid flex-none grid-cols-4 border-t border-border bg-surface">
       {TABS.map(({ href, label }) => {
         const active = pathname === href || pathname.startsWith(`${href}/`);
-        const badged = href === "/mock/today" && UNREAD_FEEDBACK > 0;
+        const badged = href === "/mock/today" && unread > 0;
         return (
           <Link
             key={href}
             href={href}
             aria-current={active ? "page" : undefined}
             className={cn(
-              "athlete:tap flex h-[62px] flex-col items-center justify-center gap-[6px]",
+              PRESS,
+              "flex h-[62px] flex-col items-center justify-center gap-[6px]",
               active ? "text-accent-fill" : "text-muted-2",
             )}
           >
@@ -50,7 +54,7 @@ export function MockTabBar() {
                 />
               ) : null}
             </span>
-            <span className={cn("text-label tracking-normal", active ? "font-semibold" : "font-medium")}>
+            <span className={cn("text-meta leading-none tracking-normal", active ? "font-semibold" : "font-medium")}>
               {label}
             </span>
             {badged ? <span className="sr-only">, new coach feedback</span> : null}

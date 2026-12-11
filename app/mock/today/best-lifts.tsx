@@ -1,5 +1,7 @@
-import { BEST_HISTORY, LIFTS, shortDate, type LiftKey } from "@/lib/mock/data";
-import { AnimatedLine, CountUp } from "./chart-parts";
+import Link from "next/link";
+import { ChevronRightIcon } from "@/components/mock/shell/mock-icons";
+import { BEST_HISTORY, LIFTS, kgLabel, shortDate, type LiftKey } from "@/lib/mock/data";
+import { AnimatedLine } from "./chart-parts";
 
 /**
  * Slide 1 of the Home stats carousel: best lifts as one compact graph. Three
@@ -37,10 +39,15 @@ for (let v = LO; v <= HI; v += 50) TICKS.push(v);
 
 const iso = (t: number) => new Date(t).toISOString().slice(0, 10);
 
-export function BestLifts() {
+export function BestLifts({ animate }: { animate: boolean }) {
   return (
     <section aria-label="Best lifts" className="flex flex-col gap-1">
-      <h2 className="m-0 text-body font-semibold">Best lifts</h2>
+      <h2 className="m-0 text-body font-semibold">
+        <Link href="/mock/stats" className="-my-2.5 inline-flex min-h-[44px] items-center gap-1 pr-3">
+          Best lifts
+          <ChevronRightIcon width={16} height={16} className="text-muted-2" />
+        </Link>
+      </h2>
 
       <svg
         viewBox={`0 0 ${W} ${H}`}
@@ -63,6 +70,7 @@ export function BestLifts() {
           <AnimatedLine
             key={key}
             colour={LINE_COLOUR[key]}
+            animate={animate}
             points={BEST_HISTORY[key].map((p) => ({ x: x(p.date), y: y(p.kg) }))}
           />
         ))}
@@ -81,9 +89,7 @@ export function BestLifts() {
             <li key={key} className="flex items-center gap-1.5 text-ui">
               <span aria-hidden className="h-[3px] w-4 flex-none rounded-full" style={{ backgroundColor: LINE_COLOUR[key] }} />
               <span className="text-muted">{label}</span>
-              <span className="font-semibold">
-                <CountUp to={h[h.length - 1].kg} decimals={h[h.length - 1].kg % 1 ? 1 : 0} />
-              </span>
+              <span className="font-semibold tabular-nums">{kgLabel(h[h.length - 1].kg)}</span>
             </li>
           );
         })}

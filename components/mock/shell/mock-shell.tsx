@@ -1,5 +1,6 @@
 "use client";
 
+import { Suspense } from "react";
 import { MockTabBar } from "./mock-tab-bar";
 
 /**
@@ -14,7 +15,9 @@ export function MockShell({ children }: { children: React.ReactNode }) {
       <div className="athlete-motion mx-auto flex h-dvh w-full max-w-[430px] flex-col overflow-hidden bg-background min-[431px]:border-x min-[431px]:border-border">
         <div className="pt-safe flex-none" />
         <main className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4">{children}</main>
-        <MockTabBar />
+        <Suspense fallback={<div className="pb-safe-nav h-[62px] flex-none border-t border-border bg-surface" />}>
+          <MockTabBar />
+        </Suspense>
       </div>
     </div>
   );
