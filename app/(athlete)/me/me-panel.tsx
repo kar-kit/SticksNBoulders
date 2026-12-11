@@ -9,6 +9,7 @@ import { SuggestionModeNote } from "@/components/profile/suggestion-mode-note";
 import Link from "next/link";
 import { InviteCodePanel } from "@/components/coach/invite-code";
 import { NotificationSettings } from "@/components/profile/notification-settings";
+import { EmailSettings } from "@/components/profile/email-settings";
 import { ConnectionsLink } from "@/components/profile/connections-link";
 import { ExportLog } from "@/components/export/export-log";
 import { Button } from "@/components/ui/button";
@@ -100,6 +101,11 @@ export function MePanel() {
       {/* F27. Coach side only: nothing notifies an athlete yet, so offering
           them a switch would be a switch that does nothing. */}
       {canCoach(state.prefs, state.coach.isCoach) ? <NotificationSettings userId={state.user.id} /> : null}
+
+      {/* Email, for everyone: the footer of every email points here (#email).
+          The coach-only switches inside it follow the same rule as the push
+          block above. Switches stored server-side, docs/email-notifications.md. */}
+      <EmailSettings email={state.user.email} isCoach={canCoach(state.prefs, state.coach.isCoach)} />
 
       <ExportLog athleteId={state.user.id} athleteName={state.user.name} audience="athlete" />
 

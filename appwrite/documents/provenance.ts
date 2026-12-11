@@ -103,6 +103,11 @@ export function expectedStamp(tableId: string, row: Row): string[] | null {
         // As for access_codes: nobody to stamp for, and any grant on a row is a
         // row written around the helper.
         return POLICIES.early_access_requests();
+      case "email_prefs":
+        return POLICIES.email_prefs({ userId: str(row, "user_id") });
+      case "email_outbox":
+        // Nobody to stamp for, like access_codes: the policy is empty.
+        return POLICIES.email_outbox();
       case "api_tokens":
       case "api_requests":
         return POLICIES[tableId]({ ownerId: str(row, "owner_id") });

@@ -29,7 +29,7 @@ export const DATABASE_ID = "sticksnboulders";
 export const schema: DatabaseSpec = {
   id: DATABASE_ID,
   name: "SticksNBoulders",
-  version: 33,
+  version: 34,
   tables: [
     {
       id: "profiles",
@@ -1094,6 +1094,102 @@ export const schema: DatabaseSpec = {
         // "Which requests have an email that did not go".
         { key: "idx_reply_status", type: "key", columns: ["reply_status"] },
         { key: "idx_notify_status", type: "key", columns: ["notify_status"] },
+      ],
+    },
+
+    // v34 (email notifications). Two tables, appended last and self-contained
+    // like v25 to v32: nothing above changed for them, so applying them
+    // rewrites no existing row. NOT APPLIED. docs/email-notifications.md and
+    // the design in SticksNBoulders HQ Resources, "Email Notifications Design".
+    {
+      id: "email_prefs",
+      name: "Email preferences",
+      purpose:
+        "Which emails a user has switched off: one row per user, the row id IS the user id. A missing row means every switch is on, so there is no backfill and no write at signup; a row exists only once somebody has changed a switch, in Me or through the signed link in an email. Written only server side with the API key (POST/PUT /api/email-prefs and the unsubscribe route), user from the JWT or the signed token; read by its owner alone. The flusher reads it again at send time, so a switch turned off inside a batching window still suppresses the email.",
+      rowSecurity: true,
+      // Server-only, like consents and push_subscriptions: a session that
+      // could write a row here could switch off somebody else's emails, or
+      // switch them back on after they opted out. The owner can read theirs.
+      permissions: [],
+      columns: [
+        { key: "user_id", type: "string", size: 36, required: true },
+        // The master switch. false stops every email below. Optional with a
+        // default of on, because Appwrite forbids defaulting a required column;
+        // the writer sends every switch explicitly, so the default only matters
+        // to a row written around it.
+        { key: "email_on", type: "boolean", required: false, default: true },
+        // Per kind group. Coach side: an athlete joined with the coach's code,
+        // an athlete finished a session, clips are ready to review.
+        { key: "em_access_redeemed", type: "boolean", required: false, default: true },
+        { key: "em_workout_completed", type: "boolean", required: false, default: true },
+        { key: "em_clips_ready", type: "boolean", required: false, default: true },
+        // Athlete side: the coach changed the program, the weekly summary (on
+        // by default, skipped for a week with no finished session, and carrying
+        // no promotion: design G4), a coach comment on a clip.
+        { key: "em_program_updated", type: "boolean", required: false, default: true },
+        { key: "em_weekly_summary", type: "boolean", required: false, default: true },
+        { key: "em_comment", type: "boolean", required: false, default: true },
+        // A reply in a clip thread, either direction. Role is a relationship,
+        // not an account type, so this one switch serves both.
+        { key: "em_thread_reply", type: "boolean", required: false, default: true },
+        { key: "updated_at", type: "datetime", required: true },
+        // Which door the last change came through. "admin" is for a change an
+        // operator makes by hand, such as a DSAR objection handled outside the app.
+        { key: "updated_via", type: "enum", elements: ["settings", "link", "admin"], required: false },
+      ],
+      indexes: [
+        // One row per user. The row id is the user id as well, so this is the
+        // backstop for a row written around the helper, and what DSAR reads.
+        { key: "idx_user_id", type: "unique", columns: ["user_id"] },
+      ],
+    },
+
+    {
+      id: "email_outbox",
+      name: "Email outbox",
+      purpose:
+        "One row per planned email to one recipient: what kind, for whom (a user id, never an address), about which set, session, program or week, when it is due, and where it got to. Producers write a row and nothing else; one flusher on forge resolves the address, re-checks preferences and consent, renders, sends and records the outcome. No address, no name and no comment text is stored here, so an export of it shows only ids and timings. The row id is derived from the batch (kind, subject, recipient, seq), so a replayed event is a conflict, not a second email. Written only server side with the API key; no session reads it. Rows that are over are pruned after 90 days.",
+      rowSecurity: true,
+      // Server-only in every direction, the recipient included: a row a
+      // session could create is an email it could make us send, to anyone.
+      permissions: [],
+      columns: [
+        { key: "kind", type: "enum", elements: ["access_redeemed", "welcome", "program_updated", "workout_completed", "weekly_summary", "clips_ready", "thread"], required: true },
+        // Who it goes to. 36 because that is an Appwrite id. Never an address.
+        { key: "recipient_id", type: "string", size: 36, required: true },
+        // What it is about, by kind: a set, session, program, code hash or the
+        // London Monday of a week. The batch key with kind, recipient and seq.
+        { key: "subject_id", type: "string", size: 36, required: true },
+        // Optional second id, e.g. the week published, or the athlete who
+        // joined, so wording can be chosen without a second lookup.
+        { key: "ref_id", type: "string", size: 36, required: false },
+        // The batch number within (kind, subject, recipient). Starts at 1.
+        { key: "seq", type: "integer", required: true, min: 1, max: 100000 },
+        { key: "status", type: "enum", elements: ["pending", "sending", "sent", "skipped", "failed"], required: true },
+        // Not before this time.
+        { key: "due_at", type: "datetime", required: true },
+        // The window the email covers, in Appwrite's own clock ($createdAt),
+        // so a move to Appwrite Cloud needs no skew margin.
+        { key: "since", type: "datetime", required: false },
+        { key: "cutoff", type: "datetime", required: false },
+        // Send attempts so far. The flusher gives up (failed) at 5.
+        { key: "attempts", type: "integer", required: false, default: 0, min: 0, max: 100 },
+        // Why a row was not sent: opted-out, no-consent, unlinked, empty, late,
+        // capped, not-allowed, no-address, no-content. A short class, never a
+        // provider message, which can quote an address.
+        { key: "skip_reason", type: "string", size: 40, required: false },
+        { key: "claimed_at", type: "datetime", required: false },
+        { key: "sent_at", type: "datetime", required: false },
+        // Resend's message id. Not personal data.
+        { key: "provider_id", type: "string", size: 64, required: false },
+      ],
+      indexes: [
+        // The flusher: "what is pending and due".
+        { key: "idx_status_due", type: "key", columns: ["status", "due_at"] },
+        // Producers: "is a window already open for this batch".
+        { key: "idx_batch", type: "key", columns: ["kind", "subject_id", "recipient_id", "seq"] },
+        // DSAR and the per-recipient daily cap read by recipient.
+        { key: "idx_recipient", type: "key", columns: ["recipient_id"] },
       ],
     },
   ],

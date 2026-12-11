@@ -44,6 +44,9 @@ describe("dry run", () => {
       exercises: { delete: 1, anonymise: 0, retain: 0 },
       coach_athlete_links: { delete: 1, anonymise: 0, retain: 0 },
       push_subscriptions: { delete: 1, anonymise: 0, retain: 0 },
+      // A's switches and the email planned FOR A go; the coach's row about A's session is the coach's.
+      email_prefs: { delete: 1, anonymise: 0, retain: 0 },
+      email_outbox: { delete: 1, anonymise: 0, retain: 0 },
       api_requests: { delete: 1, anonymise: 0, retain: 0 },
       api_tokens: { delete: 1, anonymise: 0, retain: 0 },
       consents: { delete: 0, anonymise: 1, retain: 0 },

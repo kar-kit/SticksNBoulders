@@ -78,6 +78,7 @@ import {
   finishSession,
   markSetReviewed,
   markThreadRead,
+  createEmailOutboxRow,
   normaliseExerciseName,
   OWN_MESSAGE,
   postComment,
@@ -113,6 +114,8 @@ import {
 } from "../appwrite/audit/rules";
 import { adminAccessTables, issueAccessCode } from "../appwrite/documents/access-code-admin";
 import { adminEarlyAccessTables, recordEarlyAccessRequest } from "../appwrite/documents/early-access-admin";
+import { adminEmailPrefsTables, applyEmailPrefsPatch } from "../appwrite/documents/email-prefs-admin";
+import { outboxRowId } from "../lib/email/outbox-id";
 import { POST as circleRoute } from "../app/api/circle/route";
 import { POST as inviteRoute } from "../app/api/invite/route";
 import { POST as linkRoute } from "../app/api/link/route";
@@ -845,6 +848,24 @@ try {
     );
   }
 
+  // v34: A's email switches (the row id is A's id), written the way the route
+  // writes them, and one planned email to A, written the way a producer does.
+  // The audit never sends anything: the outbox row is inert without a flusher.
+  await applyEmailPrefsPatch({ tables: adminEmailPrefsTables(admin), databaseId: D, now: () => new Date() }, A.id, { kinds: { weekly_summary: true } }, "admin");
+  targets.email_prefs = A.id;
+  createdRows.push({ table: "email_prefs", id: A.id });
+  const outboxId = outboxRowId({ kind: "weekly_summary", subjectId: `audit${stamp}`.slice(0, 36), recipientId: A.id, seq: 1 });
+  await createEmailOutboxRow(adminDeps, {
+    rowId: outboxId,
+    kind: "weekly_summary",
+    recipientId: A.id,
+    subjectId: `audit${stamp}`.slice(0, 36),
+    seq: 1,
+    dueAt: new Date(Date.now() + 365 * 86_400_000),
+  });
+  targets.email_outbox = outboxId;
+  createdRows.push({ table: "email_outbox", id: outboxId });
+
   // Order 19: a program for A, written by A's coach through /api/program. One
   // route, one op per row; the route reads program, coach and athlete from
   // the parent row and never from the body.
@@ -1071,6 +1092,10 @@ try {
     // v30: a request a session could write is an address it could make the
     // dashboard email, so no actor's create may land.
     await forged(ruleFor("early_access_requests"), actor, "early_access_requests", `audit-ea${ACTORS.indexOf(actor)}${stamp.slice(-6)}`, { email: `forged-${ACTORS.indexOf(actor)}-${stamp}@example.com`, source: "audit", created_at: now(), consent_version: "audit", consent_text: "Forged." }, readableByEveryone(), `createRow storing a request, ${EVERYONE}`);
+    // v34: a row in A's name is a switch flipped for A, or an email made to
+    // land in A's inbox. No actor may write either, A included (server-only).
+    await forged(ruleFor("email_prefs"), actor, "email_prefs", ID.unique(), { user_id: A.id, email_on: false, updated_at: now() }, readableByEveryone(), `createRow switching A's emails off, ${EVERYONE}`);
+    await forged(ruleFor("email_outbox"), actor, "email_outbox", ID.unique(), { kind: "weekly_summary", recipient_id: A.id, subject_id: `forged${ACTORS.indexOf(actor)}`, seq: 1, status: "pending", due_at: now(), attempts: 0 }, readableByEveryone(), `createRow planning an email to A, ${EVERYONE}`);
     await forged(ruleFor("coach_athlete_links"), actor, "coach_athlete_links", ID.unique(), { coach_id: forgerId(actor), athlete_id: actor === "coach" ? B.id : A.id, status: "active", linked_at: now() }, readableByEveryone(), "createRow granting themselves a coach link");
     // Programming for A, written by anyone but the route. Every table of it.
     const programBase = { coach_id: forgerId(actor), athlete_id: A.id };
@@ -1364,6 +1389,9 @@ try {
       access_codes: { label: tag },
       // v30: the error class is a column any actor could write a different value to.
       early_access_requests: { email_error: `hijacked-${n}` },
+      // v34: the stamp is the one thing a hijacker would rewrite; the outbox's attempt count is what the retry cap reads.
+      email_prefs: { updated_at: new Date(Date.UTC(2030, 0, n)).toISOString() },
+      email_outbox: { attempts: n },
       // F27: re-pointing A's device is how a hijacker would read A's lock screen.
       push_subscriptions: { endpoint: `https://fcm.googleapis.com/fcm/send/hijacked-${n}` },
       // v28: rewriting the version is how a hijacker would make A's acceptance
@@ -1808,6 +1836,8 @@ async function teardown() {
     invite_codes: ["coach_id"],
     access_codes: ["coach_id", "claimed_by"],
     push_subscriptions: ["user_id"],
+    email_prefs: ["user_id"],
+    email_outbox: ["recipient_id"],
     consents: ["user_id"],
     health_holds: ["athlete_id"],
     api_tokens: ["owner_id"],
