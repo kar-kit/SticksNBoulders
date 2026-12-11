@@ -31,6 +31,21 @@ export const TodayIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** The house: Home, the old Today tab. */
+export const HomeIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M3 9.2 10 3l7 6.2V16a1 1 0 0 1-1 1h-3.5v-5h-5v5H4a1 1 0 0 1-1-1z" />
+  </Icon>
+);
+
+/** Clipboard with a tick: the coach's side. */
+export const ClipboardIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <rect x="4" y="3.5" width="12" height="14" rx="1.5" />
+    <path d="M7.5 3.5V2.5h5v1M7 10.5l2 2 4-4.5" />
+  </Icon>
+);
+
 export const LogIcon = (props: IconProps) => (
   <Icon {...props}>
     <path d="M4 7v6M16 7v6M2 8.5v3M18 8.5v3M4 10h12" />
