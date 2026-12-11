@@ -1,4 +1,4 @@
-import { button, defineBlockEmail, firstName, headline, paragraph, prBadges, statTiles, summaryCard, weekChart, type PrBadge, type StatTile, type SummaryRow } from "../kit";
+import { button, defineBlockEmail, firstName, headline, motion, paragraph, prBadges, statTiles, summaryCard, weekChart, type PrBadge, type StatTile, type SummaryRow } from "../kit";
 
 /**
  * Email 4, "Your week": the Sunday 18:00 (Europe/London) summary to an athlete.
@@ -240,6 +240,7 @@ export const weeklySummaryTemplate = defineBlockEmail<WeeklySummaryData>({
     const nextName = d.next ? oneLine(d.next.name, 60) : "";
 
     return [
+      motion({ name: "weekly-summary" }),
       headline(name === "" ? "Your week" : `Your week, ${name}`),
       ...(range ? [paragraph(range, "muted")] : []),
       paragraph(summaryLine(d, prs.length)),

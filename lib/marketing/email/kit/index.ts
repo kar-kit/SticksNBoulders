@@ -7,6 +7,8 @@ export { defineBlockEmail, type BlockEmailSpec } from "./define";
 export { defineEmail, AUDIENCES, type AnyEmailTemplate, type Audience, type Block, type EmailContext, type EmailTemplate, type RenderedEmail, type Sample, type Scheme } from "./types";
 export { renderEmail, controllerLine, MANAGE_NOTIFICATIONS_LIVE, MANAGE_PATH, type LayoutOptions, type LayoutScheme } from "./layout";
 export { APP_IMAGE_CAPTION, appImage } from "./app-images";
+export { BRAND_DIR, BRAND_MARK, BRAND_NAME } from "./brand";
+export { MOTION_BANDS, MOTION_DIR, motionBand } from "./motion";
 export {
   appScreenshot,
   button,
@@ -18,6 +20,7 @@ export {
   headline,
   image,
   linkParagraph,
+  motion,
   paragraph,
   prBadges,
   signoff,

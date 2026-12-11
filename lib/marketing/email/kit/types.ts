@@ -26,6 +26,12 @@ export interface EmailContext {
    * without its picture, and nothing else changes (the plain-text part never carries one).
    */
   appImages?: boolean;
+  /**
+   * Draw the animated header band (`motion`) as a GIF. On unless false. Set it false to drop every
+   * animation: the band is then its first frame as a still PNG (the same picture Outlook for Windows
+   * shows of the GIF), so the design is whole and nothing moves.
+   */
+  animations?: boolean;
 }
 
 /** Colours for one scheme. Every value is a six-digit hex, because email has no custom properties. */

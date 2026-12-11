@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { HOSTILE, MANAGE_CLAIM, TEST_CTX, urlsIn, visibleText } from "../kit/testing";
+import { HOSTILE, MANAGE_CLAIM, TEST_CTX, urlsIn, visibleText, withoutBrandPictures } from "../kit/testing";
 import { athleteRepliedTemplate, type AthleteRepliedData } from "./athlete-replied";
 
 const base = athleteRepliedTemplate.samples[0].data as AthleteRepliedData;
@@ -157,7 +157,7 @@ describe("athlete-replied", () => {
   it("carries no tracking: no pixel, no script, only fonts and the site's own addresses", () => {
     const mail = render(base);
     expect(mail.html).not.toMatch(/<script|width="1"|height="1"|\btrack/i);
-    expect(mail.html.match(/<img\b[^>]*>/gi) ?? []).toHaveLength(0); // no app picture: Joey's review, 2026-12-11
+    expect(withoutBrandPictures(mail.html).match(/<img\b[^>]*>/gi) ?? []).toHaveLength(0); // no app picture: Joey's review, 2026-12-11
     for (const url of urlsIn(mail.html)) expect(url.startsWith(TEST_CTX.assetDir) || url.startsWith(TEST_CTX.appUrl), url).toBe(true);
   });
 
@@ -195,7 +195,7 @@ describe("athlete replied: no app picture", () => {
   it("has no app picture and no example caption, in any sample", () => {
     for (const s of athleteRepliedTemplate.samples) {
       const mail = render(s.data as AthleteRepliedData);
-      expect(mail.html, s.id).not.toMatch(/<img\b/i);
+      expect(withoutBrandPictures(mail.html), s.id).not.toMatch(/<img\b/i);
       expect(mail.html, s.id).not.toContain("/email/app/app-");
       expect(visibleText(mail.html), s.id).not.toContain(CAPTION);
     }

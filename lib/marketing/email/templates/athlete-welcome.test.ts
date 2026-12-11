@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CONTACT_EMAIL } from "../../config";
-import { HOSTILE, MANAGE_CLAIM, TEST_CTX, urlsIn, visibleText } from "../kit/testing";
+import { HOSTILE, MANAGE_CLAIM, TEST_CTX, urlsIn, visibleText, withoutBrandPictures } from "../kit/testing";
 import { athleteWelcomeTemplate as template, type AthleteWelcomeData } from "./athlete-welcome";
 
 const DATA: AthleteWelcomeData = { athleteName: "Sam Example", coachName: "Rae Example", linkStatus: "linked" };
@@ -65,8 +65,8 @@ describe("athlete welcome", () => {
     expect(mail.text.replace(/\s+/g, " ")).toContain("Joey Pang, a sole trader trading as Sticks N Boulders");
   });
 
-  it("loads no picture at all: no app screenshot, no pixel, no background image", () => {
-    expect(mail.html).not.toMatch(/<img\b/i);
+  it("loads no picture but the header logo: no app screenshot, no pixel, no background image", () => {
+    expect(withoutBrandPictures(mail.html)).not.toMatch(/<img\b/i);
     expect(mail.html).not.toContain("/email/app/");
     expect(mail.html).not.toMatch(/background(?:-image)?[:=]/i);
   });
@@ -105,7 +105,7 @@ describe("athlete welcome: no app picture", () => {
   it("has no screenshot and no example caption, with or without a coach", () => {
     for (const data of [DATA, { athleteName: "Sam Example", coachName: null, linkStatus: null } satisfies AthleteWelcomeData]) {
       const html = render(data).html;
-      expect(html).not.toMatch(/<img\b/i);
+      expect(withoutBrandPictures(html)).not.toMatch(/<img\b/i);
       expect(visibleText(html)).not.toContain("Example from the app");
     }
   });

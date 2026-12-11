@@ -1,4 +1,4 @@
-import { button, clip, defineBlockEmail, firstName, headline, paragraph, steps, summaryCard, type Block } from "../kit";
+import { button, clip, defineBlockEmail, firstName, headline, motion, paragraph, steps, summaryCard, type Block } from "../kit";
 
 /**
  * Email 2, "Program updated", to the athlete (docs: Email Notifications Design,
@@ -147,7 +147,7 @@ export const programUpdatedTemplate = defineBlockEmail<ProgramUpdatedData>({
   reason: () => "You are getting this because your coach publishes and updates your program on Sticks N Boulders.",
   blocks: (d, ctx) => {
     const { coach, athlete, week, day } = words(d);
-    const out: Block[] = [];
+    const out: Block[] = [motion({ name: "program-updated" })];
 
     if (d.change === "block-published") out.push(headline("Your new program is live"));
     else if (d.change === "week-published") out.push(headline(week ? `${week} is live` : "A new week is live"));

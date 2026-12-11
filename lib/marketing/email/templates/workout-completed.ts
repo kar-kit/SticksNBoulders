@@ -1,4 +1,4 @@
-import { button, defineBlockEmail, firstName, headline, paragraph, prBadges, statTiles, ukTime, type PrBadge } from "../kit";
+import { button, defineBlockEmail, firstName, headline, motion, paragraph, prBadges, statTiles, ukTime, type PrBadge } from "../kit";
 
 /**
  * Email 3 of the notifications design: "Workout completed", to the coach when
@@ -152,6 +152,7 @@ export const workoutCompletedTemplate = defineBlockEmail<WorkoutCompletedData>({
     const clips = d.clipCount !== null && d.clipCount > 0 ? Math.floor(d.clipCount) : 0;
     const page = ATHLETE_ID.test(d.athleteId) ? `${ctx.appUrl}/coach/athletes/${d.athleteId}` : `${ctx.appUrl}/coach/roster`;
     return [
+      motion({ name: "workout-completed" }),
       headline(`${who} finished a session`),
       paragraph(`Finished ${ukTime(d.finishedAt)}.`, "muted"),
       // Stacked on a phone: three tiles side by side are too narrow for "1 h 18 min" and "9,460 kg" at this size.

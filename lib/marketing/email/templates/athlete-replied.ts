@@ -1,4 +1,4 @@
-import { button, clipCard, commentBubbles, defineBlockEmail, firstName, headline, paragraph, ukDate } from "../kit";
+import { button, clipCard, commentBubbles, defineBlockEmail, firstName, headline, motion, paragraph, ukDate } from "../kit";
 
 /**
  * An athlete replied on a clip thread (design A1 row 7a), to their coach.
@@ -114,6 +114,7 @@ export const athleteRepliedTemplate = defineBlockEmail<AthleteRepliedData>({
     const name = firstName(d.athleteName, "");
     const href = `${ctx.appUrl}/coach/replies/${encodeURIComponent(d.setId).replace(/'/g, "%27")}`;
     return [
+      motion({ name: "athlete-replied" }),
       headline(`${noun(d)} from ${name || "your athlete"}`),
       paragraph(`${name || "Your athlete"} replied on a clip.`),
       clipCard({ title: d.exercise, meta: `${d.setLabel}, ${ukDate(d.sessionDate)}`, href }),

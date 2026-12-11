@@ -79,3 +79,9 @@ export function safeAssetPath(value: string): string {
 export function escapeLines(value: string): string {
   return escapeHtml(value.replace(/\r\n?/g, "\n")).replace(/\n/g, "<br>");
 }
+
+/** A file name from a generated manifest: letters, digits, dot, hyphen, underscore and the "@" of "@2x". Never a path. */
+export function safeFileName(file: string): string {
+  if (!/^[A-Za-z0-9._@-]+$/.test(file) || file.startsWith(".")) throw new Error(`email kit: "${file}" is not a safe picture file name`);
+  return file;
+}

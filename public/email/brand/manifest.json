@@ -1,0 +1,32 @@
+{
+  "generatedBy": "scripts/email-assets/build-brand.mts",
+  "note": "The Sticks N Boulders mark, resized from the repo's own logo file. The background is transparent, so one file serves the light and the dark design. Nothing here is redrawn.",
+  "assets": [
+    {
+      "name": "snb-mark",
+      "file": "snb-mark.png",
+      "density": 1,
+      "bytes": 2176,
+      "budgetBytes": 20480,
+      "width": 38,
+      "height": 36,
+      "displayWidth": 38,
+      "displayHeight": 36,
+      "alt": "Sticks N Boulders",
+      "source": "public/mark-transparent.png (the mark the marketing site header uses), resized, transparent background"
+    },
+    {
+      "name": "snb-mark",
+      "file": "snb-mark@2x.png",
+      "density": 2,
+      "bytes": 3964,
+      "budgetBytes": 20480,
+      "width": 76,
+      "height": 72,
+      "displayWidth": 38,
+      "displayHeight": 36,
+      "alt": "Sticks N Boulders",
+      "source": "public/mark-transparent.png (the mark the marketing site header uses), resized, transparent background"
+    }
+  ]
+}

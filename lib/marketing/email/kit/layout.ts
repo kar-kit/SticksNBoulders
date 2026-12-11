@@ -3,12 +3,13 @@ import { escapeHtml, plain } from "../escape";
 import { FONT_FILES, MONO, SANS } from "../tokens";
 import { wrap } from "../text";
 import { blocksText } from "./blocks";
+import { BRAND_DIR, BRAND_MARK, BRAND_NAME } from "./brand";
 import { safeUrl, subjectLine } from "./format";
-import { ACCENT_FILL, CLASS, DARK, LIGHT, darkStyles } from "./theme";
+import { CLASS, DARK, LIGHT, darkStyles } from "./theme";
 import type { Block, EmailContext, RenderedEmail } from "./types";
 
 /**
- * The shell every kit email sits in: preheader, a wordmark header, the
+ * The shell every kit email sits in: preheader, a logo header (the app's own mark, linked to the site, with the name beside it), the
  * template's blocks, and a footer with the reason the person is getting it and
  * the controller's details. A manage-notifications line sits between them once
  * a preferences page exists (MANAGE_NOTIFICATIONS_LIVE, below). Today it does not.
@@ -125,6 +126,16 @@ export function renderEmail(options: LayoutOptions): RenderedEmail {
     .filter((s) => s !== "")
     .join("\n");
 
+  // The header: the app's own mark, top left, linked to the site root (same address for everyone), then
+  // the name as live text. The mark's alt says the name, so the text beside it is hidden from screen readers.
+  const home = safeUrl(`${ctx.appUrl}/`);
+  const logoSrc = `${dir}/${BRAND_DIR}/${BRAND_MARK.file}`;
+  const logoSrc2x = `${dir}/${BRAND_DIR}/${BRAND_MARK.file2x}`;
+  const logoHeader = `<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
+<td valign="middle" width="${BRAND_MARK.width}" style="width:${BRAND_MARK.width}px;"><a href="${escapeHtml(home)}" style="text-decoration:none;"><img src="${logoSrc}" srcset="${logoSrc} 1x, ${logoSrc2x} 2x" width="${BRAND_MARK.width}" height="${BRAND_MARK.height}" alt="${escapeHtml(BRAND_MARK.alt)}" style="display:block;width:${BRAND_MARK.width}px;height:${BRAND_MARK.height}px;border:0;outline:none;text-decoration:none;font-family:${MONO};font-size:12px;line-height:16px;color:${p.text};"></a></td>
+<td valign="middle" class="${CLASS.text}" aria-hidden="true" style="padding-left:12px;font-family:${MONO};font-size:12px;line-height:16px;letter-spacing:0.14em;text-transform:uppercase;color:${p.text};">${escapeHtml(BRAND_NAME)}</td>
+</tr></table>`;
+
   const html = `<!doctype html>
 <html lang="en-GB" xmlns="http://www.w3.org/1999/xhtml" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
 <head>
@@ -161,11 +172,8 @@ ${fonts}
 <tr><td align="center" class="${CLASS.page}" style="padding:24px 12px;background-color:${p.page};" bgcolor="${p.page}">
 <!--[if mso]><table role="presentation" width="600" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="${CLASS.bg} ${CLASS.border}" bgcolor="${p.bg}" style="width:100%;max-width:600px;background-color:${p.bg};border:1px solid ${p.border};border-radius:8px;">
-<tr><td class="px ${CLASS.bg}" style="padding:28px 36px 0 36px;background-color:${p.bg};" bgcolor="${p.bg}">
-<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-<td width="10" height="10" bgcolor="${ACCENT_FILL}" style="width:10px;height:10px;background-color:${ACCENT_FILL};font-size:1px;line-height:1px;mso-line-height-rule:exactly;">&nbsp;</td>
-<td class="${CLASS.text}" style="padding-left:10px;font-family:${MONO};font-size:12px;line-height:16px;letter-spacing:0.14em;text-transform:uppercase;color:${p.text};">Sticks N Boulders</td>
-</tr></table>
+<tr><td class="px ${CLASS.bg}" style="padding:24px 36px 0 36px;background-color:${p.bg};" bgcolor="${p.bg}">
+${logoHeader}
 </td></tr>
 ${body}
 <tr><td class="px ${CLASS.bg}" style="padding:32px 36px 32px 36px;background-color:${p.bg};" bgcolor="${p.bg}">
@@ -188,7 +196,7 @@ ${footer}
     ...(showManage ? [`Manage notifications: ${manageHref}`] : []),
     identity,
   ].join("\n");
-  const text = wrap(plain(`${blocksText(options.blocks)}\n\n${footerText}\n`).replace(/\r\n?/g, "\n"));
+  const text = wrap(plain(`${BRAND_NAME}\n\n${blocksText(options.blocks)}\n\n${footerText}\n`).replace(/\r\n?/g, "\n"));
 
   return { subject, html, text };
 }

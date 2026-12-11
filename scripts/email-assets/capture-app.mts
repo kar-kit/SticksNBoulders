@@ -38,6 +38,7 @@ import { POLICIES } from "../../appwrite/documents/policy";
 import { installFakeAppwrite } from "../marketing-shots/fake-appwrite.mjs";
 import { ATHLETE_BY_KEY, COACH, at, athleteUser, buildAthleteDb, buildDb, coachUser } from "../marketing-shots/fixtures.mjs";
 import { ANIMATION_BUDGET_BYTES, EMAIL_ASSET_META, IMAGE_BUDGET_BYTES, buildManifest } from "./app-assets";
+import { loadedSide } from "./barbell";
 
 const root = path.resolve(import.meta.dirname, "..", "..");
 const outDir = path.join(root, "public/email/app");
@@ -127,9 +128,23 @@ function withThreads(db: Db): Db {
 const frameSvg = (w: number, h: number) => {
   const cx = w / 2;
   const barY = h * 0.42;
-  const plate = (x: number, i: number) => `<rect x="${x}" y="${barY - h * (0.2 - i * 0.03)}" width="${w * 0.03}" height="${h * (0.4 - i * 0.06)}" rx="${w * 0.006}" fill="${i === 0 ? "#3b3f47" : "#454a53"}"/>`;
-  const side = (dir: 1 | -1) =>
-    [0, 1, 2].map((i) => plate(cx + dir * (w * 0.3 + i * w * 0.036) - (dir === 1 ? 0 : w * 0.03), i)).join("");
+  // The load comes from barbell.ts: the largest plate inside, against the shoulder, stepping down going out,
+  // the collar outside the stack. Same plate sizes as before (0.4h, 0.34h, 0.28h tall, 0.03w wide).
+  const side = (dir: 1 | -1) => {
+    const load = loadedSide({
+      shoulder: cx + dir * w * 0.3,
+      dir,
+      cy: barY,
+      plateWidth: w * 0.03,
+      maxHeight: h * 0.4,
+      steps: [{ w: 1, h: 1 }, { w: 1, h: 0.85 }, { w: 1, h: 0.7 }],
+      gap: w * 0.006,
+      collarWidth: w * 0.012,
+      collarHeight: h * 0.04,
+    });
+    const plates = load.plates.map((r) => `<rect x="${r.x}" y="${r.y}" width="${r.width}" height="${r.height}" rx="${w * 0.006}" fill="${r.index === 0 ? "#3b3f47" : "#454a53"}"/>`).join("");
+    return `${plates}<rect x="${load.collar.x}" y="${load.collar.y}" width="${load.collar.width}" height="${load.collar.height}" fill="#bc8c5e"/>`;
+  };
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}">
     <defs>
       <radialGradient id="g" cx="50%" cy="40%" r="80%"><stop offset="0" stop-color="#555c66"/><stop offset="0.55" stop-color="#2d3138"/><stop offset="1" stop-color="#16181c"/></radialGradient>
@@ -140,8 +155,6 @@ const frameSvg = (w: number, h: number) => {
     <rect x="${cx + w * 0.34}" y="${barY - h * 0.28}" width="${w * 0.02}" height="${h * 0.7}" fill="#262a30"/>
     ${side(1)}${side(-1)}
     <rect x="${cx - w * 0.44}" y="${barY - h * 0.006}" width="${w * 0.88}" height="${h * 0.012}" rx="2" fill="#b5b9c0"/>
-    <rect x="${cx + w * 0.265}" y="${barY - h * 0.02}" width="${w * 0.012}" height="${h * 0.04}" fill="#bc8c5e"/>
-    <rect x="${cx - w * 0.277}" y="${barY - h * 0.02}" width="${w * 0.012}" height="${h * 0.04}" fill="#bc8c5e"/>
   </svg>`;
 };
 
