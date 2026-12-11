@@ -75,8 +75,17 @@ export const viewport = publicViewport;
  * held (design B2, email 7a); the sender re-checks at send time. The outbox holds ids and timings, no address, name
  * or text, and is pruned after 90 days (design D0, proposal: confirm the prune ships with the flusher). PRIVACY_VERSION
  * moved to 2026-12-12 because 2026-12-11 is already live on prod (cb0d3ec): one string cannot name two texts.
- * HEALTH_CONSENT_VERSION did not move (components/consent/copy.ts is unchanged): Mackey to decide whether
- * emailing an athlete's replies to the coach needs the health agreement itself to say so.
+ * HEALTH_CONSENT_VERSION did not move in that change; Mackey (email wiring review F1) then decided the health
+ * agreement itself must say so, and it moved to 2026-12-12 with the consent copy (branch consent-copy-email).
+ *
+ * 2026-12-11 (same branch, Wendy's fact-check and Mackey F5/F6, Joey's go): the Emails we send you section now
+ * matches the code: clips are one email per 10-minute batch, thread emails batch for 15 minutes from the first item,
+ * workout completed lists duration, first session and PR exercise names and says the link holds the athlete's id,
+ * the weekly says "of N planned", retention counts from the due time, unsubscribe is a mail-app button plus an in-app
+ * link, Reply-To is a Gmail mailbox, and the Resend gaps are replaced by Resend's own statements (research read
+ * 2026-12-11, worded as "Resend states"). Only the sending region is still a Gap. The numbers on this page are pinned
+ * to the code constants by app/privacy-email-claims.test.tsx. The "Last updated" date is LEGAL_UPDATED_ISO in
+ * lib/marketing/config.ts (11 December), no longer derived from the version strings.
  *
  * [SME to confirm] the health wording as a whole: that explicit consent is the
  * right basis for bodyweight, notes and video; that holding withdrawn data for
@@ -299,22 +308,26 @@ const SECTIONS: LegalSection[] = [
           </LI>
           <LI>
             <Strong>Workout completed.</Strong> To a coach, when a linked athlete finishes a session: the athlete&apos;s first
-            name, the number of sets, the total weight lifted and any personal records. If the athlete has agreed to share
-            health information, it also says how many clips they recorded.
+            name, how long the session lasted, the number of sets, the total weight lifted, whether it was the
+            athlete&apos;s first session, and the names of the exercises with a new personal record. The link in the email to
+            the athlete&apos;s page contains the athlete&apos;s account id. If the athlete has agreed to share health
+            information, it also says how many clips they recorded.
           </LI>
           <LI>
             <Strong>Weekly summary.</Strong> To an athlete on Sunday evening, for each week in which they finished a session:
-            their sessions, total weight lifted and personal records. A week with no finished session gets none.
+            their sessions (with &ldquo;of N planned&rdquo;, the number of published program days that week, when we know it),
+            total weight lifted and personal records. A week with no finished session gets none.
           </LI>
           <LI>
             <Strong>Clips ready.</Strong> To a coach, when a linked athlete has added clips to a workout, as one email per
-            workout naming the exercises. That a clip exists is itself health information, so this email is sent only if the
+            batch of clips, naming the exercises. A batch is the 10 minutes after the first clip; a clip added after that
+            starts the next batch, so one workout can produce more than one email. That a clip exists is itself health information, so this email is sent only if the
             athlete has agreed to share it.
           </LI>
           <LI>
             <Strong>A comment on a clip, and replies in its thread.</Strong> When a coach comments on an athlete&apos;s clip,
             the athlete gets an email. When either of them replies in that thread, the other gets one. Comments and replies
-            sent within 15 minutes of each other go in one email.
+            are gathered for 15 minutes after the first one and go in one email; the next one after that starts a new batch.
           </LI>
         </UL>
         <P>
@@ -323,9 +336,9 @@ const SECTIONS: LegalSection[] = [
           carry the text; they carry the other person&apos;s first name and a count. Because the text goes in the email, it
           also goes to Resend, and it can be health information if you or your coach write it. A coach&apos;s comment to an
           athlete is the coach&apos;s own words and is emailed whether or not the athlete has agreed to share health
-          information. An athlete&apos;s reply to their coach is emailed only while the athlete has agreed to share health
-          information, and we check that again at the moment of sending, so taking the agreement back stops an email that has
-          not gone yet. If you have not agreed, your replies are not emailed to your coach at all. No email carries your
+          information. An athlete&apos;s reply to their coach is emailed only while you have agreed to share health data, and we
+          check that again at the moment of sending, so taking the agreement back stops an email that has not gone yet.
+          If you have not agreed, your replies are not emailed to your coach at all. No email carries your
           bodyweight or your notes.
         </P>
         <P>
@@ -334,11 +347,13 @@ const SECTIONS: LegalSection[] = [
         </P>
         <P>
           <Strong>Who it comes from.</Strong> The sender is messages@sticksnboulders.co.uk. If you reply to an email, your
-          reply goes to {mail}, not to your coach or your athlete, and we never put one person&apos;s email address in a
-          message to the other. To write to them, use the app.
+          reply goes to {mail}, a Gmail mailbox hosted by Google, not to your coach or your athlete. A reply can contain
+          anything the person writes, and replies to that address are handled as support email. We never put one
+          person&apos;s email address in a message to the other. To write to them, use the app.
         </P>
         <P>
-          <Strong>Turning them off.</Strong> Every email has an unsubscribe link. On Me, under Email, you can switch each
+          <Strong>Turning them off.</Strong> Every notification email carries an unsubscribe button in your mail app (one
+          click) and a link to manage email notifications in the app. On Me, under Email, you can switch each
           kind off, or all of them. Every kind is on by default, the weekly summary included. We do not send a kind you have
           switched off, and we check your switches again at the moment we send, so a switch also stops an email that is
           still waiting. The welcome email has no switch, because it is sent once, before you can reach the settings.
@@ -373,10 +388,15 @@ const SECTIONS: LegalSection[] = [
             described above, and the notification emails under Emails we send you. For each email, your email address, your
             name as it appears in the email, its subject and its full text go to Resend so it can deliver it. For the
             comment and reply emails that text includes the comment or reply itself, which can be health information. Resend
-            keeps its own record of what it sent, for its own stated period. We also email ourselves a copy of
+            states that it keeps the content and logs of what it sent for 30 days. We also email ourselves a copy of
             each request (the address, how many athletes you coach, the form and the time) so we know someone asked; Resend
             delivers that copy too, and it sits in our mailbox, hosted by Google (Gmail).{" "}
-            <Gap>where Resend processes this data, the route that protects it when it leaves the UK, and how long Resend keeps its record of sends</Gap>
+            Resend stores its account data in the United States, whatever sending region is chosen. Resend states that it is
+            certified under the EU-US Data Privacy Framework, including the UK Extension, and that its data processing
+            agreement incorporates standard contractual clauses with the UK Addendum; we have not checked those statements
+            ourselves. We cannot recall an email once it is sent, and Resend has no setting to delete one sent email: the only
+            way to have specific sent emails removed early is to ask Resend support to delete them.{" "}
+            <Gap>which sending region we chose for messages@sticksnboulders.co.uk</Gap>
           </LI>
           <LI>
             {/* docs/push-notifications.md: coaches only; name, up to 140 characters of a reply, or the dates of days marked as not training (never the note). */}
@@ -390,7 +410,7 @@ const SECTIONS: LegalSection[] = [
         </UL>
         <P>
           Several of these are US companies, so some of your personal data is processed in the US or can be reached from
-          there. We are confirming the legal safeguard for each provider and will name it here before this policy is final.
+          there. For Resend, the safeguards it states are set out above. We are confirming the legal safeguard for the others and will name it here before this policy is final.
         </P>
       </>
     ),
@@ -404,7 +424,7 @@ const SECTIONS: LegalSection[] = [
           <LI>
             <Strong>Waiting-list requests</Strong> until founding places have opened and you have been invited, or for 12
             months if you are not, or until you ask us to delete the request. When you ask, we delete the request and our
-            mailbox copy of it. Resend keeps its own record of the emails it sent, for its own stated period. Backups of the
+            mailbox copy of it. Resend states that it keeps its record of the emails it sent for 30 days. Backups of the
             request age out on the fixed schedule in the Backups paragraph below.{" "}
             <Gap>deletion on request is by hand; automatic deletion after 12 months ships after the alpha, and until then nothing is deleted automatically</Gap>
           </LI>
@@ -418,11 +438,12 @@ const SECTIONS: LegalSection[] = [
             <Gap>automatic clip deletion ships after the alpha; until then clips are kept</Gap>
           </LI>
           <LI>
-            {/* Design D0 (proposal, Inference): the flusher deletes sent, skipped and failed outbox rows older than 90 days. */}
+            {/* lib/email/outbox.ts RETENTION_MS (90 days): the live flusher deletes sent, skipped and failed outbox rows whose
+                due_at is older than that (appwrite/documents/email-outbox-admin.ts listExpired). Dry runs delete nothing. */}
             <Strong>Email records and switches.</Strong> The record of each email we plan to send you (its kind, your account id
-            and the times, with no address, name or text) is deleted 90 days after the email is sent, skipped or fails. Your
-            switches stay while you have an account. Resend keeps its own record of each email, including its text, for its
-            own stated period. We do not send an email of a kind you have switched off.
+            and the times, with no address, name or text) is deleted 90 days after the time the email was due to be sent, once it has
+            been sent, skipped or has failed. Your switches stay while you have an account. Resend states that it keeps each email,
+            including its text, and its logs for 30 days. We do not send an email of a kind you have switched off.
           </LI>
           <LI>
             <Strong>Audit logs</Strong> in our database for about two weeks. Vercel and Cloudflare keep their own logs under

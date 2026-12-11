@@ -588,14 +588,13 @@ and what is left open:
   with no finished session.
 - **The 90-day outbox prune.** Covered by the page's retention line; this PR ships
   the prune it describes.
-- **Decided by Mackey (F1, 2026-12-11, wiring review):** yes, the health agreement's own
-  wording (`HEALTH_COPY`, and `PRIVACY_COPY.healthHint`) must say that clip and reply
-  emails carry this to the coach through the email provider and that an email already
-  sent cannot be taken back. That bumps `HEALTH_CONSENT_VERSION`, re-asks every grant,
-  and the identical string must go into the Functions variables and `/etc/snb/email.env`
-  in the same window (a mismatch reads every grant as `held: null`, so the gated emails
-  defer and then drop: safe, but silent). **Not done in this PR** (copy and version files
-  are Joey's). Until it is, keep the allowlist to Joey-owned accounts.
+- **Decided by Mackey (email-wiring review F1, Blocker) and done in branch
+  `consent-copy-email`:** the health agreement's own wording (`HEALTH_COPY`,
+  `PRIVACY_COPY.healthHint`) now says that clip and reply notifications carry the data
+  to the coach by email through the email provider, and that a sent email cannot be
+  taken back. `HEALTH_CONSENT_VERSION` is 2026-12-12, which re-asks every grant. Set
+  the same string in the Functions variables and in `/etc/snb/email.env` in the same
+  window as the app deploy (`docs/health-consent-gate.md`, "Wording bumps").
 
 ## Producers and the weekly summary (route producers PR)
 
