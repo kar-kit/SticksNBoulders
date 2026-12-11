@@ -1,4 +1,4 @@
-import { button, clipCard, defineBlockEmail, firstName, headline, paragraph, summaryCard, ukDate } from "../kit";
+import { appScreenshot, button, clipCard, defineBlockEmail, firstName, headline, paragraph, summaryCard, ukDate } from "../kit";
 import { coachClipPath, COACH_REVIEW_PATH } from "@/lib/push/links";
 
 /**
@@ -14,6 +14,8 @@ import { coachClipPath, COACH_REVIEW_PATH } from "@/lib/push/links";
  * Both are the same address for every coach of that athlete and carry stable ids, no
  * token. The batch lists at most five clips, then "and N more".
  *
+ * Pictures (docs/email-media.md), one large one an email: a single clip shows the poster card;
+ * several show the Review inbox animation, captioned as an example, instead of the card.
  * The poster is the same generic drawing for every email (public/email/app,
  * from the media set). A real frame would need a per-clip, per-recipient image
  * address, which the kit's no-tracking rule forbids and which would put gated
@@ -57,7 +59,7 @@ export const clipsReadyTemplate = defineBlockEmail<ClipsReadyData>({
   title: "Clips ready to review",
   audience: "coach",
   sentTo: "A coach, once per finished workout with clips, only while the athlete's consent is held.",
-  note: "Batched: up to five clips listed, the rest as 'and N more'. One clip links to that clip, several to the review queue. A generic poster, never a real frame. No session name. There is no withheld version: without consent nothing is sent.",
+  note: "Batched: up to five clips listed, the rest as 'and N more'. One clip links to that clip, several to the review queue. One clip shows the generic poster card, several show the Review inbox animation (a picture of the app with invented data, captioned as an example). Never a real frame. No session name. There is no withheld version: without consent nothing is sent.",
   samples: [
     {
       id: "one-clip",
@@ -116,15 +118,20 @@ export const clipsReadyTemplate = defineBlockEmail<ClipsReadyData>({
     const total = Math.floor(Math.max(d.clipCount, shown.length));
     if (shown.length === 0 || total < 1) throw new Error("email clips-ready: a batch has at least one clip");
     const more = total - shown.length;
-    const [first, ...rest] = shown;
+    const [first] = shown;
     // Design D2: a single clip opens that clip; several open the review queue.
     const single = total === 1 && ID.test(d.athleteId) && ID.test(first.setId);
     const href = `${ctx.appUrl}${single ? coachClipPath(d.athleteId, first.setId) : COACH_REVIEW_PATH}`;
     return [
       headline(total === 1 ? `${who} sent a clip from their session` : `${who} sent ${total} clips from their session`),
       paragraph(`Session finished ${ukDate(d.finishedAt)}.`, "muted"),
-      clipCard({ title: first.exercise, meta: first.setLabel, href, poster: POSTER }),
-      ...(rest.length > 0 ? [summaryCard(rest.map((c) => ({ label: c.exercise, value: c.setLabel })))] : []),
+      // One large picture an email. One clip: its poster card, which opens that clip. Several: the Review inbox
+      // animation (the queue the button opens), and every shown clip in the list. The animation's first frame is the
+      // whole queue, so Outlook for Windows, which shows only a first frame, still has a complete picture.
+      ...(total === 1
+        ? [clipCard({ title: first.exercise, meta: first.setLabel, href, poster: ctx.appImages === false ? undefined : POSTER })]
+        : [appScreenshot({ name: "app-clips-ready", href })]),
+      ...(total === 1 ? [] : [summaryCard(shown.map((c) => ({ label: c.exercise, value: c.setLabel })))]),
       ...(more > 0 ? [paragraph(`and ${more} more`, "muted")] : []),
       button({ label: total === 1 ? "Review clip" : "Review clips", href }),
     ];

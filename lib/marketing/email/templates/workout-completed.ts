@@ -1,4 +1,4 @@
-import { button, defineBlockEmail, firstName, headline, paragraph, prBadges, statTiles, ukTime, type PrBadge } from "../kit";
+import { appScreenshot, button, defineBlockEmail, firstName, headline, paragraph, prBadges, statTiles, ukTime, type PrBadge } from "../kit";
 
 /**
  * Email 3 of the notifications design: "Workout completed", to the coach when
@@ -11,6 +11,10 @@ import { button, defineBlockEmail, firstName, headline, paragraph, prBadges, sta
  * is a number or one of three PR kinds. That is the guarantee
  * behind the design's rule B2: a persistent copy in a mailbox or a mail log
  * never holds gated words.
+ *
+ * One real-app picture (docs/email-media.md), only when the email lists records: the PR card from the
+ * athlete's finish screen, under the record list, captioned as an example (invented figures) and optional
+ * (`ctx.appImages`). None for an ordinary or first session, where a record card would contradict the email.
  *
  * `clipCount` is the consent gate made visible. A clip's existence is gated
  * health data, so `null` (consent withheld or unknown) renders no clip line
@@ -162,7 +166,7 @@ export const workoutCompletedTemplate = defineBlockEmail<WorkoutCompletedData>({
         { stack: true },
       ),
       ...(d.firstSession ? [paragraph("This is their first session in the app.")] : []),
-      ...(prs.length > 0 ? [paragraph(`${prs.length} new personal ${plural(prs.length, "record", "records")} in this session.`), prBadges(prs)] : []),
+      ...(prs.length > 0 ? [paragraph(`${prs.length} new personal ${plural(prs.length, "record", "records")} in this session.`), prBadges(prs), appScreenshot({ name: "app-pr-celebration", href: page })] : []),
       ...(clips > 0 ? [paragraph(`${who} attached ${clips} ${plural(clips, "clip", "clips")} to this session.`)] : []),
       button({ label: "Open athlete page", href: page }),
     ];

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HOSTILE, TEST_CTX, urlsIn } from "../kit/testing";
+import { HOSTILE, TEST_CTX, urlsIn, visibleText } from "../kit/testing";
 import { MAX_CLIPS, clipsReadyTemplate, type ClipsReadyData } from "./clips-ready";
 
 const sample = (id: string) => clipsReadyTemplate.samples.find((s) => s.id === id)!.data as ClipsReadyData;
@@ -74,16 +74,56 @@ describe("clips ready to review", () => {
     }
   });
 
-  it("uses one clip card, one poster and one button per email, whatever the count", () => {
-    for (const d of [ONE, FOUR, OVERFLOW]) {
+  const CAPTION = "Example from the app, with invented data.";
+  const appImgs = (html: string) => (html.match(/<img\b[^>]*>/gi) ?? []).filter((t) => t.includes("/email/app/"));
+
+  it("uses one large picture and one button per email, whatever the count: the poster card for one clip, the animation for several", () => {
+    const one = render(ONE).html;
+    expect(one.match(/app-clip-poster\.png/g)).toHaveLength(2); // `background` attribute and the style's url()
+    expect(appImgs(one)).toHaveLength(0);
+    expect(one).not.toContain(CAPTION);
+    for (const d of [FOUR, OVERFLOW]) {
       const { html } = render(d);
-      expect(html.match(/app-clip-poster\.png/g)).toHaveLength(2); // `background` attribute and the style's url()
+      expect(html).not.toContain("app-clip-poster.png");
+      const imgs = appImgs(html);
+      expect(imgs).toHaveLength(1);
+      expect(imgs[0]).toContain('src="https://www.sticksnboulders.co.uk/email/app/app-clips-ready.gif"');
+      expect(imgs[0]).toContain('alt="The Review inbox: the coach types a short comment on a waiting clip, sends it and the next clip comes up."');
+      expect(imgs[0]).toContain('width="600" height="410"');
+      expect(imgs[0]).not.toContain("srcset");
+      expect(visibleText(html)).toContain(CAPTION);
       expect(html.match(/Review clips?\b/g)?.length).toBeGreaterThanOrEqual(1);
     }
   });
 
+  it("lists every shown clip when several are sent, so the first is not lost with the card", () => {
+    expect(render(FOUR).text).toContain("Bench press: Set 2, 100 kg x 5");
+    expect(render(OVERFLOW).text).toContain("Back squat: Set 1, 140 kg x 5");
+    expect(render(ONE).text).toContain("Back squat\nSet 3, 180 kg x 1");
+  });
+
+  it("makes the animation a link to the review queue, like the button, with no token", () => {
+    const html = render(FOUR).html;
+    const links = urlsIn(html).filter((u) => u === REVIEW);
+    expect(links.length).toBeGreaterThanOrEqual(2);
+    for (const u of urlsIn(html)) expect(u).not.toMatch(/[?#]/);
+  });
+
+  it("is whole without any picture: the plain text is unchanged and the page carries no app picture", () => {
+    for (const d of [ONE, FOUR, OVERFLOW]) {
+      const full = render(d);
+      const bare = clipsReadyTemplate.render(d, { ...TEST_CTX, appImages: false });
+      expect(appImgs(bare.html)).toHaveLength(0);
+      expect(bare.html).not.toContain("/email/app/app-"); // not the poster either
+      expect(bare.text).toBe(full.text);
+      expect(full.text).not.toContain(CAPTION);
+    }
+    // One clip keeps its card without the poster: the plain tile and the play badge.
+    expect(clipsReadyTemplate.render(ONE, { ...TEST_CTX, appImages: false }).html).toContain("&#9658;");
+  });
+
   it("uses the generic poster from the shared asset directory, the same address for everyone", () => {
-    const urls = urlsIn(render(FOUR).html).filter((u) => u.includes("poster"));
+    const urls = urlsIn(render(ONE).html).filter((u) => u.includes("poster"));
     expect(urls.length).toBeGreaterThan(0);
     for (const u of urls) expect(u).toBe("https://www.sticksnboulders.co.uk/email/app/app-clip-poster.png");
   });
