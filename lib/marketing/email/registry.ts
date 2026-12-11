@@ -4,6 +4,7 @@ import { autoReplyTemplate } from "./templates/auto-reply";
 import { coachAthleteJoinedTemplate } from "./templates/coach-athlete-joined";
 import { kitGalleryTemplate } from "./templates/kit-gallery";
 import { notificationTemplate } from "./templates/notification";
+import { programUpdatedTemplate } from "./templates/program-updated";
 
 /**
  * Every email template, in one list. The dashboard preview, the offline render
@@ -22,6 +23,7 @@ export const EMAIL_TEMPLATES: readonly AnyEmailTemplate[] = [
   coachAthleteJoinedTemplate,
   kitGalleryTemplate,
   notificationTemplate,
+  programUpdatedTemplate,
 ];
 
 export function findTemplate(id: string): AnyEmailTemplate | undefined {
