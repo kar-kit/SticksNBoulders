@@ -109,6 +109,16 @@ describe("failure alerts", () => {
     }
   });
 
+  it("the flush unit has a state directory for the once-a-day budget line, and never names the notifier's token file", () => {
+    expect(directives(service)).toContain("StateDirectory=snb-email");
+    expect(directives(service)).toContain("User=websprint-server");
+    for (const line of directives(service)) {
+      expect(line, line).not.toMatch(/TG_BOT_TOKEN|TG_CHAT_ID|EnvironmentFile=.*telegram/);
+    }
+    // The line is sent by the flusher through the same notifier, so the unit that runs it must keep its sandbox.
+    expect(directives(service)).toContain("NoNewPrivileges=true");
+  });
+
   it("the alert says it is not installed by the repo", () => {
     expect(alert).toMatch(/NOT installed by the repo/);
   });

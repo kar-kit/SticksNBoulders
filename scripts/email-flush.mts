@@ -21,9 +21,40 @@ import { consentHeld, restPort } from "../appwrite/documents/health-gate-fn";
 import { restTables } from "../appwrite/documents/rest-tables";
 import { createContentPort } from "../lib/email/content/port";
 import { createResendMailer } from "../lib/marketing/email/send";
-import { runEmailFlush, type RealPorts } from "./email-flush-core";
+import { execFile } from "node:child_process";
+import { mkdir, rm, stat, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { runEmailFlush, type BudgetNotice, type RealPorts } from "./email-flush-core";
 
 dedupeSdkWarnings();
+
+/**
+ * The once-a-day budget line: one Telegram message through the forge notifier the backup and unit alerts already use. The script is
+ * run by PATH and given the message as its one argument; it sources its own telegram.env, which this file never opens. The per-date
+ * marker lives in the unit's StateDirectory (systemd sets STATE_DIRECTORY); with none, there is nothing to throttle with, so no notice.
+ */
+const TG_NOTIFY = process.env.SNB_TG_NOTIFY || "/home/websprint-server/personal/snb-ops/tg-notify.sh";
+const MARKER = /^budget-notice-\d{4}-\d{2}-\d{2}$/;
+const budgetNotice = (): BudgetNotice | null => {
+  const dir = process.env.STATE_DIRECTORY?.split(":")[0];
+  if (!dir) return null;
+  const path = (name: string) => {
+    if (!MARKER.test(name)) throw new Error("budget notice: bad marker name");
+    return join(dir, name);
+  };
+  return {
+    notify: (message) =>
+      new Promise<void>((resolve, reject) => {
+        execFile(TG_NOTIFY, [message], { timeout: 30_000 }, (error) => (error ? reject(error) : resolve()));
+      }),
+    has: async (name) => stat(path(name)).then(() => true, () => false),
+    mark: async (name) => {
+      await mkdir(dir, { recursive: true });
+      await writeFile(path(name), "", { flag: "w" });
+    },
+    unmark: async (name) => void (await rm(path(name), { force: true })),
+  };
+};
 
 const real = async (): Promise<RealPorts> => {
   const config = serverAppwriteConfig();
@@ -42,6 +73,7 @@ const real = async (): Promise<RealPorts> => {
     // Read-only: names, a program, a session, a comment, and the address from Users.get at send time.
     content: createContentPort({ reader: adminContentReader(adminContentTables(client), config.databaseId), weekly: appwriteWeeklySource(client, config.databaseId), now }),
     makeMailer: (apiKey) => createResendMailer({ apiKey }),
+    budgetNotice: budgetNotice(),
   };
 };
 

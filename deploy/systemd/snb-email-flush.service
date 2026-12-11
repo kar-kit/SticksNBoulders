@@ -54,6 +54,9 @@ EnvironmentFile=-/etc/snb/email.env
 # guarantee. Exit 75 means "another run holds the lock", which is not a failure.
 ExecStart=/usr/bin/flock -E 75 -n /home/websprint-server/.snb-email-flush.lock /home/websprint-server/personal/snb-ops/with-snb-env.sh npm run email:flush
 SuccessExitStatus=75
+# /var/lib/snb-email, owned by the service user: where the flusher remembers that today's budget line has been sent (one empty
+# file per UTC date, budget-notice-YYYY-MM-DD). systemd exports it as STATE_DIRECTORY. Without it no budget line is sent.
+StateDirectory=snb-email
 NoNewPrivileges=true
 PrivateTmp=true
 Nice=10

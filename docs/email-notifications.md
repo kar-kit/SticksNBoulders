@@ -339,6 +339,19 @@ summary line (`budget=<used>/<daily> budgetDeferred=<n>`). Because it is not due
 - it still **ages out as `late`** from its creation (12 hours for the weekly summary, 24 for the rest),
   so a Sunday summary is never sent on Tuesday.
 
+**The once-a-day line.** A spent budget is not a failure (exit 0, no `OnFailure=`), but a budget spent
+early leaves transactional email waiting for midnight, which nobody would otherwise see. So the first
+time a **live** run defers a row for budget in a UTC day, the flusher sends **one** Telegram line
+through the same forge notifier the alerts use (`tg-notify.sh`, run by path; its `telegram.env` is
+never opened here): "SNB email: the daily budget of N is spent. M email(s) wait for 00:00 UTC; nothing
+is lost. See: journalctl ...". Counts only, no address, name or id. It is throttled by an empty marker
+file per UTC date, `budget-notice-YYYY-MM-DD`, in the unit's state directory
+(`StateDirectory=snb-email`, so `/var/lib/snb-email`, which systemd exports as `STATE_DIRECTORY`).
+The marker is written **before** the message so two runs cannot both send; if the message fails the
+marker is removed and the next run (a minute on) tries again. With no state directory (a hand run
+outside the unit) or an unusable one, no line is sent and the journal says why, because it could not
+be throttled. A dry run sends nothing. Delete today's marker to have it say it again.
+
 Only a row that would actually send consumes or is deferred by the budget. A row that skips (opted out,
 not allowed, late, no consent) or defers for consent costs nothing.
 
@@ -423,7 +436,8 @@ from midnight, and the flusher sends it within a run or two, well inside 15 minu
 | `snb-email-alert@.service` | the one-line Telegram alert, instance = the failing unit |
 | `snb-email-heartbeat.service` / `.timer` | the staleness check, every five minutes |
 
-Install order on forge: copy all of them to `/etc/systemd/system/`,
+The flush unit also needs its `StateDirectory=snb-email` (systemd creates `/var/lib/snb-email` owned by
+the service user on start; nothing to make by hand). Install order on forge: copy all of them to `/etc/systemd/system/`,
 `systemctl daemon-reload`, `systemctl start snb-email-alert@test.service` once to see
 the Telegram line arrive (it stamps `snb-email-alert-test.stamp`; delete the stamp to
 test again), then enable the timers. [Unverified]: that `tg-notify.sh` still works

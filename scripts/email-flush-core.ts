@@ -1,5 +1,5 @@
 import { EMAIL_DAILY_BUDGET_ENV, SENDS_PER_SECOND, createPacer, parseDailyBudget } from "../lib/email/budget";
-import { flushOnce, outboxRowOf, type ConsentPort, type ContentPort, type OutboxStore } from "../lib/email/flusher";
+import { flushOnce, outboxRowOf, type ConsentPort, type FlushReport, type ContentPort, type OutboxStore } from "../lib/email/flusher";
 import { gateSettingFrom } from "../lib/email/consent-policy";
 import type { EmailPrefs } from "../lib/email/prefs";
 import { ACK_GATE_OFF_ENV, LIVE_ENV, allowlistFrom, describeAllowlist, gateOffNeedsAck, isLive, liveAllowlistProblem, type Env } from "../lib/email/rails";
@@ -30,12 +30,26 @@ import { runDemo } from "./email-flush-demo";
  * ages out as `late`.
  */
 
+/**
+ * Once a UTC day, when the daily budget first defers a row, Joey hears about it on Telegram (exit stays 0: a spent budget is not a
+ * failure). `has`, `mark` and `unmark` are a per-date marker in the unit's state directory; `notify` sends one line through the
+ * forge notifier. Both are injected: this file reads no file and starts no process.
+ */
+export interface BudgetNotice {
+  notify(message: string): Promise<void>;
+  has(name: string): Promise<boolean>;
+  mark(name: string): Promise<void>;
+  unmark(name: string): Promise<void>;
+}
+
 export interface RealPorts {
   store: OutboxStore;
   prefs: (userId: string) => Promise<EmailPrefs>;
   held: (athleteId: string) => Promise<boolean | null>;
   content: ContentPort;
   makeMailer: (apiKey: string) => Mailer;
+  /** Null when there is no state directory to remember the day in: then no notice is sent, since it could not be throttled. */
+  budgetNotice?: BudgetNotice | null;
 }
 
 export interface RunOptions {
@@ -127,7 +141,40 @@ export async function runEmailFlush(options: RunOptions): Promise<number> {
     budget: budget === null ? null : { daily: budget },
     pace: options.pace ?? createPacer({ perSecond: SENDS_PER_SECOND, now: () => Date.now(), sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }),
   });
+  if (live) await announceBudget(report, (options.now ?? (() => new Date()))(), ports.budgetNotice ?? null, log);
   return report.errors > 0 || report.failed > 0 || report.unconfirmed > 0 || report.quota > 0 ? 1 : 0;
+}
+
+/**
+ * The once-a-day budget line. Fires when a live run deferred a row for want of budget and no notice has been sent for this UTC date.
+ * The marker is written BEFORE the message, so a slow or repeated run cannot send two; if sending fails the marker is removed and the
+ * next run (a minute on) tries again. Never throws, never changes the exit code, and the message holds counts only.
+ */
+export async function announceBudget(report: FlushReport, now: Date, notice: BudgetNotice | null, log: (line: string) => void): Promise<void> {
+  if (report.budgetDeferred === 0) return;
+  if (!notice) {
+    log("email-flush: budget notice not sent (no state directory to remember the day in)");
+    return;
+  }
+  const name = `budget-notice-${now.toISOString().slice(0, 10)}`;
+  try {
+    if (await notice.has(name)) return;
+    await notice.mark(name);
+  } catch {
+    log("email-flush: budget notice not sent (the state directory is not usable)");
+    return;
+  }
+  const message = `SNB email: the daily budget of ${report.budgetDaily} is spent. ${report.budgetDeferred} email(s) wait for 00:00 UTC; nothing is lost. See: journalctl -u snb-email-flush -n 50`;
+  try {
+    await notice.notify(message);
+  } catch {
+    log("email-flush: budget notice failed, will try again next run");
+    try {
+      await notice.unmark(name);
+    } catch {
+      // The marker stays: no second message today, which is the safe way round.
+    }
+  }
 }
 
 /**

@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { runEmailFlush, type RealPorts } from "./email-flush-core";
+import { announceBudget, runEmailFlush, type BudgetNotice, type RealPorts } from "./email-flush-core";
 import { runDemo, demoScenarios } from "./email-flush-demo";
 import { defaultEmailPrefs } from "../lib/email/prefs";
 import type { OutboxStore } from "../lib/email/flusher";
@@ -392,5 +392,112 @@ describe("--heartbeat", () => {
 
   it("refuses an unknown argument next to it", async () => {
     expect((await run(["--heartbeat", "--nope"], LIVE_ENV)).code).toBe(2);
+  });
+});
+
+describe("the once-a-day budget line", () => {
+  const ENV = { ...LIVE_ENV, EMAIL_DAILY_BUDGET: "1" };
+  // A budget of 1 leaves the weekly summary nothing (its reserve is the whole of it), so every due weekly row is deferred.
+  const fakeNotice = (over: Partial<BudgetNotice> = {}) => {
+    const markers = new Set<string>();
+    const sent: string[] = [];
+    const notice: BudgetNotice = {
+      notify: async (m) => void sent.push(m),
+      has: async (n) => markers.has(n),
+      mark: async (n) => void markers.add(n),
+      unmark: async (n) => void markers.delete(n),
+      ...over,
+    };
+    return { notice, markers, sent };
+  };
+  const go = async (env: Record<string, string>, notice: BudgetNotice | null, now: Date, rows = [due()]) => {
+    const p = ports(rows);
+    p.real.budgetNotice = notice;
+    const logs: string[] = [];
+    const code = await runEmailFlush({ argv: [], env, log: (l) => logs.push(l), real: async () => p.real, now: () => now });
+    return { code, logs: logs.join("\n"), p };
+  };
+
+  it("sends one line the first time a live run defers a row for budget, and the exit stays 0", async () => {
+    const { notice, markers, sent } = fakeNotice();
+    const { code, logs } = await go(ENV, notice, NOW);
+    expect(code).toBe(0);
+    expect(logs).toContain("budgetDeferred=1");
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain("daily budget of 1 is spent");
+    expect(sent[0]).toContain("1 email(s) wait for 00:00 UTC");
+    expect([...markers]).toEqual(["budget-notice-2026-12-13"]);
+  });
+
+  it("sends nothing more that UTC date, however many runs defer, and again on the next date", async () => {
+    const { notice, sent } = fakeNotice();
+    for (const at of ["2026-12-13T18:05:00.000Z", "2026-12-13T18:06:00.000Z", "2026-12-13T23:59:59.999Z"]) await go(ENV, notice, new Date(at));
+    expect(sent).toHaveLength(1);
+    await go(ENV, notice, new Date("2026-12-14T00:00:00.000Z"));
+    expect(sent).toHaveLength(2);
+    await go(ENV, notice, new Date("2026-12-14T09:00:00.000Z"));
+    expect(sent).toHaveLength(2);
+  });
+
+  it("holds the marker before it sends, so two runs cannot both send", async () => {
+    const order: string[] = [];
+    const { notice } = fakeNotice({
+      mark: async () => void order.push("mark"),
+      notify: async () => void order.push("notify"),
+    });
+    await go(ENV, notice, NOW);
+    expect(order).toEqual(["mark", "notify"]);
+  });
+
+  it("if sending fails it takes the marker back and tries again next run, and still exits 0", async () => {
+    let fail = true;
+    const { notice, markers, sent } = fakeNotice({
+      notify: async (m) => {
+        if (fail) throw new Error("telegram down");
+        sent.push(m);
+      },
+    });
+    const first = await go(ENV, notice, NOW);
+    expect(first.code).toBe(0);
+    expect(first.logs).toContain("budget notice failed");
+    expect(markers.size).toBe(0);
+    fail = false;
+    await go(ENV, notice, new Date(NOW.getTime() + 60_000));
+    expect(sent).toHaveLength(1);
+    expect(markers.size).toBe(1);
+  });
+
+  it("sends nothing and exits 0 when the state directory cannot be used or there is none", async () => {
+    const broken = fakeNotice({ has: async () => { throw new Error("EACCES"); } });
+    const a = await go(ENV, broken.notice, NOW);
+    expect(a.code).toBe(0);
+    expect(broken.sent).toEqual([]);
+    expect(a.logs).toContain("state directory is not usable");
+    const none = await go(ENV, null, NOW);
+    expect(none.code).toBe(0);
+    expect(none.logs).toContain("no state directory");
+  });
+
+  it("is silent when nothing was deferred, and in a dry run", async () => {
+    const quiet = fakeNotice();
+    await go({ ...LIVE_ENV, EMAIL_DAILY_BUDGET: "100" }, quiet.notice, NOW);
+    expect(quiet.sent).toEqual([]);
+    const dry = fakeNotice();
+    await go({ EMAIL_DAILY_BUDGET: "1" }, dry.notice, NOW);
+    expect(dry.sent).toEqual([]);
+    expect(dry.markers.size).toBe(0);
+  });
+
+  it("carries counts only: no address, no user id, no row id, no key", async () => {
+    const { notice, sent } = fakeNotice();
+    await go(ENV, notice, NOW);
+    for (const secret of ["sam@example.com", "athlete_sam", "eo_", "r".repeat(30), "u".repeat(40)]) expect(sent.join("\n")).not.toContain(secret);
+  });
+
+  it("is a function of the report alone: nothing deferred, nothing said", async () => {
+    const { notice, sent } = fakeNotice();
+    const empty = { budgetDeferred: 0, budgetDaily: 10 } as never;
+    await announceBudget(empty, NOW, notice, () => {});
+    expect(sent).toEqual([]);
   });
 });
