@@ -1,4 +1,4 @@
-import { button, clip, clipCard, commentBubble, defineBlockEmail, firstName, headline, paragraph, ukDate } from "../kit";
+import { appScreenshot, button, clip, clipCard, commentBubble, defineBlockEmail, firstName, headline, paragraph, ukDate } from "../kit";
 
 /**
  * A coach commented or replied on an athlete's clip (design A1 rows 6 and 7b).
@@ -98,6 +98,9 @@ export const coachCommentedTemplate = defineBlockEmail<CoachCommentedData>({
       paragraph(`${name || "Your coach"} ${d.kind === "reply" ? "replied on" : "commented on"} your clip. Open it in the app to read ${countOf(d) === 1 ? "it" : "them"} and answer.`),
       clipCard({ title: d.exercise, meta: `${d.setLabel}, ${ukDate(d.sessionDate)}`, href }),
       ...(snippet ? [commentBubble({ author: name || "Your coach", text: snippet, when: countOf(d) > 1 ? "latest" : undefined, maxLength: SNIPPET_MAX })] : []),
+      // Coach feedback as the athlete sees it: the real screen over invented data, captioned as an example,
+      // linked to the same thread. An optional slot (ctx.appImages).
+      appScreenshot({ name: "app-feedback", href }),
       button({ label: "Open the thread", href }),
       paragraph("To reply, open the app.", "muted"),
     ];

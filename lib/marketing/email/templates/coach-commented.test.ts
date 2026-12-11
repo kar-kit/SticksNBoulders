@@ -128,7 +128,8 @@ describe("coach-commented", () => {
 
   it("carries no tracking: no pixel, no script, only fonts and the site's own addresses", () => {
     const mail = render(base);
-    expect(mail.html).not.toMatch(/<img|<script|width="1"|height="1"|\btrack/i);
+    expect(mail.html).not.toMatch(/<script|width="1"|height="1"|\btrack/i);
+    expect(mail.html.match(/<img\b[^>]*>/gi) ?? []).toHaveLength(1); // the one app picture, from our asset directory
     for (const url of urlsIn(mail.html)) expect(url.startsWith(TEST_CTX.assetDir) || url.startsWith(TEST_CTX.appUrl), url).toBe(true);
   });
 
@@ -157,5 +158,41 @@ describe("coach-commented", () => {
   it("declares light and dark", () => {
     expect(coachCommentedTemplate.schemes).toEqual(["light", "dark"]);
     expect(render(base).html).toContain("@media (prefers-color-scheme: dark)");
+  });
+});
+
+describe("coach commented: the app picture", () => {
+  const CAPTION = "Example from the app, with invented data.";
+  const imgs = (html: string) => html.match(/<img\b[^>]*>/gi) ?? [];
+
+  it("is app-feedback with the manifest's alt text, captioned as an example, before the button", () => {
+    const mail = render(base);
+    const found = imgs(mail.html);
+    expect(found).toHaveLength(1);
+    expect(found[0]).toContain(`src="${TEST_CTX.assetDir}/app/app-feedback.png"`);
+    expect(found[0]).toContain('alt="Coach feedback in the app: the coach&#39;s comment on a squat clip and the athlete&#39;s reply underneath."');
+    expect(found[0]).toContain('width="300" height="585"');
+    const text = visibleText(mail.html);
+    expect(text).toContain(CAPTION);
+    expect(text.indexOf(CAPTION)).toBeLessThan(text.lastIndexOf("Open the thread")); // the button, not the sentence above
+  });
+
+  it("links the picture to the same thread address as the button, with no token", () => {
+    const html = render(base).html;
+    const thread = urlsIn(html).filter((u) => u.startsWith(TEST_CTX.appUrl) && !u.startsWith(TEST_CTX.assetDir));
+    expect(new Set(thread).size).toBe(1);
+    expect(thread.length).toBeGreaterThanOrEqual(2);
+    for (const u of urlsIn(html).filter((x) => x.includes("/email/app/"))) expect(u).not.toMatch(/[?#]/);
+  });
+
+  it("is whole without it, adds nothing to the plain text, and a figure in it is never the reader's", () => {
+    for (const s of coachCommentedTemplate.samples) {
+      const full = coachCommentedTemplate.render(s.data, TEST_CTX);
+      const bare = coachCommentedTemplate.render(s.data, { ...TEST_CTX, appImages: false });
+      expect(imgs(bare.html), s.id).toHaveLength(0);
+      expect(bare.text, s.id).toBe(full.text);
+      expect(full.text).not.toContain(CAPTION);
+      expect(visibleText(full.html).replace(CAPTION, "").replace(/\s+/g, " "), s.id).toBe(visibleText(bare.html).replace(/\s+/g, " "));
+    }
   });
 });

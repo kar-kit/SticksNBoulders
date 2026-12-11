@@ -1,4 +1,4 @@
-import { button, clipCard, defineBlockEmail, firstName, headline, paragraph, ukDate } from "../kit";
+import { appScreenshot, button, clipCard, defineBlockEmail, firstName, headline, paragraph, ukDate } from "../kit";
 
 /**
  * An athlete replied on a clip thread (design A1 row 7a), to their coach.
@@ -68,6 +68,9 @@ export const athleteRepliedTemplate = defineBlockEmail<AthleteRepliedData>({
       headline(`${noun(d)} from ${name || "your athlete"}`),
       paragraph(`${name || "Your athlete"} replied on a clip. Open the thread in the app to read ${countOf(d) === 1 ? "it" : "them"} and answer.`),
       clipCard({ title: d.exercise, meta: `${d.setLabel}, ${ukDate(d.sessionDate)}`, href }),
+      // The coach's clip dialog with the thread beside it: the real screen over invented data (a drawn poster, no
+      // footage), captioned as an example, linked to the same thread. An optional slot (ctx.appImages).
+      appScreenshot({ name: "app-coach-clip-thread", href }),
       button({ label: "Open the thread", href }),
       paragraph("To reply, open the app.", "muted"),
     ];
