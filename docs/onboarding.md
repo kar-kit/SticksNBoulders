@@ -183,7 +183,7 @@ card:
 
 With `NEXT_PUBLIC_CONSENT_FLOW=on`, `/welcome` asks three things before the
 coach-or-athlete question: 18+ and the Terms with the Privacy Policy
-(required), health information (required for a new account: its own unticked tick, no skip; withdrawable on Me), and the
+(required), health information (required to create an account: its own unticked tick, no skip; withdrawable on Me, and the rest of the app keeps working), and the
 private-alpha notice. Every sign-in route already passes through the root and
 so through `/welcome` for a new account, which is why the steps live there and
 nowhere else. Accounts that predate the flag never see `/welcome` again; they

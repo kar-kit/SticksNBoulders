@@ -14,6 +14,15 @@ const privacyText = () => {
   return (container.textContent ?? "").replace(/\s+/g, " ");
 };
 
+describe("the privacy page's health consent bullet matches what the gate does", () => {
+  it("says why the tick is asked for and that withdrawing leaves the rest of the app working, and does not claim the service is withheld", () => {
+    const text = privacyText();
+    expect(text).toMatch(/You tick it separately when you create your account, because bodyweight, notes, replies and video are part of how the app works\. You can take it back at any time on Me, under Privacy, and the rest of the app keeps working\. If you take it back, your coach stops seeing that information, you cannot add more, and what is already stored is held and then deleted/);
+    expect(text).not.toMatch(/service is not offered/i);
+    expect(text).not.toMatch(/not offered without/i);
+  });
+});
+
 describe("the privacy page describes the early-access sign-up form as built (Mackey round 7, W7's wording)", () => {
   it("collects: a stored request, the form, the consent wording, and no IP or browser in the record", () => {
     const text = privacyText();

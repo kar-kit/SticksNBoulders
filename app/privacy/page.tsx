@@ -94,8 +94,10 @@ export const viewport = publicViewport;
  * lib/marketing/config.ts (11 December), no longer derived from the version strings.
  *
  * 2026-12-11 (health consent required at sign-up, Joey's decision): the health bullet in section 3 no longer calls the
- * consent "optional"; it says it is ticked separately when creating an account, the service is not offered without it, and it
- * can be taken back on Me. PRIVACY_VERSION and HEALTH_CONSENT_VERSION NOT bumped here (same-day bumps are not allowed, 2026-12-12
+ * consent "optional"; it says it is ticked separately when creating an account, because bodyweight, notes, replies and video
+ * are part of how the app works, and that it can be taken back on Me with the rest of the app still working (withdrawal
+ * switches the health features off; it does not close the account). Reworded the same day: an earlier draft said the
+ * "service is not offered without it", which overstated the product. PRIVACY_VERSION and HEALTH_CONSENT_VERSION NOT bumped here (same-day bumps are not allowed, 2026-12-12
  * is live, and a bump needs a Functions redeploy first); the PR says whether a bump is needed and Joey decides.
  *
  * [SME to confirm] the health wording as a whole: that explicit consent is the
@@ -251,8 +253,9 @@ const SECTIONS: LegalSection[] = [
           </LI>
           <LI>
             <Strong>Health information you choose to record</Strong>: your bodyweight, notes (including notes on days you mark as not training), replies
-            on clips and video. Basis: your explicit consent, which is separate from the Terms. You tick it separately when you create your account, because the
-            service is not offered without it. You can take it back at any time on Me, under Privacy. If you do, your coach stops seeing that information, you cannot add more, and what is already stored is held and
+            on clips and video. Basis: your explicit consent, which is separate from the Terms. You tick it separately when you create your account, because
+            bodyweight, notes, replies and video are part of how the app works. You can take it back at any time on Me, under Privacy, and the rest of the
+            app keeps working. If you take it back, your coach stops seeing that information, you cannot add more, and what is already stored is held and
             then deleted, as set out under How long we keep it.
           </LI>
         </UL>

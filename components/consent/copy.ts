@@ -30,10 +30,11 @@ export const HEALTH_COPY = {
     "Optional. You can change this any time on Me. If you skip it, bodyweight, notes (including on days you mark as not training), replies and video stay off, and nothing of yours is deleted yet. If you never agree, or do not agree to a new version, we plan to delete what is hidden 12 months after we first hid it, and we will email you 30 days before. If you turn it off later, your coach stops seeing them (they may still have what they saw before) and we hold them for 90 days, then delete them.",
   /**
    * Shown instead of `optional` on /welcome, where the tick is required to
-   * create an account. States the requirement and the way out, nothing more.
+   * create an account. States the requirement, why, and the way out. Required means a condition of creating the
+   * account, not of keeping it: withdrawing switches the health features off and the rest of the app keeps working.
    */
   required:
-    "Required to create an account. You can take it back any time on Me: bodyweight, notes (including on days you mark as not training), replies and video then stop being shown to your coach (they may still have what they saw before), you cannot add more, and we hold what is stored for 90 days, then delete it.",
+    "Required to create an account, because bodyweight, notes, replies and video are part of how the app works. You can take it back any time on Me and the rest of the app keeps working: bodyweight, notes (including on days you mark as not training), replies and video then stop being shown to your coach (they may still have what they saw before), you cannot add more, and we hold what is stored for 90 days, then delete it.",
   missing: "Tick the box to create your account.",
   submit: "Continue",
   skip: "Skip for now",

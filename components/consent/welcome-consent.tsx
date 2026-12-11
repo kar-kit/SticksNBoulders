@@ -14,7 +14,8 @@ import { TermsStep } from "./terms-step";
  *
  *   1. 18+ and the Terms with the Privacy Policy. Required.
  *   2. Health information. Required, unticked, its own tick, no skip: a new
- *      account cannot go on without it. Withdrawable any time on Me.
+ *      account cannot finish sign-up without it. Withdrawable any time on Me,
+ *      after which the rest of the app keeps working.
  *   3. The private-alpha notice.
  *
  * Asks what is already recorded first, so someone who reloads halfway is not

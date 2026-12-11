@@ -14,7 +14,8 @@ import { Tick } from "./tick";
  * Two modes, same question and same `body` and `agree` words:
  *
  * - `required` (a new account in /welcome, source "welcome"): the tick is a
- *   condition of creating the account. No Skip; Continue without the box
+ *   condition of creating the account (not of keeping it: withdrawing on Me
+ *   switches the health features off and the account keeps working). No Skip; Continue without the box
  *   ticked says so and records nothing.
  * - not required (the re-consent popup, source "reconsent", for an existing
  *   account that has never answered): optional and plainly skippable. Continue
