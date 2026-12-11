@@ -8,6 +8,10 @@ Product pictures for the emails. Every one is the real app rendered from invente
 
 Outlook for Windows shows only an animation's first frame, so `app-clips-ready.gif` opens on the whole queue.
 
+## Where the pictures are used
+
+Joey's review (2026-12-11): only `coach-athlete-joined` carries an example screenshot (with its caption). Every other email dropped it, and `lib/marketing/email/media.test.ts` fails if another template renders an `appScreenshot` or the example caption. `clips-ready` keeps its generic poster card (a `clipCard` poster, not an `appScreenshot`). The rest of the set stays on disk, with its manifest, for later.
+
 ## Using a picture in a template
 
 One block: `appScreenshot({ name: "app-today", href })` from `lib/marketing/email/kit`, `name` being the manifest `name` with no density or extension. The kit reads `manifest.json` itself (`kit/app-images.ts`), so the alt text, the display size and the 2x file are the manifest's and nothing is declared twice. The address is `${ctx.assetDir}/app/<file>`, that is `https://www.sticksnboulders.co.uk/email/app/<file>` when sent; `href` (optional) makes the picture a link to the template's own button address.

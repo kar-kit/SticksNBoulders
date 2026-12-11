@@ -135,43 +135,13 @@ describe("workout completed", () => {
   });
 });
 
-describe("workout completed: the app picture", () => {
-  const CAPTION = "Example from the app, with invented data.";
-  const sample = (id: string) => workoutCompletedTemplate.samples.find((s) => s.id === id)!.data as WorkoutCompletedData;
-  const imgs = (html: string) => html.match(/<img\b[^>]*>/gi) ?? [];
-
-  it("shows the PR card under the record list, only when the email lists records", () => {
-    const big = render(sample("big-session"));
-    const found = imgs(big.html);
-    expect(found).toHaveLength(1);
-    expect(found[0]).toContain(`src="${TEST_CTX.assetDir}/app/app-pr-celebration.png"`);
-    expect(found[0]).toContain('alt="A personal record card in gold: the lift, the weight and the set it came from."');
-    const text = visibleText(big.html);
-    expect(text.indexOf("Romanian deadlift")).toBeLessThan(text.indexOf(CAPTION));
-    expect(text).toContain(CAPTION);
-    for (const id of ["ordinary", "clips-withheld", "first-session"]) {
-      const d = sample(id);
-      const mail = render(d);
-      // clips-withheld has one record, so it has the picture; ordinary and first session have none.
-      expect(imgs(mail.html).length, id).toBe(d.prs.length > 0 && !d.firstSession ? 1 : 0);
-    }
-  });
-
-  it("links the picture to the athlete page, like the button, and carries no token", () => {
-    const html = render(sample("big-session")).html;
-    const page = `${TEST_CTX.appUrl}/coach/athletes/fixture-athlete-1`;
-    expect(urlsIn(html).filter((u) => u === page).length).toBeGreaterThanOrEqual(2);
-    for (const u of urlsIn(html)) expect(u).not.toMatch(/[?#]/);
-  });
-
-  it("is whole without it: same plain text, same words, and it never says anything about clips differently", () => {
+describe("workout completed: no app picture", () => {
+  it("has no screenshot and no example caption in any sample, record list or not", () => {
     for (const s of workoutCompletedTemplate.samples) {
-      const full = workoutCompletedTemplate.render(s.data, TEST_CTX);
-      const bare = workoutCompletedTemplate.render(s.data, { ...TEST_CTX, appImages: false });
-      expect(imgs(bare.html), s.id).toHaveLength(0);
-      expect(bare.text, s.id).toBe(full.text);
-      expect(full.text).not.toContain(CAPTION);
-      expect(visibleText(full.html).replace(CAPTION, "").replace(/\s+/g, " ")).toBe(visibleText(bare.html).replace(/\s+/g, " "));
+      const { html } = render(s.data as WorkoutCompletedData);
+      expect(html, s.id).not.toMatch(/<img\b/i);
+      expect(html, s.id).not.toContain("/email/app/");
+      expect(visibleText(html), s.id).not.toContain("Example from the app");
     }
   });
 });

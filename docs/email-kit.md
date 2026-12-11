@@ -116,6 +116,7 @@ escaped by the block; no block takes HTML.
 | steps | `steps([{ title, body? }])`. Numbered | `1. Title` and indented body |
 | clip card | `clipCard({ title, meta?, href, poster? })`. Play badge over a poster; plain dark tile with the badge when there is none | title, meta, `Watch: url` |
 | comment bubble | `commentBubble({ author, text, when?, maxLength? })`. Clipped at 400 characters by default | `Author, when:` then quoted lines |
+| comment bubbles | `commentBubbles({ author, texts, maxShown?, maxLength? })`. A batch, oldest first: the latest 3 as bubbles, each clipped at 280 characters, then "and N more in the app". Blank entries dropped; an empty batch gives no blocks | as the bubble, per comment |
 | week chart | `weekChart({ title?, days: [{ label, value, display?, highlight? }], image? })`, two to seven days. Bars are table cells; `image` swaps in a rendered picture | `Mon 5.4t, Tue 0, ...` |
 | image | `image({ src, alt, width, height })`. `alt` is required | `[alt]` |
 | app picture | `appScreenshot({ name, href? })`. A real-app capture from `public/email/app` by its manifest name (`"app-today"`). Alt, size and the 2x file come from the manifest; a picture with fixture figures always gets the fixed example caption; `ctx.appImages === false` leaves it out | nothing |
@@ -181,7 +182,7 @@ These are the early-access emails' principles (header of `auto-reply.ts`), kept.
   carries the meaning) and must be a stable, public address with no token. With
   none, the tile still shows.
 - **App pictures** (`appScreenshot`, from `public/email/app`, see
-  `docs/email-media.md`): the real UI over invented data, never a real athlete,
+  `docs/email-media.md`): **only `coach-athlete-joined` uses one** (Joey's review, 2026-12-11: the other emails dropped the "Example from the app" picture and caption; `media.test.ts` fails if any other template renders an app picture or that caption). The kit block and manifest stay for it. the real UI over invented data, never a real athlete,
   coach or clip frame. One large picture an email, counting a poster-backed clip
   card. The picture is declared by its manifest name only: the alt text, the size
   and the 2x file are read from `manifest.json` (`kit/app-images.ts`), so a template
@@ -208,6 +209,16 @@ show on lock screens, banners and shared devices. The same goes for the first
 line of the body that a client may use as a preview. `subjectLine` keeps a
 subject to one line of at most 100 characters without angle brackets or control
 characters; it cannot know what you put in it.
+
+### The two comment emails show the text
+
+**G1 decided by Joey 2026-12-11: comment text IS shown in both comment emails (coach comment to athlete, athlete reply to coach); subjects and preheaders stay text-free. Gates before any send: privacy page and consent wording must say comment text goes to Resend (Mackey), producer sends 7a only when consent held or gate off.**
+
+`coach-commented` takes `comments: string[]` and `athlete-replied` takes `replies: string[]`: the batch's new texts from the other person, oldest first, one to n. The count in the headline and subject is derived from the array, so a producer passes the whole batch (the 15-minute window keeps it small), not a capped slice. Both show the latest three in quoted bubbles (`commentBubbles`), each clipped at 280 characters with an ellipsis (three full stops), then "and N more in the app". Line breaks are kept; the text is escaped and never turned into a link. The old `snippet` option and its sample are gone: the text is the default.
+
+**Reply text is the athlete's health-gated data (design B2 row 7a), and the `athlete-replied` template CANNOT check consent.** It renders whatever `replies` it is given. The future producer must supply `replies` only when consent is held or the gate is off, and send nothing at all otherwise. An empty array is not a way to withhold: the email would still announce a reply. The same sentence is in the template's header comment and its dashboard note, and a test pins both.
+
+The subject, the preheader and the hidden preview line stay fixed words plus a first name. Tests feed a sentinel and a hostile string through both and check they never appear there.
 
 ## What is checked for free
 
@@ -254,6 +265,7 @@ more.
   real recipient (Mackey 6, Kyle Tier C 13). Left untouched here on purpose.
 - **Manage notifications** is off (above). A sender must not turn it on before the
   preferences page and the unsubscribe route exist.
+- **Comment text in email (G1).** The privacy page and the consent wording must say comment text goes to Resend (Mackey) before any comment email is sent. The 7a producer sends only when consent is held or the gate is off.
 - **Consent.** A pure send, degrade or skip function and a consent-cleared input
   type for the gated kinds belong in the wiring PR (Mackey 3).
 - **Resend, the privacy page, a verified sender domain, Reply-To, and Resend's own

@@ -309,32 +309,13 @@ describe("no tracking and no stray fields", () => {
   });
 });
 
-describe("weekly summary: the app picture", () => {
-  const caption = "Example from the app, with invented data.";
-
-  it("is the This week card, small, captioned as an example, after the recipient's own numbers and before the button", () => {
+describe("weekly summary: no app picture", () => {
+  it("has no screenshot and no example caption, and no promotional phrasing", () => {
     for (const s of t.samples) {
       const full = t.render(s.data, TEST_CTX);
-      const imgs = full.html.match(/<img\b[^>]*>/gi) ?? [];
-      expect(imgs, s.id).toHaveLength(1);
-      expect(imgs[0]).toContain(`src="${TEST_CTX.assetDir}/app/app-week-card.png"`);
-      expect(imgs[0]).toContain('alt="The This week card: sessions, sets and tonnage so far."');
-      expect(imgs[0]).toContain('width="390" height="104"');
-      const text = visibleText(full.html);
-      expect(text, s.id).toContain(caption);
-      expect(text.indexOf("Sessions"), s.id).toBeLessThan(text.indexOf(caption));
-      expect(text.indexOf(caption), s.id).toBeLessThan(text.indexOf("Open your week"));
-    }
-  });
-
-  it("is whole without it: same plain text and same words, and no promotional phrasing from the caption", () => {
-    for (const s of t.samples) {
-      const full = t.render(s.data, TEST_CTX);
-      const bare = t.render(s.data, { ...TEST_CTX, appImages: false });
-      expect(bare.html, s.id).not.toMatch(/<img\b/i);
-      expect(bare.text, s.id).toBe(full.text);
-      expect(full.text).not.toContain(caption);
-      expect(visibleText(full.html).replace(/\s+/g, " ")).toBe(`${visibleText(bare.html).replace("Open your week", `${caption} Open your week`)}`.replace(/\s+/g, " "));
+      expect(full.html, s.id).not.toMatch(/<img\b/i);
+      expect(full.html, s.id).not.toContain("/email/app/");
+      expect(visibleText(full.html), s.id).not.toContain("Example from the app");
       expect(visibleText(full.html), s.id).not.toMatch(PROMOTIONAL);
     }
   });

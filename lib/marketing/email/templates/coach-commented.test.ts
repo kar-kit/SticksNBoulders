@@ -7,53 +7,64 @@ const render = (data: CoachCommentedData) => coachCommentedTemplate.render(data,
 // Line breaks inside a multi-line value are legitimate <br>s; every other tag must match.
 const tags = (html: string) => [...html.matchAll(/<\/?[a-z][a-z0-9]*/gi)].map((m) => m[0].toLowerCase()).filter((t) => t !== "<br");
 const SECRET = "ZEBRA-SENTINEL-PHRASE";
+const BUBBLE = /border-radius:4px 14px 14px 14px/;
+/** The base data with n comments. */
+const with_ = (n: number): CoachCommentedData => ({ ...base, comments: Array.from({ length: n }, (_, i) => `Comment number ${i + 1}.`) });
 
 describe("coach-commented", () => {
   it("renders every sample", () => {
     for (const s of coachCommentedTemplate.samples) expect(render(s.data as CoachCommentedData).html.length, s.id).toBeGreaterThan(500);
   });
 
-  it("makes the content-free sample the default and the snippet one a variant", () => {
+  it("makes a single comment the default, with real comment text in every sample and no snippet field", () => {
     expect(coachCommentedTemplate.samples[0].id).toBe("single-comment");
-    expect((coachCommentedTemplate.samples[0].data as CoachCommentedData).snippet).toBeNull();
-    // G1 is Joey's decision. Until he answers, every sample but the one variant is content-free, and so is any data with no snippet.
-    for (const s of coachCommentedTemplate.samples.filter((x) => x.id !== "with-snippet")) expect((s.data as CoachCommentedData).snippet, s.id).toBeNull();
-    const { snippet: _omitted, ...noSnippet } = base;
-    expect(visibleText(render(noSnippet as CoachCommentedData).html)).not.toContain("Depth looks good");
-    const variant = coachCommentedTemplate.samples.find((s) => s.id === "with-snippet");
-    expect(typeof (variant!.data as CoachCommentedData).snippet).toBe("string");
+    for (const s of coachCommentedTemplate.samples) {
+      const d = s.data as CoachCommentedData;
+      expect(d.comments.length, s.id).toBeGreaterThan(0);
+      expect(d as unknown as Record<string, unknown>, s.id).not.toHaveProperty("snippet");
+      expect(d as unknown as Record<string, unknown>, s.id).not.toHaveProperty("newCount");
+      expect(visibleText(render(d).html), s.id).toContain(d.comments[d.comments.length - 1].split("\n")[0].slice(0, 30));
+    }
   });
 
-  it("uses singular and plural wording for comments and replies", () => {
-    const one = render({ ...base, newCount: 1 });
+  it("uses singular and plural wording, with the count derived from the comments", () => {
+    const one = render(with_(1));
     expect(visibleText(one.html)).toContain("1 new comment from Reese");
     expect(visibleText(one.html)).not.toContain("1 new comments");
-    const three = render({ ...base, newCount: 3 });
+    const three = render(with_(3));
     expect(visibleText(three.html)).toContain("3 new comments from Reese");
     expect(three.text).toContain("3 new comments");
-    const reply = render({ ...base, kind: "reply", newCount: 1 });
-    expect(visibleText(reply.html)).toContain("1 new reply from Reese");
-    expect(visibleText(render({ ...base, kind: "reply", newCount: 4 }).html)).toContain("4 new replies from Reese");
+    expect(visibleText(render({ ...with_(1), kind: "reply" }).html)).toContain("1 new reply from Reese");
+    expect(visibleText(render({ ...with_(4), kind: "reply" }).html)).toContain("4 new replies from Reese");
+    // The count is the whole batch, even when fewer bubbles show.
+    expect(visibleText(render(with_(7)).html)).toContain("7 new comments from Reese");
   });
 
-  it("keeps a bad count sane", () => {
-    for (const newCount of [0, -2, Number.NaN, Number.POSITIVE_INFINITY]) {
-      expect(visibleText(render({ ...base, newCount }).html), String(newCount)).toContain("1 new comment from Reese");
+  it("keeps an empty or blank batch sane: wording for one, no bubble, no 'and 0 more'", () => {
+    for (const comments of [[], ["", "   \n "]]) {
+      const mail = render({ ...base, comments });
+      expect(visibleText(mail.html), JSON.stringify(comments)).toContain("1 new comment from Reese");
+      expect(mail.html).not.toMatch(BUBBLE);
+      expect(mail.text).not.toMatch(/^> /m);
+      expect(visibleText(mail.html)).not.toMatch(/and \d+ more/);
+      expect(mail.html).not.toMatch(/undefined|null|NaN/);
     }
-    expect(visibleText(render({ ...base, newCount: 2.9 }).html)).toContain("2 new comments");
+    // A loosely typed caller that forgets the field entirely.
+    const missing = { ...base, comments: undefined } as unknown as CoachCommentedData;
+    expect(() => render(missing)).not.toThrow();
   });
 
   it("writes a subject of fixed words and the coach's first name", () => {
     expect(render(base).subject).toBe("Reese commented on your clip");
     expect(render({ ...base, kind: "reply" }).subject).toBe("Reese replied on your clip");
-    expect(render({ ...base, newCount: 3 }).subject).toBe("3 new comments from Reese on your clip");
-    expect(render({ ...base, kind: "reply", newCount: 2 }).subject).toBe("2 new replies from Reese on your clip");
+    expect(render(with_(3)).subject).toBe("3 new comments from Reese on your clip");
+    expect(render({ ...with_(2), kind: "reply" }).subject).toBe("2 new replies from Reese on your clip");
     expect(render({ ...base, coachName: "" }).subject).toBe("Your coach commented on your clip");
-    expect(render({ ...base, coachName: "", newCount: 3 }).subject).toBe("3 new comments from your coach on your clip");
+    expect(render({ ...with_(3), coachName: "" }).subject).toBe("3 new comments from your coach on your clip");
   });
 
-  it("keeps the subject and preheader free of the exercise, the set and any comment text", () => {
-    const d = { ...base, snippet: SECRET };
+  it("keeps comment text, the exercise and the set out of the subject and preheader", () => {
+    const d = { ...base, comments: [SECRET, `${SECRET}-2`] };
     const mail = render(d);
     const pre = coachCommentedTemplate.preheader(d);
     for (const where of [mail.subject, pre]) {
@@ -61,49 +72,69 @@ describe("coach-commented", () => {
       expect(where).not.toContain(base.exercise);
       expect(where).not.toContain("180");
     }
+    // Nor in the hidden preview line inside the page.
+    const head = mail.html.slice(0, mail.html.indexOf("<table"));
+    expect(head).not.toContain(SECRET);
   });
 
-  it("shows no comment text anywhere when the snippet is null, absent, empty or blank", () => {
-    for (const snippet of [null, undefined, "", "   \n "]) {
-      const mail = render({ ...base, snippet });
-      expect(mail.html, String(snippet)).not.toMatch(/&gt;|border-radius:4px 14px 14px 14px/);
-      expect(mail.text).not.toMatch(/^> /m);
-    }
-    // Even a stray body or text field on a loosely typed caller never reaches the page.
-    const stray = { ...base, snippet: null, body: SECRET, text: SECRET, comment: SECRET } as unknown as CoachCommentedData;
-    const mail = render(stray);
-    for (const where of [mail.html, mail.text, mail.subject, coachCommentedTemplate.preheader(stray)]) expect(where).not.toContain(SECRET);
-  });
-
-  it("shows the snippet in the body and text only, never in the subject or preheader", () => {
-    const d = { ...base, snippet: SECRET };
-    const mail = render(d);
+  it("shows the comment text in the body and the plain text, in a quoted bubble", () => {
+    const mail = render({ ...base, comments: [SECRET] });
     expect(visibleText(mail.html)).toContain(SECRET);
-    expect(mail.text).toContain(SECRET);
-    expect(mail.subject).not.toContain(SECRET);
-    expect(coachCommentedTemplate.preheader(d)).not.toContain(SECRET);
+    expect(mail.html).toMatch(BUBBLE);
+    expect(mail.text).toContain(`> ${SECRET}`);
     expect(mail.html.slice(mail.html.indexOf("<body"))).toContain(`>Reese</`);
   });
 
-  it("truncates a long snippet to 140 characters and ends it with three full stops", () => {
-    const long = "Keep your chest up through the hole and drive the knees out. ".repeat(10);
-    const mail = render({ ...base, snippet: long });
-    // The text layout wraps long lines, so read from the quote marker to the blank line after it.
-    const start = mail.text.indexOf("> ") + 2;
-    const quoted = mail.text.slice(start, mail.text.indexOf("\n\n", start)).replace(/\n/g, " ");
-    expect(quoted.endsWith("...")).toBe(true);
-    expect([...quoted].length).toBeLessThanOrEqual(143);
-    expect(visibleText(mail.html)).not.toContain(long.trim());
-    const short = "Good depth.";
-    expect(visibleText(render({ ...base, snippet: short }).html)).toContain(short);
+  it("shows the latest three, oldest first, then 'and N more in the app'", () => {
+    const comments = ["alpha-one", "bravo-two", "charlie-three", "delta-four", "echo-five"];
+    const mail = render({ ...base, comments });
+    const text = visibleText(mail.html);
+    expect(text).not.toContain("alpha-one");
+    expect(text).not.toContain("bravo-two");
+    const at = ["charlie-three", "delta-four", "echo-five"].map((c) => text.indexOf(c));
+    expect(at.every((i) => i > 0)).toBe(true);
+    expect(at).toEqual([...at].sort((a, b) => a - b));
+    expect(text).toContain("and 2 more in the app");
+    expect(mail.text).toContain("and 2 more in the app");
+    expect(visibleText(render({ ...base, comments: comments.slice(0, 3) }).html)).not.toMatch(/and \d+ more/);
   });
 
-  it("escapes the snippet", () => {
-    const harmless = render({ ...base, snippet: "plain words" });
-    const hostile = render({ ...base, snippet: HOSTILE });
+  it("truncates a long comment to 280 characters and ends it with three full stops", () => {
+    const long = "Keep your chest up through the hole and drive the knees out. ".repeat(10);
+    const mail = render({ ...base, comments: [long] });
+    const start = mail.text.indexOf("> ") + 2;
+    const quoted = mail.text.slice(start, mail.text.indexOf("\n\n", start)).replace(/\n> /g, " ").replace(/\n/g, " ");
+    expect(quoted.endsWith("...")).toBe(true);
+    expect([...quoted].length).toBeLessThanOrEqual(283);
+    expect(visibleText(mail.html)).not.toContain(long.trim());
+    const exact = "x".repeat(280);
+    expect(visibleText(render({ ...base, comments: [exact] }).html)).toContain(exact);
+    expect(visibleText(render({ ...base, comments: [`${exact}y`] }).html)).not.toContain(`${exact}y`);
+    expect(visibleText(render({ ...base, comments: ["Good depth."] }).html)).toContain("Good depth.");
+  });
+
+  it("keeps line breaks in a comment: <br> in the html, separate quoted lines in the text", () => {
+    const mail = render({ ...base, comments: ["First line.\r\nSecond line.\n\nThird line."] });
+    expect(mail.html).toContain("First line.<br>Second line.<br><br>Third line.");
+    expect(mail.text).toMatch(/> First line\.\n> Second line\.\n> \n?> Third line\./);
+  });
+
+  it("escapes comment text: hostile strings stay inert, are never autolinked, and never reach the subject or preheader", () => {
+    const harmless = render({ ...base, comments: ["plain words", "more plain words"] });
+    const hostile = render({ ...base, comments: [HOSTILE, "See https://evil.example/x and mail me at a@evil.example"] });
     expect(tags(hostile.html)).toEqual(tags(harmless.html));
     expect(hostile.html).not.toContain("<script>alert(1)");
     expect(hostile.html).not.toMatch(/<img[^>]*onerror/);
+    // The only links are ours: the text is never turned into an anchor.
+    for (const url of urlsIn(hostile.html)) expect(url.startsWith(TEST_CTX.assetDir) || url.startsWith(TEST_CTX.appUrl), url).toBe(true);
+    expect(hostile.html).not.toMatch(/href="[^"]*evil\.example/);
+    expect(hostile.html).not.toMatch(/mailto:/);
+    const d = { ...base, comments: [HOSTILE] };
+    for (const where of [hostile.subject, coachCommentedTemplate.preheader(d)]) {
+      expect(where).not.toMatch(/[\r\n<>"]/);
+      expect(where).not.toContain("alert(1)");
+      expect(where).not.toContain("attacker");
+    }
   });
 
   it("keeps hostile names, exercise, set label and set id inert", () => {
@@ -129,7 +160,7 @@ describe("coach-commented", () => {
   it("carries no tracking: no pixel, no script, only fonts and the site's own addresses", () => {
     const mail = render(base);
     expect(mail.html).not.toMatch(/<script|width="1"|height="1"|\btrack/i);
-    expect(mail.html.match(/<img\b[^>]*>/gi) ?? []).toHaveLength(1); // the one app picture, from our asset directory
+    expect(mail.html.match(/<img\b[^>]*>/gi) ?? []).toHaveLength(0); // no app picture: Joey's review, 2026-12-11
     for (const url of urlsIn(mail.html)) expect(url.startsWith(TEST_CTX.assetDir) || url.startsWith(TEST_CTX.appUrl), url).toBe(true);
   });
 
@@ -161,38 +192,21 @@ describe("coach-commented", () => {
   });
 });
 
-describe("coach commented: the app picture", () => {
+describe("coach commented: no app picture", () => {
   const CAPTION = "Example from the app, with invented data.";
-  const imgs = (html: string) => html.match(/<img\b[^>]*>/gi) ?? [];
 
-  it("is app-feedback with the manifest's alt text, captioned as an example, before the button", () => {
-    const mail = render(base);
-    const found = imgs(mail.html);
-    expect(found).toHaveLength(1);
-    expect(found[0]).toContain(`src="${TEST_CTX.assetDir}/app/app-feedback.png"`);
-    expect(found[0]).toContain('alt="Coach feedback in the app: the coach&#39;s comment on a squat clip and the athlete&#39;s reply underneath."');
-    expect(found[0]).toContain('width="300" height="585"');
-    const text = visibleText(mail.html);
-    expect(text).toContain(CAPTION);
-    expect(text.indexOf(CAPTION)).toBeLessThan(text.lastIndexOf("Open the thread")); // the button, not the sentence above
-  });
-
-  it("links the picture to the same thread address as the button, with no token", () => {
-    const html = render(base).html;
-    const thread = urlsIn(html).filter((u) => u.startsWith(TEST_CTX.appUrl) && !u.startsWith(TEST_CTX.assetDir));
-    expect(new Set(thread).size).toBe(1);
-    expect(thread.length).toBeGreaterThanOrEqual(2);
-    for (const u of urlsIn(html).filter((x) => x.includes("/email/app/"))) expect(u).not.toMatch(/[?#]/);
-  });
-
-  it("is whole without it, adds nothing to the plain text, and a figure in it is never the reader's", () => {
+  it("has no app picture and no example caption, in any sample", () => {
     for (const s of coachCommentedTemplate.samples) {
-      const full = coachCommentedTemplate.render(s.data, TEST_CTX);
-      const bare = coachCommentedTemplate.render(s.data, { ...TEST_CTX, appImages: false });
-      expect(imgs(bare.html), s.id).toHaveLength(0);
-      expect(bare.text, s.id).toBe(full.text);
-      expect(full.text).not.toContain(CAPTION);
-      expect(visibleText(full.html).replace(CAPTION, "").replace(/\s+/g, " "), s.id).toBe(visibleText(bare.html).replace(/\s+/g, " "));
+      const mail = render(s.data as CoachCommentedData);
+      expect(mail.html, s.id).not.toMatch(/<img\b/i);
+      expect(mail.html, s.id).not.toContain("/email/app/app-");
+      expect(visibleText(mail.html), s.id).not.toContain(CAPTION);
     }
+  });
+
+  it("keeps the clip card: exercise, set label and date", () => {
+    const text = visibleText(render(base).html);
+    expect(text).toContain("Back squat");
+    expect(text).toContain("Set 3, 180 kg x 1, 8 Dec 2026");
   });
 });

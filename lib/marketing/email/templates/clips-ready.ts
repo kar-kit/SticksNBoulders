@@ -1,4 +1,4 @@
-import { appScreenshot, button, clipCard, defineBlockEmail, firstName, headline, paragraph, summaryCard, ukDate } from "../kit";
+import { button, clipCard, defineBlockEmail, firstName, headline, paragraph, summaryCard, ukDate } from "../kit";
 import { coachClipPath, COACH_REVIEW_PATH } from "@/lib/push/links";
 
 /**
@@ -14,8 +14,8 @@ import { coachClipPath, COACH_REVIEW_PATH } from "@/lib/push/links";
  * Both are the same address for every coach of that athlete and carry stable ids, no
  * token. The batch lists at most five clips, then "and N more".
  *
- * Pictures (docs/email-media.md), one large one an email: a single clip shows the poster card;
- * several show the Review inbox animation, captioned as an example, instead of the card.
+ * One picture an email, and it is the poster card for the first clip (a single clip, or the first of
+ * several, above the list). No example screenshot: Joey's review (2026-12-11) dropped it.
  * The poster is the same generic drawing for every email (public/email/app,
  * from the media set). A real frame would need a per-clip, per-recipient image
  * address, which the kit's no-tracking rule forbids and which would put gated
@@ -125,12 +125,10 @@ export const clipsReadyTemplate = defineBlockEmail<ClipsReadyData>({
     return [
       headline(total === 1 ? `${who} sent a clip from their session` : `${who} sent ${total} clips from their session`),
       paragraph(`Session finished ${ukDate(d.finishedAt)}.`, "muted"),
-      // One large picture an email. One clip: its poster card, which opens that clip. Several: the Review inbox
-      // animation (the queue the button opens), and every shown clip in the list. The animation's first frame is the
-      // whole queue, so Outlook for Windows, which shows only a first frame, still has a complete picture.
-      ...(total === 1
-        ? [clipCard({ title: first.exercise, meta: first.setLabel, href, poster: ctx.appImages === false ? undefined : POSTER })]
-        : [appScreenshot({ name: "app-clips-ready", href })]),
+      // The poster card for the first clip: it opens that clip for one, the review queue for several (then the
+      // list below names every shown clip). A generic poster, the same for every recipient. A slot: with
+      // ctx.appImages off it is the plain dark tile.
+      clipCard({ title: first.exercise, meta: first.setLabel, href, poster: ctx.appImages === false ? undefined : POSTER }),
       ...(total === 1 ? [] : [summaryCard(shown.map((c) => ({ label: c.exercise, value: c.setLabel })))]),
       ...(more > 0 ? [paragraph(`and ${more} more`, "muted")] : []),
       button({ label: total === 1 ? "Review clip" : "Review clips", href }),

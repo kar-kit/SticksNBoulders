@@ -77,23 +77,18 @@ describe("clips ready to review", () => {
   const CAPTION = "Example from the app, with invented data.";
   const appImgs = (html: string) => (html.match(/<img\b[^>]*>/gi) ?? []).filter((t) => t.includes("/email/app/"));
 
-  it("uses one large picture and one button per email, whatever the count: the poster card for one clip, the animation for several", () => {
-    const one = render(ONE).html;
-    expect(one.match(/app-clip-poster\.png/g)).toHaveLength(2); // `background` attribute and the style's url()
-    expect(appImgs(one)).toHaveLength(0);
-    expect(one).not.toContain(CAPTION);
-    for (const d of [FOUR, OVERFLOW]) {
+  it("uses the generic poster card for the first clip, whatever the count, and no example screenshot", () => {
+    for (const d of [ONE, FOUR, OVERFLOW]) {
       const { html } = render(d);
-      expect(html).not.toContain("app-clip-poster.png");
-      const imgs = appImgs(html);
-      expect(imgs).toHaveLength(1);
-      expect(imgs[0]).toContain('src="https://www.sticksnboulders.co.uk/email/app/app-clips-ready.gif"');
-      expect(imgs[0]).toContain('alt="The Review inbox: the coach types a short comment on a waiting clip, sends it and the next clip comes up."');
-      expect(imgs[0]).toContain('width="600" height="410"');
-      expect(imgs[0]).not.toContain("srcset");
-      expect(visibleText(html)).toContain(CAPTION);
+      expect(html.match(/app-clip-poster\.png/g)).toHaveLength(2); // `background` attribute and the style's url()
+      expect(appImgs(html)).toHaveLength(0);
+      expect(html).not.toContain("app-clips-ready");
+      expect(visibleText(html)).not.toContain(CAPTION);
       expect(html.match(/Review clips?\b/g)?.length).toBeGreaterThanOrEqual(1);
     }
+    // The card is the first clip's, above the list.
+    const four = visibleText(render(FOUR).html);
+    expect(four.indexOf("Bench press")).toBeGreaterThan(-1);
   });
 
   it("lists every shown clip when several are sent, so the first is not lost with the card", () => {
@@ -102,7 +97,7 @@ describe("clips ready to review", () => {
     expect(render(ONE).text).toContain("Back squat\nSet 3, 180 kg x 1");
   });
 
-  it("makes the animation a link to the review queue, like the button, with no token", () => {
+  it("makes the poster card a link to the review queue for several clips, like the button, with no token", () => {
     const html = render(FOUR).html;
     const links = urlsIn(html).filter((u) => u === REVIEW);
     expect(links.length).toBeGreaterThanOrEqual(2);
