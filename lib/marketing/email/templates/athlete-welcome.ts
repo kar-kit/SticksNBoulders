@@ -1,5 +1,5 @@
 import { CONTACT_EMAIL } from "../../config";
-import { appScreenshot, button, defineBlockEmail, firstName, headline, linkParagraph, paragraph, signoff, steps } from "../kit";
+import { appScreenshot, button, defineBlockEmail, firstName, headline, linkParagraph, paragraph, signoff, steps, strongParagraph } from "../kit";
 
 /**
  * Sent to an athlete the moment they redeem an early-access code and their
@@ -55,7 +55,7 @@ export const athleteWelcomeTemplate = defineBlockEmail<AthleteWelcomeData>({
     return [
       headline("Thank you for joining the early access programme"),
       paragraph(`Hi ${name}, your account is ready. Sticks N Boulders is still being built, and you are one of the first people using it, so your feedback shapes what we do next.`),
-      ...(coach === null ? [] : [paragraph(`You are linked to ${coach}, so they can see the sessions you log.`)]),
+      ...(coach === null ? [] : [strongParagraph({ before: "You are linked to ", strong: coach, after: ", so they can see the sessions you log." })]),
       steps([
         { title: "Open the app", body: "Sign in with the email address you joined with." },
         { title: "Log your first session", body: `Tap Log, then Start a session, and add your first exercise.${coach === null ? "" : " Today shows what is planned for you."}` },

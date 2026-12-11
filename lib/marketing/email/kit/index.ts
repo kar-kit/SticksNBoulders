@@ -23,6 +23,7 @@ export {
   spacer,
   statTiles,
   steps,
+  strongParagraph,
   summaryCard,
   weekChart,
   type ImageRef,
