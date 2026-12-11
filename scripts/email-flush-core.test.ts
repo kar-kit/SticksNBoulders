@@ -194,7 +194,7 @@ describe("a real run with the switch on refuses to start unless everything is de
   });
 
   it("a dry run is unchanged: an empty or missing allowlist still reads as everyone, and nothing is refused", async () => {
-    for (const env of [{}, { EMAIL_NOTIFICATIONS_ALLOWLIST: "" }, { EMAIL_NOTIFICATIONS_ALLOWLIST: "*" }]) {
+    for (const env of [{}, { EMAIL_NOTIFICATIONS_ALLOWLIST: "" }, { EMAIL_NOTIFICATIONS_ALLOWLIST: "*" }] as Array<Record<string, string>>) {
       const { code, logs, p } = await run([], env);
       expect(code).toBe(0);
       expect(p.calls).toEqual(["listDue"]);
