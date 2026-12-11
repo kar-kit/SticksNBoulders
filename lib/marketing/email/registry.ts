@@ -1,10 +1,15 @@
 import type { AnyEmailTemplate } from "./kit";
+import { athleteRepliedTemplate } from "./templates/athlete-replied";
 import { athleteWelcomeTemplate } from "./templates/athlete-welcome";
 import { autoReplyTemplate } from "./templates/auto-reply";
+import { clipsReadyTemplate } from "./templates/clips-ready";
 import { coachAthleteJoinedTemplate } from "./templates/coach-athlete-joined";
+import { coachCommentedTemplate } from "./templates/coach-commented";
 import { kitGalleryTemplate } from "./templates/kit-gallery";
 import { notificationTemplate } from "./templates/notification";
 import { programUpdatedTemplate } from "./templates/program-updated";
+import { weeklySummaryTemplate } from "./templates/weekly-summary";
+import { workoutCompletedTemplate } from "./templates/workout-completed";
 
 /**
  * Every email template, in one list. The dashboard preview, the offline render
@@ -18,12 +23,17 @@ import { programUpdatedTemplate } from "./templates/program-updated";
  * conflict. (If it does conflict, keep both lines.)
  */
 export const EMAIL_TEMPLATES: readonly AnyEmailTemplate[] = [
+  athleteRepliedTemplate,
   athleteWelcomeTemplate,
   autoReplyTemplate,
+  clipsReadyTemplate,
   coachAthleteJoinedTemplate,
+  coachCommentedTemplate,
   kitGalleryTemplate,
   notificationTemplate,
   programUpdatedTemplate,
+  weeklySummaryTemplate,
+  workoutCompletedTemplate,
 ];
 
 export function findTemplate(id: string): AnyEmailTemplate | undefined {

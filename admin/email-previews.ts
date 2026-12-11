@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { appImageFiles } from "../lib/marketing/email/kit/app-images";
+import { brandImageFiles } from "../lib/marketing/email/kit/brand";
+import { motionFiles } from "../lib/marketing/email/kit/motion";
 import { PREVIEW_GROUPS, PREVIEW_TEMPLATES, isPreviewId, isPreviewSample, renderPreview } from "../lib/marketing/email/previews";
 import type { EmailPreviews } from "./handler";
 
@@ -18,6 +20,9 @@ export const EMAIL_ASSET_TYPES: Readonly<Record<string, string>> = {
   "fonts/plexmono-500.woff2": "font/woff2",
   // The real-app pictures (public/email/app): every file the manifest lists, and nothing else.
   ...Object.fromEntries(appImageFiles().map((f) => [f.path, f.type])),
+  // The header logo (public/email/brand) and the animated header bands with their stills (public/email/motion), likewise.
+  ...Object.fromEntries(brandImageFiles().map((f) => [f.path, f.type])),
+  ...Object.fromEntries(motionFiles().map((f) => [f.path, f.type])),
 };
 
 /**

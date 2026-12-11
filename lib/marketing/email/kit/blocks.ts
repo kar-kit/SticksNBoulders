@@ -2,6 +2,7 @@ import { escapeHtml as e, plain } from "../escape";
 import { MONO, SANS } from "../tokens";
 import { APP_IMAGE_CAPTION, APP_IMAGE_DIR, appImage } from "./app-images";
 import { escapeLines, safeAssetPath, safeUrl } from "./format";
+import { MOTION_DIR, motionBand } from "./motion";
 import { ACCENT_FILL, CLASS, ON_ACCENT } from "./theme";
 import type { Block, EmailContext, Palette, RenderEnv } from "./types";
 
@@ -363,6 +364,30 @@ export function appScreenshot(options: { name: string; href?: string }): Block {
   });
 }
 
+// --- Motion ----------------------------------------------------------------
+
+/**
+ * The template's animated header band, by its manifest name (the template's own id:
+ * `motion({ name: "athlete-welcome" })`). Put it first in `blocks`: it sits directly
+ * under the layout's logo and above the headline. One per email.
+ *
+ * Generic and shape-only: no text, no recipient data, no figure (so nothing in it can
+ * disagree with the live words below it). Frame 1 of the GIF is the finished scene, which
+ * is all Outlook for Windows shows, and the GIF stops on that frame after its last loop.
+ * The alt text is the manifest's. `ctx.animations === false` sends the still PNG of frame 1
+ * instead, so no email moves. Nothing in the plain-text part.
+ */
+export function motion(options: { name: string }): Block {
+  const band = motionBand(options.name);
+  return block("", (env) => {
+    const { p, ctx } = env;
+    const file = ctx.animations === false ? band.still : band.gif;
+    const src = `${ctx.assetDir}/${MOTION_DIR}/${appFile(file)}`;
+    const tag = `<img src="${e(src)}" width="${band.width}" height="${band.height}" alt="${e(band.alt)}" class="${CLASS.border}" style="display:block;width:100%;max-width:${band.width}px;height:auto;box-sizing:border-box;border:1px solid ${p.border};border-radius:8px;${sans}font-size:14px;line-height:20px;color:${p.text};">`;
+    return row(p, "24px 36px 0 36px", tag);
+  });
+}
+
 // --- Conversation ----------------------------------------------------------
 
 /**
@@ -384,6 +409,23 @@ export function commentBubble(options: { author: string; text: string; when?: st
       `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="${CLASS.surface} ${CLASS.border}" bgcolor="${p.surface}" style="width:100%;background-color:${p.surface};border:1px solid ${p.border};border-radius:4px 14px 14px 14px;"><tr><td style="padding:14px 16px;">${label(p, head)}<div class="${CLASS.text}" style="margin-top:4px;${sans}font-size:16px;line-height:24px;color:${p.text};">${escapeLines(body)}</div></td></tr></table>`,
     ),
   );
+}
+
+/**
+ * A batch of comments as bubbles, oldest first: the latest `maxShown` (3 by default), each clipped to
+ * `maxLength` (280), then "and N more in the app" for the older ones. Blank entries are dropped.
+ * Returns no blocks at all for an empty batch, never an empty bubble or "and 0 more".
+ * Body only, like `commentBubble`: never feed it into a subject or preheader.
+ */
+export function commentBubbles(options: { author: string; texts: readonly string[]; maxShown?: number; maxLength?: number }): Block[] {
+  const texts = options.texts.filter((t) => typeof t === "string" && t.trim() !== "");
+  const maxShown = Math.max(1, options.maxShown ?? 3);
+  const shown = texts.slice(-maxShown);
+  const older = texts.length - shown.length;
+  return [
+    ...shown.map((text) => commentBubble({ author: options.author, text, maxLength: options.maxLength ?? 280 })),
+    ...(older > 0 ? [paragraph(`and ${older} more in the app`, "muted")] : []),
+  ];
 }
 
 // --- Charts ----------------------------------------------------------------

@@ -1,4 +1,4 @@
-import { appScreenshot, button, defineBlockEmail, firstName, headline, paragraph, signoff, summaryCard, ukTime } from "../kit";
+import { appScreenshot, button, defineBlockEmail, firstName, headline, motion, paragraph, signoff, summaryCard, ukTime } from "../kit";
 
 /**
  * Sent to the coach a code was issued under, when someone redeems it and the
@@ -45,6 +45,7 @@ export const coachAthleteJoinedTemplate = defineBlockEmail<CoachAthleteJoinedDat
   blocks: (d, ctx) => {
     const name = firstName(d.athleteName, "A new athlete");
     return [
+      motion({ name: "coach-athlete-joined" }),
       headline(`${name} has joined using your code`),
       paragraph("They created a Sticks N Boulders account with an early-access code issued under your name, and they are on your roster now."),
       summaryCard([

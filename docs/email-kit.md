@@ -92,8 +92,9 @@ layouts, so those files only register them.
 | `subject(data)`, `preheader(data)` | See "Subjects and preheaders" |
 | `render(data, ctx)` | Returns `{ subject, html, text }`. `defineBlockEmail` builds it from `blocks` |
 
-`ctx` is `{ assetDir, appUrl, appImages? }`: where fonts and shared images are served from,
-the app origin for buttons, and an optional switch that leaves the app pictures out. Both come from configuration, never from a
+`ctx` is `{ assetDir, appUrl, appImages?, animations? }`: where fonts and shared images are served from,
+the app origin for buttons, an optional switch that leaves the app pictures out, and an optional
+switch that drops every animation (`animations: false`, see "Motion"). All come from configuration, never from a
 person. In the preview `assetDir` is `/emails/assets` (served by the dashboard)
 and `appUrl` is the site.
 
@@ -116,6 +117,7 @@ escaped by the block; no block takes HTML.
 | steps | `steps([{ title, body? }])`. Numbered | `1. Title` and indented body |
 | clip card | `clipCard({ title, meta?, href, poster? })`. Play badge over a poster; plain dark tile with the badge when there is none | title, meta, `Watch: url` |
 | comment bubble | `commentBubble({ author, text, when?, maxLength? })`. Clipped at 400 characters by default | `Author, when:` then quoted lines |
+| comment bubbles | `commentBubbles({ author, texts, maxShown?, maxLength? })`. A batch, oldest first: the latest 3 as bubbles, each clipped at 280 characters, then "and N more in the app". Blank entries dropped; an empty batch gives no blocks | as the bubble, per comment |
 | week chart | `weekChart({ title?, days: [{ label, value, display?, highlight? }], image? })`, two to seven days. Bars are table cells; `image` swaps in a rendered picture | `Mon 5.4t, Tue 0, ...` |
 | image | `image({ src, alt, width, height })`. `alt` is required | `[alt]` |
 | app picture | `appScreenshot({ name, href? })`. A real-app capture from `public/email/app` by its manifest name (`"app-today"`). Alt, size and the 2x file come from the manifest; a picture with fixture figures always gets the fixed example caption; `ctx.appImages === false` leaves it out | nothing |
@@ -132,7 +134,7 @@ hand-built block list, `controllerLine()`.
 
 ### What the layout adds
 
-A preheader, a wordmark header, your blocks, and a footer with: the `reason`
+A preheader, the brand header (below), your blocks, and a footer with: the `reason`
 sentence and the controller line built from `LEGAL` in `lib/marketing/config.ts`,
 the same constant the legal pages print. The plain text ends with the same footer
 after a `--` line.
@@ -154,6 +156,66 @@ tests (`kit.test.ts` "manage line GUARD" and "WIRING GATE", and the "promises no
 to change" test in `registry.test.ts`) in the same PR. A test fails today if the
 claim renders while the switch is off.
 
+### Brand header
+
+Every kit email opens with the app's own logo, top left, above the content: the mark
+from `public/mark-transparent.png` (the file the marketing site header draws), with the
+name "Sticks N Boulders" in live text beside it. The mark is **not redrawn**:
+`scripts/email-assets/build-brand.mts` only resizes it into `public/email/brand/snb-mark.png`
+(38 by 36) and `snb-mark@2x.png`, and writes `public/email/brand/manifest.json` (size, bytes,
+a 20 KB budget each, alt "Sticks N Boulders"). Its background is transparent, so the one file
+serves the light and the dark design; the name beside it recolours through the kit's `k-text`
+class like any other text. The mark links to the site root (`${ctx.appUrl}/`, https, no query,
+the same for everyone). Its alt text says the name, so the live text beside it is marked
+`aria-hidden`. The plain-text part starts with the line `Sticks N Boulders`.
+
+It comes from `layout.ts`, so a template does nothing to get it. The two early-access
+emails (`templates/auto-reply.ts`, `templates/notification.ts`) predate the kit and keep their
+own layouts: the auto-reply carries the mark and name inside its hero GIF, not as a separate
+image; the notification to Joey has no picture. Template tests that count the pictures or
+addresses a template adds use `withoutLogo(html)` from `kit/testing.ts`, so the header does not count.
+
+## Motion
+
+Each kit email can open with one animated header band, directly under the logo and above the
+headline: `motion({ name: "athlete-welcome" })` as the first block. The name is the template's own
+id. Eight bands exist (athlete-welcome, coach-athlete-joined, program-updated, weekly-summary,
+workout-completed, clips-ready, coach-commented, athlete-replied), drawn by
+`scripts/email-assets/motion-scene.ts` and built by `npx tsx scripts/email-assets/build-motion.mts`
+(Chromium and ImageMagick, the same pipeline as the early-access hero) into
+`public/email/motion/<name>.gif`, `<name>-still.png` and `manifest.json`.
+
+All eight templates wire their band as the first block (`motion({ name: "<template id>" })`).
+Two overlap in meaning with a picture further down and are worth a second look: `clips-ready`
+(the band's play button, then a poster-backed clip card) and `coach-athlete-joined` (a roster
+animation, then the real roster screenshot).
+
+The rules every band keeps, and the tests hold:
+
+- **Generic, shapes only.** No text, no recipient data, no figure. Nothing in a band can
+  state a name, a number or a result, so nothing can disagree with the live words under it.
+  (The workout band ends on a gold tick, not a "PR" badge: a session need not have a PR. The
+  weekly band's bars are decoration with no axis or label.)
+- **Frame 1 is the finished scene**, a complete design, because Outlook for Windows shows only
+  the first frame. The last frame is pixel-identical to it, so the GIF loops twice more
+  (`MOTION_LOOPS`, a finite count) and rests on that frame.
+- **528 by 176 CSS pixels** (the card's content width), drawn at 2x so it stays sharp on a phone,
+  under the 400 KB animation budget (`ANIMATION_BUDGET_BYTES`; each is far smaller, see the manifest).
+  Alt text comes from the manifest.
+- **A barbell is loaded the right way round.** Largest plate inside, against the sleeve shoulder, stepping
+  down going out, collar outermost, mirrored; and loaded biggest first. `scripts/email-assets/barbell.ts`
+  draws every barbell (the athlete-welcome band, the clip poster in `capture-app.mts`, the dashboard's
+  `admin/email-fixtures/poster.jpg` via `build-fixture-poster.mts`), and `barbell.test.ts` holds the order in
+  every frame.
+- **Dark-mode safe.** The band has its own dark ground and a 1px border in the scheme's border
+  colour, so it sits on the light and the dark card alike.
+- **One animation an email.** The kit allows one large picture, and a band is the animation.
+- `ctx.animations === false` sends `<name>-still.png` (frame 1) instead of the GIF: the design
+  stays, nothing moves. It is for a send that must not animate. Nothing in the plain-text part.
+
+`npx tsx scripts/email-assets/render-motion-previews.mts [outDir]` renders every band inside
+the real layout: frame 1, frame strips, the resting frame, desktop and phone, light and dark.
+
 ## The rules
 
 These are the early-access emails' principles (header of `auto-reply.ts`), kept.
@@ -174,14 +236,15 @@ These are the early-access emails' principles (header of `auto-reply.ts`), kept.
   has no query string or fragment. The one-clip link in `clips-ready` (design D2,
   `coachClipPath`) is the other: the same athlete id plus the set id in a `?clip=`
   query, the same address for every coach of that athlete, and the only query a
-  test allows. The web fonts are the only asset requests, and
-  they are one address for all. [Inference] Joey should confirm this rule when he
+  test allows. The web fonts are not the only asset requests: the app
+  pictures and animations (`public/email/app`) are fetched too, each from one address
+  for all recipients. [Inference] Joey should confirm this rule when he
   answers G5, which relaxes the same principle for the signed unsubscribe link.
 - **Images are slots with alt text.** A clip poster is decoration (the title
   carries the meaning) and must be a stable, public address with no token. With
   none, the tile still shows.
 - **App pictures** (`appScreenshot`, from `public/email/app`, see
-  `docs/email-media.md`): the real UI over invented data, never a real athlete,
+  `docs/email-media.md`): **only `coach-athlete-joined` uses one** (Joey's review, 2026-12-11: the other emails dropped the "Example from the app" picture and caption; `media.test.ts` fails if any other template renders an app picture or that caption). The kit block and manifest stay for it. the real UI over invented data, never a real athlete,
   coach or clip frame. One large picture an email, counting a poster-backed clip
   card. The picture is declared by its manifest name only: the alt text, the size
   and the 2x file are read from `manifest.json` (`kit/app-images.ts`), so a template
@@ -209,6 +272,16 @@ line of the body that a client may use as a preview. `subjectLine` keeps a
 subject to one line of at most 100 characters without angle brackets or control
 characters; it cannot know what you put in it.
 
+### The two comment emails show the text
+
+**G1 decided by Joey 2026-12-11: comment text IS shown in both comment emails (coach comment to athlete, athlete reply to coach); subjects and preheaders stay text-free. Gates before any send: privacy page and consent wording must say comment text goes to Resend (Mackey), producer sends 7a only when consent held or gate off.**
+
+`coach-commented` takes `comments: string[]` and `athlete-replied` takes `replies: string[]`: the batch's new texts from the other person, oldest first, one to n. The count in the headline and subject is derived from the array, so a producer passes the whole batch (the 15-minute window keeps it small), not a capped slice. Both show the latest three in quoted bubbles (`commentBubbles`), each clipped at 280 characters with an ellipsis (three full stops), then "and N more in the app". Line breaks are kept; the text is escaped and never turned into a link. The old `snippet` option and its sample are gone: the text is the default.
+
+**Reply text is the athlete's health-gated data (design B2 row 7a), and the `athlete-replied` template CANNOT check consent.** It renders whatever `replies` it is given. The future producer must supply `replies` only when consent is held or the gate is off, and send nothing at all otherwise. An empty array is not a way to withhold: the email would still announce a reply. The same sentence is in the template's header comment and its dashboard note, and a test pins both.
+
+The subject, the preheader and the hidden preview line stay fixed words plus a first name. Tests feed a sentinel and a hostile string through both and check they never appear there.
+
 ## What is checked for free
 
 `registry.test.ts` runs for every template, sample and scheme it declares:
@@ -221,6 +294,13 @@ word, American spelling or "Sick" in the page, text, subject and preheader; a
 plain-text part with no markup and no line of words over 72 characters (a long
 address on its own line is kept whole); and a clean render
 through the preview.
+
+`kit/brand-motion.test.ts` covers the brand header (the logo is the first picture, linked
+to the site root, plain text starts with the name) in every kit template and sample, and the
+motion bands (files exist and sit in budget, a finite loop count, alt text, no token in any
+address, `animations: false` sends the still, at most one band, under the logo and above the
+headline). `scripts/email-assets/motion-scene.test.ts` checks the scenes draw without bad
+numbers and carry no text.
 
 `kit.test.ts` covers the kit itself: contrast of both palettes, escaping in every
 block, the palette-class rule, the layout's meta tags, footer and text.
@@ -254,6 +334,7 @@ more.
   real recipient (Mackey 6, Kyle Tier C 13). Left untouched here on purpose.
 - **Manage notifications** is off (above). A sender must not turn it on before the
   preferences page and the unsubscribe route exist.
+- **Comment text in email (G1).** The privacy page and the consent wording must say comment text goes to Resend (Mackey) before any comment email is sent. The 7a producer sends only when consent is held or the gate is off.
 - **Consent.** A pure send, degrade or skip function and a consent-cleared input
   type for the gated kinds belong in the wiring PR (Mackey 3).
 - **Resend, the privacy page, a verified sender domain, Reply-To, and Resend's own
@@ -265,7 +346,9 @@ more.
 
 None of this has been opened in a real mail client. Chromium renders the
 previews, and it reads every feature used. [Unverified] until a test message is
-opened in Apple Mail, Gmail (web and app) and Outlook for Windows. The clip
+opened in Apple Mail, Gmail (web and app) and Outlook for Windows. That includes
+the animated bands: GIF support differs by client (Outlook for Windows shows frame 1 only, and
+some clients ignore the loop count). The clip
 card's poster is a background image, so Outlook for Windows shows the dark tile
 and the play badge without the picture; that is by design.
 

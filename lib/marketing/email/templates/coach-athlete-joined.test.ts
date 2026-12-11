@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HOSTILE, MANAGE_CLAIM, TEST_CTX, urlsIn, visibleText } from "../kit/testing";
+import { HOSTILE, MANAGE_CLAIM, TEST_CTX, urlsIn, visibleText, withoutBrandPictures } from "../kit/testing";
 import { coachAthleteJoinedTemplate as template, type CoachAthleteJoinedData } from "./coach-athlete-joined";
 
 const DATA: CoachAthleteJoinedData = { athleteName: "Sam Example", joinedAt: "2026-11-23T09:10:00.000Z" };
@@ -39,8 +39,8 @@ describe("coach: athlete joined", () => {
 
   it("does not carry the athlete's address, and loads at most the one app picture", () => {
     expect(visibleText(mail.html)).not.toMatch(/@/);
-    expect(mail.html.match(/<img\b/gi) ?? []).toHaveLength(1);
-    expect(template.render(DATA, { ...TEST_CTX, appImages: false }).html).not.toMatch(/<img\b/i);
+    expect(withoutBrandPictures(mail.html).match(/<img\b/gi) ?? []).toHaveLength(1);
+    expect(withoutBrandPictures(template.render(DATA, { ...TEST_CTX, appImages: false }).html)).not.toMatch(/<img\b/i);
     expect(mail.text).not.toMatch(/@/);
   });
 

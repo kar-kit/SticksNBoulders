@@ -1,4 +1,4 @@
-import { appScreenshot, button, clip, defineBlockEmail, firstName, headline, paragraph, steps, summaryCard, type Block } from "../kit";
+import { button, clip, defineBlockEmail, firstName, headline, motion, paragraph, steps, summaryCard, type Block } from "../kit";
 
 /**
  * Email 2, "Program updated", to the athlete (docs: Email Notifications Design,
@@ -71,7 +71,7 @@ export const programUpdatedTemplate = defineBlockEmail<ProgramUpdatedData>({
       id: "block-published",
       label: "New block",
       data: {
-        coachName: "Rae Coach",
+        coachName: "Reese Coach",
         athleteName: "Sam Example",
         programName: "Winter Strength Block",
         change: "block-published",
@@ -85,9 +85,9 @@ export const programUpdatedTemplate = defineBlockEmail<ProgramUpdatedData>({
       id: "week-published",
       label: "New week",
       data: {
-        coachName: "Rae Coach",
+        coachName: "Reese Coach",
         athleteName: "Sam Example",
-        programName: "Winter Strength Block",
+        programName: "Autumn Volume Block",
         change: "week-published",
         weekNumber: 3,
         trainingDays: 3,
@@ -100,9 +100,9 @@ export const programUpdatedTemplate = defineBlockEmail<ProgramUpdatedData>({
       id: "week-edited",
       label: "Edited week",
       data: {
-        coachName: "Rae Coach",
+        coachName: "Reese Coach",
         athleteName: "Sam Example",
-        programName: "Winter Strength Block",
+        programName: "Strength Base Block",
         change: "week-edited",
         weekNumber: 2,
         trainingDays: 4,
@@ -147,7 +147,7 @@ export const programUpdatedTemplate = defineBlockEmail<ProgramUpdatedData>({
   reason: () => "You are getting this because your coach publishes and updates your program on Sticks N Boulders.",
   blocks: (d, ctx) => {
     const { coach, athlete, week, day } = words(d);
-    const out: Block[] = [];
+    const out: Block[] = [motion({ name: "program-updated" })];
 
     if (d.change === "block-published") out.push(headline("Your new program is live"));
     else if (d.change === "week-published") out.push(headline(week ? `${week} is live` : "A new week is live"));
@@ -178,8 +178,6 @@ export const programUpdatedTemplate = defineBlockEmail<ProgramUpdatedData>({
 
     // The same address for the picture and the button.
     const href = d.startsToday ? `${ctx.appUrl}/today` : `${ctx.appUrl}/today/program`;
-    // My program, from the media set: the real screen over invented data, captioned as an example. An optional slot.
-    out.push(appScreenshot({ name: "app-my-program", href }));
     out.push(button({ label: d.startsToday ? "Open today" : "See your week", href }));
 
     const named = firstName(d.coachName, "");

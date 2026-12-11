@@ -22,7 +22,7 @@ import {
 import { firstName, safeAssetPath, safeUrl, subjectLine, ukDate, ukTime } from "./format";
 import { MANAGE_NOTIFICATIONS_LIVE, MANAGE_PATH, controllerLine, renderEmail } from "./layout";
 import { ACCENT_FILL, CLASS, DARK, LIGHT, ON_ACCENT } from "./theme";
-import { HOSTILE, MANAGE_CLAIM, TEST_CTX, urlsIn, visibleText } from "./testing";
+import { HOSTILE, MANAGE_CLAIM, TEST_CTX, urlsIn, visibleText, withoutLogo } from "./testing";
 import { defineBlockEmail } from "./define";
 import { defineEmail, type Block, type Palette } from "./types";
 import { LEGAL } from "../../config";
@@ -386,7 +386,7 @@ describe("layout", () => {
   });
 
   it("plain text: blocks first, then a rule and the footer; no markup; wrapped for a terminal", () => {
-    expect(adaptive.text.startsWith("Hello\n\nBody text\n\nOpen: ")).toBe(true);
+    expect(adaptive.text.startsWith("Sticks N Boulders\n\nHello\n\nBody text\n\nOpen: ")).toBe(true);
     expect(adaptive.text).toContain("\n--\nYou joined.\n");
     expect(adaptive.text).not.toMatch(/<[a-z/][^>]*>/i);
     for (const line of adaptive.text.split("\n")) expect(line.length).toBeLessThanOrEqual(72);
@@ -410,7 +410,7 @@ describe("layout", () => {
       expect(mail.html).not.toMatch(/width="1"|height="1"|1x1|\btrack/i);
       const external = urlsIn(mail.html).filter((u) => /^(https?:)?\/\//.test(u) && !u.startsWith(TEST_CTX.assetDir) && !u.startsWith(TEST_CTX.appUrl));
       expect(external).toEqual([]);
-      expect(mail.html).not.toMatch(/<img\b/);
+      expect(withoutLogo(mail.html)).not.toMatch(/<img\b/); // the header logo is the one picture the layout adds itself
     }
   });
 
