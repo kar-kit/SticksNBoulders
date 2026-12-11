@@ -4,16 +4,22 @@ import { b2Rule, clearedFor, consentState, decide, gateSettingFrom, type B2Rule,
 const STATES: ConsentState[] = ["off", "held", "withheld", "unknown"];
 
 describe("which rule each email is under (design B2)", () => {
-  it("is exactly the table: 1a, 1b, 2, 4, 6, 7b always; 3 degrades; 5 and 7a are gated", () => {
+  it("is exactly the table: 1a, 1b, 2, 4 always; 3 and 6 degrade; 5, 7a and 7b are gated", () => {
     expect(b2Rule("access_redeemed")).toBe("always");
     expect(b2Rule("welcome")).toBe("always");
     expect(b2Rule("program_updated")).toBe("always");
     expect(b2Rule("weekly_summary")).toBe("always");
     expect(b2Rule("workout_completed")).toBe("degrade");
     expect(b2Rule("clips_ready")).toBe("gated");
-    expect(b2Rule("thread", "comment")).toBe("always");
-    expect(b2Rule("thread", "coach-reply")).toBe("always");
+    expect(b2Rule("thread", "comment")).toBe("degrade");
+    expect(b2Rule("thread", "coach-reply")).toBe("gated");
     expect(b2Rule("thread", "athlete-reply")).toBe("gated");
+  });
+
+  it("never leaves a coach's words under `always` (Mackey F2): only the four health-free emails are always", () => {
+    const always = OUTBOX_KINDS.filter((kind) => b2Rule(kind, kind === "thread" ? "comment" : undefined) === "always");
+    expect(always.sort()).toEqual(["access_redeemed", "program_updated", "weekly_summary", "welcome"]);
+    expect(b2Rule("thread", "coach-reply")).not.toBe("always");
   });
 
   it("treats a thread email with no variant as the athlete's words, so it fails closed", () => {
@@ -64,6 +70,24 @@ describe("decide: every rule against every state", () => {
     expect(decide("gated", "held").action).toBe("send");
     expect(decide("gated", "withheld")).toEqual({ action: "skip", reason: "no-consent" });
     expect(decide("gated", "unknown")).toEqual({ action: "defer" });
+  });
+
+  it("a coach's opening comment (6) draws its text only when off or held, like email 3's clip line", () => {
+    const rule = b2Rule("thread", "comment");
+    expect(rule).toBe("degrade");
+    for (const state of STATES) expect(decide(rule, state).action).toBe("send");
+    expect(send(rule, "off")?.cleared.clips).toBe(true);
+    expect(send(rule, "held")?.cleared.clips).toBe(true);
+    expect(send(rule, "withheld")?.cleared.clips).toBe(false);
+    expect(send(rule, "unknown")?.cleared.clips).toBe(false);
+  });
+
+  it("a coach's reply (7b) is the 7a table: send when off or held, skip when withheld, defer when unknown", () => {
+    const rule = b2Rule("thread", "coach-reply");
+    expect(decide(rule, "off").action).toBe("send");
+    expect(decide(rule, "held").action).toBe("send");
+    expect(decide(rule, "withheld")).toEqual({ action: "skip", reason: "no-consent" });
+    expect(decide(rule, "unknown")).toEqual({ action: "defer" });
   });
 
   it("hands out proof of the check only on a send", () => {

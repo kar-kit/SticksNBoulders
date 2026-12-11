@@ -3,6 +3,8 @@ import {
   BATCH_SIZE,
   DAILY_CAP,
   MAX_AGE_MS,
+  AMBIGUOUS_RETRY_MS,
+  DRY_RUN_BUILD_CAP,
   MAX_ATTEMPTS,
   SENDING_TIMEOUT_MS,
   RETENTION_MS,
@@ -73,6 +75,8 @@ export interface OutboxRow {
   cutoff: Date | null;
   attempts: number;
   claimedAt: Date | null;
+  /** When the row was planned (`$createdAt`). Stable for the row's life, so it anchors the unsubscribe token and the row's age. */
+  createdAt: Date | null;
 }
 
 const asDate = (value: unknown): Date | null => {
@@ -106,6 +110,7 @@ export function outboxRowOf(raw: Record<string, unknown>): OutboxRow | null {
     cutoff: asDate(raw.cutoff),
     attempts,
     claimedAt: asDate(raw.claimed_at),
+    createdAt: asDate(raw.$createdAt),
   };
 }
 
@@ -113,15 +118,21 @@ export type Finish =
   | { to: "sent"; at: Date; providerId: string | null }
   | { to: "skipped"; reason: SkipReason }
   | { to: "failed"; attempts: number }
-  | { to: "retry"; attempts: number; dueAt: Date };
+  /** `keepCutoff`: the same window is sent again (an ambiguous failure, an error), so the payload and idempotency key stay identical. */
+  | { to: "retry"; attempts: number; dueAt: Date; keepCutoff?: boolean };
 
 export interface OutboxStore {
   /** Pending rows with `due_at <= now`, oldest first, at most `limit`. Raw, unparsed. */
   listDue(now: Date, limit: number): Promise<Array<Record<string, unknown>>>;
   /** Rows still `sending` that were claimed at or before `claimedBefore`. */
   listStaleSending(claimedBefore: Date, limit: number): Promise<Array<Record<string, unknown>>>;
-  /** Pending to sending, only if it still is pending. False when somebody else got there first. */
-  claim(row: OutboxRow, now: Date): Promise<boolean>;
+  /**
+   * Pending to sending, only if it still is pending AND still due (`due_at <= now`: a producer may have moved a debounced row
+   * on since it was listed). False when somebody else got there first or the row was rescheduled.
+   * `cutoff` (a batch email's upper window bound) is written in the SAME update as the claim, so a
+   * producer that opens the next window the moment this row stops being pending sees it.
+   */
+  claim(row: OutboxRow, now: Date, cutoff?: Date): Promise<boolean>;
   /** Sending back to pending, attempts untouched. */
   release(row: OutboxRow): Promise<void>;
   finish(row: OutboxRow, outcome: Finish): Promise<void>;
@@ -138,6 +149,11 @@ export interface Facts {
   b2: B2Rule;
   /** Whose health consent B2 asks about (the athlete). Null on a rule other than `always` reads as unknown. */
   consentAthleteId: string | null;
+  /**
+   * A batch email (clips, a comment thread) reads a window `(since, cutoff]`. The engine fixes the cutoff at the moment of the
+   * claim, writes it with the claim, and then builds up to it: nothing that arrives later is lost or sent twice.
+   */
+  windowed?: boolean;
 }
 export type Skip = { skip: SkipReason };
 export type BuiltForSend = BuiltEmail & { unsubscribe: PrefTarget | null };
@@ -145,8 +161,12 @@ export type BuiltForSend = BuiltEmail & { unsubscribe: PrefTarget | null };
 export interface ContentPort {
   /** What is needed to decide whether to send, WITHOUT resolving an address or reading comment text. */
   facts(row: OutboxRow): Promise<Facts | Skip>;
-  /** The email itself. Takes the proof that B2 was asked. */
-  build(row: OutboxRow, cleared: Cleared): Promise<BuiltForSend | Skip>;
+  /**
+   * The email itself. Takes the proof that B2 was asked, and, for a windowed row, the cutoff the claim fixed
+   * (a live run builds AFTER the claim). Deterministic for a given row and cutoff, so a rebuild after a crash or an
+   * ambiguous failure produces the same payload and the provider's idempotency key still matches.
+   */
+  build(row: OutboxRow, cleared: Cleared, cutoff?: Date): Promise<BuiltForSend | Skip>;
 }
 
 export interface ConsentPort {
@@ -185,18 +205,24 @@ export interface FlushReport {
   failed: number;
   /** Returned by the store but not pending and due: never claimed, never touched. */
   ignored: number;
-  /** A port threw, or the row was malformed: left alone. */
+  /** A port threw, or the row was malformed. A thrown row is put back five minutes (same key) so it cannot hold the head of the line. */
   errors: number;
+  /** The provider rejected a reused idempotency key with a different payload: the first send almost certainly landed. Never retried. */
+  unconfirmed: number;
+  /** Dry run only: rows counted as would-send without being built (the build cap). */
+  unbuilt: number;
+  /** Dry run only: rows built to prove they render, at most the build cap. */
+  built: number;
   recovered: number;
   pruned: number;
 }
 
-const emptyReport = (live: boolean): FlushReport => ({ live, due: 0, sent: 0, wouldSend: 0, skipped: {}, deferred: 0, retried: 0, failed: 0, ignored: 0, errors: 0, recovered: 0, pruned: 0 });
+const emptyReport = (live: boolean): FlushReport => ({ live, due: 0, sent: 0, wouldSend: 0, skipped: {}, deferred: 0, retried: 0, failed: 0, ignored: 0, errors: 0, unconfirmed: 0, unbuilt: 0, built: 0, recovered: 0, pruned: 0 });
 
 export const summaryLine = (r: FlushReport): string =>
-  `email-flush: ${r.live ? "LIVE" : "dry run (nothing is sent or written)"} due=${r.due} ${r.live ? `sent=${r.sent}` : `wouldSend=${r.wouldSend}`} deferred=${r.deferred} retried=${r.retried} failed=${r.failed} ignored=${r.ignored} errors=${r.errors} recovered=${r.recovered} pruned=${r.pruned} skipped=${JSON.stringify(r.skipped)}`;
+  `email-flush: ${r.live ? "LIVE" : "dry run (nothing is sent or written)"} due=${r.due} ${r.live ? `sent=${r.sent}` : `wouldSend=${r.wouldSend}`} deferred=${r.deferred} retried=${r.retried} failed=${r.failed} ignored=${r.ignored} errors=${r.errors} unconfirmed=${r.unconfirmed}${r.live ? "" : ` unbuilt=${r.unbuilt}`} recovered=${r.recovered} pruned=${r.pruned} skipped=${JSON.stringify(r.skipped)}`;
 
-type Decision = { kind: "skip"; reason: SkipReason } | { kind: "defer" } | { kind: "send"; cleared: Cleared; built: BuiltForSend };
+type Decision = { kind: "skip"; reason: SkipReason } | { kind: "defer" } | { kind: "send"; cleared: Cleared; facts: Facts };
 
 export async function flushOnce(deps: FlushDeps): Promise<FlushReport> {
   const { store, live } = deps;
@@ -205,7 +231,7 @@ export async function flushOnce(deps: FlushDeps): Promise<FlushReport> {
   const now = deps.now();
   const batch = deps.batchSize ?? BATCH_SIZE;
 
-  // Live only: a crash left these `sending`. Same attempts, so the same idempotency key.
+  // Live only: a crash left these `sending`. Same attempts and same cutoff, so the same idempotency key and the same payload.
   if (live) {
     for (const raw of await store.listStaleSending(new Date(now.getTime() - SENDING_TIMEOUT_MS), batch)) {
       const row = outboxRowOf(raw);
@@ -235,8 +261,16 @@ export async function flushOnce(deps: FlushDeps): Promise<FlushReport> {
     try {
       await handle(row, deps, report, now, sentThisRun);
     } catch {
-      // A port threw before the row was claimed: leave it pending. Its age bounds how long this can repeat.
+      // A port threw. Put the row back five minutes with the same attempts (so the same idempotency key): it leaves the
+      // head of the list, so rows that keep throwing cannot starve the ones behind them, and it ages out as `late`.
       report.errors += 1;
+      if (live) {
+        try {
+          await store.finish(row, { to: "retry", attempts: row.attempts, dueAt: new Date(now.getTime() + AMBIGUOUS_RETRY_MS), keepCutoff: true });
+        } catch {
+          // The row stays as it is (pending, or `sending` and recovered after ten minutes).
+        }
+      }
     }
   }
 
@@ -284,32 +318,76 @@ async function handle(row: OutboxRow, deps: FlushDeps, report: FlushReport, now:
   }
 
   if (!deps.live) {
-    report.wouldSend += 1;
     sentThisRun.set(row.recipientId, (sentThisRun.get(row.recipientId) ?? 0) + 1);
+    // Prove it renders, for the first few only: the same fifty rows would otherwise be rebuilt every minute.
+    if (report.built >= DRY_RUN_BUILD_CAP) {
+      report.wouldSend += 1;
+      report.unbuilt += 1;
+      return;
+    }
+    report.built += 1;
+    const built = await deps.content.build(row, decision.cleared, row.cutoff ?? undefined);
+    if ("skip" in built) {
+      bump(report, built.skip);
+    } else if (!isSafeEmail(built.to)) {
+      bump(report, "no-address");
+    } else {
+      report.wouldSend += 1;
+    }
     return;
   }
 
-  // Live from here. Claim first, so a second run cannot send the same row.
-  if (!(await deps.store.claim(row, now))) return;
-  const failure = await send(row, decision.built, deps, now);
+  // Live from here. Claim first, so a second run cannot send the same row, and fix a batch window's cutoff AT the claim: the
+  // build below reads up to it, and the producer opens the next window from it the moment this row stops being pending.
+  const cutoff = row.cutoff ?? (decision.facts.windowed ? deps.now() : undefined);
+  if (!(await deps.store.claim(row, now, row.cutoff ? undefined : cutoff))) return;
+
+  const built = await deps.content.build(row, decision.cleared, cutoff);
+  if ("skip" in built) {
+    bump(report, built.skip);
+    await deps.store.finish(row, { to: "skipped", reason: built.skip });
+    return;
+  }
+  if (!isSafeEmail(built.to)) {
+    bump(report, "no-address");
+    await deps.store.finish(row, { to: "skipped", reason: "no-address" });
+    return;
+  }
+
+  const failure = await send(row, built, deps, now);
   if (failure === null) {
     report.sent += 1;
     sentThisRun.set(row.recipientId, (sentThisRun.get(row.recipientId) ?? 0) + 1);
     return;
   }
-  const attempts = row.attempts + 1;
-  if (attempts >= MAX_ATTEMPTS) {
-    report.failed += 1;
-    await deps.store.finish(row, { to: "failed", attempts });
-  } else {
-    report.retried += 1;
-    await deps.store.finish(row, { to: "retry", attempts, dueAt: new Date(now.getTime() + retryDelayMs(attempts)) });
+  switch (failure) {
+    case "unconfirmed":
+      // Never retried: a second send could be the duplicate. The report, the exit code and the alert say so.
+      report.unconfirmed += 1;
+      await deps.store.finish(row, { to: "skipped", reason: "sent-unconfirmed" });
+      return;
+    case "ambiguous":
+      // The first send may have landed. Same attempts, same cutoff, same key: the provider answers with the first result.
+      report.retried += 1;
+      await deps.store.finish(row, { to: "retry", attempts: row.attempts, dueAt: new Date(now.getTime() + AMBIGUOUS_RETRY_MS), keepCutoff: true });
+      return;
+    case "definitive": {
+      const attempts = row.attempts + 1;
+      if (attempts >= MAX_ATTEMPTS) {
+        report.failed += 1;
+        await deps.store.finish(row, { to: "failed", attempts });
+      } else {
+        report.retried += 1;
+        await deps.store.finish(row, { to: "retry", attempts, dueAt: new Date(now.getTime() + retryDelayMs(attempts)) });
+      }
+    }
   }
 }
 
 async function evaluate(row: OutboxRow, deps: FlushDeps, now: Date, sentThisRun: Map<string, number>): Promise<Decision> {
-  const age = now.getTime() - row.dueAt.getTime();
-  if (age > MAX_AGE_MS[row.kind]) return { kind: "skip", reason: "late" };
+  // Age runs from the earlier of planning and due: a row pushed back by retries or a debounce still ages out.
+  const born = row.createdAt ? Math.min(row.createdAt.getTime(), row.dueAt.getTime()) : row.dueAt.getTime();
+  if (now.getTime() - born > MAX_AGE_MS[row.kind]) return { kind: "skip", reason: "late" };
   if (!isAllowed(deps.allowlist, row.recipientId)) return { kind: "skip", reason: "not-allowed" };
 
   const facts = await deps.content.facts(row);
@@ -330,38 +408,61 @@ async function evaluate(row: OutboxRow, deps: FlushDeps, now: Date, sentThisRun:
   const already = (await deps.store.countSentSince(row.recipientId, sinceDay)) + (sentThisRun.get(row.recipientId) ?? 0);
   if (already >= DAILY_CAP) return { kind: "skip", reason: "capped" };
 
-  const built = await deps.content.build(row, verdict.cleared);
-  if ("skip" in built) return { kind: "skip", reason: built.skip };
-  if (!isSafeEmail(built.to)) return { kind: "skip", reason: "no-address" };
-  return { kind: "send", cleared: verdict.cleared, built };
+  return { kind: "send", cleared: verdict.cleared, facts };
 }
 
-/** Sends one claimed row. Null on success, otherwise a short failure class (never a provider message). */
-async function send(row: OutboxRow, built: BuiltForSend, deps: FlushDeps, now: Date): Promise<string | null> {
+/**
+ * How a failed send is read, from the mailer's short error and the provider's error name:
+ *   definitive   nothing was sent and a changed request is needed or the row is broken (a 4xx other than the ones below,
+ *                or a local failure before the wire): the idempotency key moves on and the attempt counts.
+ *   ambiguous    the first send may have landed (a timeout, a network error, a 5xx), or was not processed (429, 408, a
+ *                concurrent-request 409): the SAME key is sent again, so a send that did land is answered with the first result.
+ *   unconfirmed  409 `invalid_idempotent_request`: the key was seen with a different payload, so the first send landed.
+ */
+export type FailureClass = "definitive" | "ambiguous" | "unconfirmed";
+
+export function classifySendFailure(error: string, detail?: string | null): FailureClass {
+  const http = /^http-(\d{3})$/.exec(error);
+  if (http) {
+    const status = Number(http[1]);
+    if (status === 409) return detail === "invalid_idempotent_request" ? "unconfirmed" : "ambiguous";
+    if (status === 408 || status === 429 || status >= 500) return "ambiguous";
+    if (status >= 400) return "definitive";
+    return "ambiguous";
+  }
+  if (error === "timeout" || error === "network" || error === "mailer-threw") return "ambiguous";
+  // bad-header, no-address, no-unsubscribe-key, unsubscribe-token, compose: nothing reached the provider.
+  return "definitive";
+}
+
+/** Sends one claimed row. Null on success, otherwise how the failure is read (never a provider message). */
+async function send(row: OutboxRow, built: BuiltForSend, deps: FlushDeps, now: Date): Promise<FailureClass | null> {
   let link: string | null = null;
   if (built.unsubscribe !== null) {
     const u = deps.unsubscribe;
-    if (!u || u.keys.length === 0) return "no-unsubscribe-key";
+    if (!u || u.keys.length === 0) return "definitive";
     try {
-      link = unsubscribeUrl(u.siteUrl, signUnsubscribeToken({ keys: u.keys, userId: row.recipientId, target: built.unsubscribe, now }));
+      // Issued at the row's creation, not at this attempt: the token is in the payload, and a rebuild of the same row (after a
+      // crash or an ambiguous failure) must produce the same bytes or the provider rejects the reused idempotency key.
+      link = unsubscribeUrl(u.siteUrl, signUnsubscribeToken({ keys: u.keys, userId: row.recipientId, target: built.unsubscribe, now: row.createdAt ?? row.dueAt }));
     } catch {
-      return "unsubscribe-token";
+      return "definitive";
     }
   }
   let composed;
   try {
     composed = composeOutgoing(built, row.id, row.attempts, link);
   } catch {
-    return "compose";
+    return "definitive";
   }
-  if (!composed.ok) return composed.reason;
+  if (!composed.ok) return "definitive";
   let result;
   try {
     result = await (deps.mailer as Mailer)(composed.email);
   } catch {
-    return "mailer-threw";
+    return "ambiguous";
   }
-  if (!result.ok) return result.error;
+  if (!result.ok) return classifySendFailure(result.error, result.detail);
   try {
     await deps.store.finish(row, { to: "sent", at: now, providerId: result.id });
   } catch {

@@ -40,13 +40,18 @@ export function listUnsubscribeHeaders(unsubscribeUrl: string): UnsubscribeHeade
 /**
  * Which pref switch a one-click unsubscribe from each template turns off. A
  * template that is absent here carries no unsubscribe header, on purpose: the
- * thank-you (`athlete-welcome`) is one email, sent once, with no switch.
+ * early-access emails and the kit gallery are not notifications.
+ *
+ * The thank-you (`athlete-welcome`) has no switch of its own, but the privacy
+ * page says every email carries an unsubscribe link, so its one-click address
+ * is `all`: the master switch, which stops every notification email.
  *
  * `coach-commented` covers a coach's opening comment and a coach's reply (design
  * email 6 and 7b). The default is the comment switch; a sender that knows the
  * email is a reply passes `thread_reply` as the `target` instead.
  */
 export const UNSUBSCRIBE_TARGET: Readonly<Record<string, PrefTarget>> = {
+  "athlete-welcome": "all",
   "coach-athlete-joined": "access_redeemed",
   "program-updated": "program_updated",
   "weekly-summary": "weekly_summary",

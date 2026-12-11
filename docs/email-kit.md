@@ -159,9 +159,10 @@ does, once, the same way everywhere.
 (`kit/headers.ts`, built from a signed address by `lib/email/unsubscribe-token.ts`).
 `UNSUBSCRIBE_TARGET` maps each template to the one switch its link turns off; a
 test fails when a notification template is missing from it or a switch has no
-template. `athlete-welcome` is absent on purpose: it is sent once and has no
-switch, so it carries the footer link and a one-line disclosure of which emails
-come and how to stop them (design G5), but no one-click header.
+template. `athlete-welcome` has no switch of its own, so its target is `all`
+(the master switch): it carries the footer link, a one-line disclosure of which
+emails come and how to stop them (design G5), and the one-click header, so every
+notification email has one.
 
 ### Brand header
 

@@ -1,0 +1,20 @@
+# Tells Joey on Telegram that an SNB email unit failed, as ONE line, and at most once per 30 minutes per unit so a timer that fails
+# every minute does not become a flood. Wired by `OnFailure=snb-email-alert@%n.service` in snb-email-flush.service,
+# snb-email-weekly.service and snb-email-heartbeat.service; the instance (%i) is the failing unit's name.
+#
+# It uses the forge bot the backup alert already uses (/etc/systemd/system/snb-backup-failure.service):
+# /home/websprint-server/personal/snb-ops/tg-notify.sh, which sources telegram.env beside itself. That file is referenced
+# here by PATH ONLY; this unit never reads it and holds no token. The message carries the unit name and a journalctl hint, never
+# an address, a name or a row.
+#
+# NOT installed by the repo: copy it to /etc/systemd/system by hand, `systemctl daemon-reload`, only when Joey says go.
+# $$ is a literal $ for the shell; systemd would otherwise expand it. %i is the instance, %n this unit.
+[Unit]
+Description=Tell Joey on Telegram that %i failed
+
+[Service]
+Type=oneshot
+User=websprint-server
+ExecStart=/bin/sh -c 'stamp=/home/websprint-server/.snb-email-alert-%i.stamp; if [ -z "$$(find "$$stamp" -mmin -30 2>/dev/null)" ]; then touch "$$stamp"; exec /home/websprint-server/personal/snb-ops/tg-notify.sh "SNB email job %i FAILED on forge. See: journalctl -u %i -n 50"; fi'
+NoNewPrivileges=true
+PrivateTmp=false

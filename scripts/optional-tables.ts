@@ -1,8 +1,10 @@
 /**
  * Tables that exist in the schema-as-code before they exist on an instance.
  *
- * Schema v30 (`health_holds`, B1) and v34 (`email_prefs`, `email_outbox`) are
- * applied by hand, after a dry run, and not by the PR that adds them. Until then every script that visits each table in
+ * Schema v30 (`health_holds`, B1) is applied by hand, after a dry run, and not
+ * by the PR that adds it. (v34, `email_prefs` and `email_outbox`, is applied in
+ * production and `appwrite:audit` passes its checks live, so they are no longer
+ * listed: a missing email table is an error again.) Until then every script that visits each table in
  * `schema.tables` (the backup, the DSAR export and erasure, the orphan sweep,
  * the e2e purge) would stop on a table that is not there. For the tables
  * listed here, and only these, a missing table is read as "no rows": there
@@ -10,7 +12,7 @@
  *
  * Remove an entry once its schema version is live everywhere.
  */
-export const NOT_YET_APPLIED_TABLES: readonly string[] = ["health_holds", "email_prefs", "email_outbox"];
+export const NOT_YET_APPLIED_TABLES: readonly string[] = ["health_holds"];
 
 /** Appwrite's answer for a table (or, on older versions, a collection) it does not have. */
 export function isMissingTable(error: unknown): boolean {

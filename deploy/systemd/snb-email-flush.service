@@ -13,16 +13,22 @@
 # drops to the service user, so the service user cannot read it). It holds,
 # by name only here, never a value:
 #   EMAIL_NOTIFICATIONS_LIVE        on, or leave the line out
-#   EMAIL_NOTIFICATIONS_ALLOWLIST   comma-separated user ids; empty means everyone eligible
+#   EMAIL_NOTIFICATIONS_ALLOWLIST   comma-separated user ids, or * for everyone eligible. REQUIRED when live: empty or unset no
+#                                   longer means everyone, the job refuses to start (a lost line must not widen the audience)
+#   EMAIL_ACK_GATE_OFF              yes, ONLY if HEALTH_CONSENT_GATE=off is true of the live Functions too. Live with the gate
+#                                   off refuses to start without it
 #   RESEND_API_KEY                  the send key
 #   EMAIL_UNSUBSCRIBE_KEYS          kid:secret[,kid:secret], each secret 32+ characters
 #   HEALTH_CONSENT_GATE             on or off, the SAME as the live Functions (production: on)
 #   HEALTH_CONSENT_VERSION          the wording the Functions judge consent against
 # Live and any of the first-listed three missing, or HEALTH_CONSENT_GATE not
-# declared, and the job refuses to start and names the variable.
+# declared, or the allowlist not an explicit choice, and the job refuses to start and names the variable.
 [Unit]
 Description=SNB email flusher (a dry run until it is switched on in /etc/snb/email.env)
 Wants=network-online.target
+# A non-zero exit (a failed run, or for the flusher a row that errored, failed for good or is unconfirmed) tells Joey on Telegram,
+# once per 30 minutes per unit (snb-email-alert@.service). Exit 75 is a success and alerts nobody.
+OnFailure=snb-email-alert@%n.service
 After=network-online.target docker.service
 
 [Service]
@@ -35,9 +41,15 @@ WorkingDirectory=/home/websprint-server/personal/SticksNBoulders
 Environment=PATH=/home/websprint-server/.nvm/versions/node/v26.5.1/bin:/usr/local/bin:/usr/bin:/bin
 Environment=SNB_REASON=email-flush-systemd
 EnvironmentFile=-/etc/snb/email.env
-# One run at a time. systemd does not start a oneshot unit while it is running;
-# the lock also covers a manual run. Exit 75 means "another run holds it", which
-# is not a failure.
+# EXACTLY ONE FLUSHER INSTANCE MAY RUN, EVER. The outbox claim (pending to
+# sending) is a read then an update, not a conditional update: Appwrite has none.
+# Two flushers racing could both claim the same row and send it twice (the
+# provider's idempotency key is the second defence, not the first). So every
+# start, the timer's and a hand-run `systemctl start`, goes through flock on one
+# lock file, and `Type=oneshot` stops systemd starting the unit while it runs.
+# Never run `npm run email:flush` by hand on forge or anywhere else outside this
+# unit: a second host or a second checkout takes a different lock and breaks the
+# guarantee. Exit 75 means "another run holds the lock", which is not a failure.
 ExecStart=/usr/bin/flock -E 75 -n /home/websprint-server/.snb-email-flush.lock /home/websprint-server/personal/snb-ops/with-snb-env.sh npm run email:flush
 SuccessExitStatus=75
 NoNewPrivileges=true

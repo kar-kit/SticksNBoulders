@@ -1,0 +1,12 @@
+# Runs snb-email-heartbeat.service every 5 minutes, counted from the end of the last run. NOT installed by the repo. It never sends
+# or changes anything, so it is harmless to enable before the flusher is live (it then reports "not live" and exits 0).
+[Unit]
+Description=Run the SNB email flusher heartbeat every 5 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=5min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

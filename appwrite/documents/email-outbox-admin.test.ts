@@ -77,6 +77,60 @@ describe("mutating", () => {
     expect(await store.claim(parsed, NOW)).toBe(false);
   });
 
+  it("writes a batch window's cutoff in the same update as the claim, and a retry clears it", async () => {
+    const id = await plan();
+    const store = adminOutboxStore(ctx());
+    const cutoff = new Date(NOW.getTime() - 1_000);
+    expect(await store.claim(outboxRowOf(row(id))!, NOW, cutoff)).toBe(true);
+    expect(row(id)).toMatchObject({ status: "sending", claimed_at: NOW.toISOString(), cutoff: cutoff.toISOString() });
+    // A stale-recovery release keeps it (the same window is sent again); a counted retry reads its window afresh.
+    await store.release(outboxRowOf(row(id))!);
+    expect(row(id)).toMatchObject({ status: "pending", cutoff: cutoff.toISOString() });
+    await store.finish(outboxRowOf(row(id))!, { to: "retry", attempts: 1, dueAt: new Date(NOW.getTime() + 60_000) });
+    expect(row(id).cutoff ?? null).toBeNull();
+  });
+
+  it("refuses a claim on a row that is no longer due, because a producer moved it on since it was listed", async () => {
+    const id = await plan();
+    const store = adminOutboxStore(ctx());
+    const listed = outboxRowOf(row(id))!;
+    row(id).due_at = new Date(NOW.getTime() + 10 * 60_000).toISOString();
+    expect(await store.claim(listed, NOW)).toBe(false);
+    expect(row(id)).toMatchObject({ status: "pending" });
+    expect(row(id).claimed_at ?? null).toBeNull();
+  });
+
+  it("claims a row due exactly now, and refuses one with no readable due_at", async () => {
+    const exact = await plan({ subjectId: "exact", dueAt: NOW });
+    const broken = await plan({ subjectId: "broken" });
+    row(broken).due_at = "not a date";
+    const store = adminOutboxStore(ctx());
+    expect(await store.claim(outboxRowOf(row(exact))!, NOW)).toBe(true);
+    const listed = outboxRowOf({ ...row(broken), due_at: NOW.toISOString() })!;
+    expect(await store.claim(listed, NOW)).toBe(false);
+  });
+
+  it("keeps the cutoff on a same-key retry (the payload must not change) and clears it on a counted one", async () => {
+    const id = await plan();
+    const store = adminOutboxStore(ctx());
+    const cutoff = new Date(NOW.getTime() - 1_000);
+    await store.claim(outboxRowOf(row(id))!, NOW, cutoff);
+    const dueAt = new Date(NOW.getTime() + 5 * 60_000);
+    await store.finish(outboxRowOf(row(id))!, { to: "retry", attempts: 0, dueAt, keepCutoff: true });
+    expect(row(id)).toMatchObject({ status: "pending", attempts: 0, due_at: dueAt.toISOString(), cutoff: cutoff.toISOString() });
+    expect(row(id).claimed_at ?? null).toBeNull();
+    await store.finish(outboxRowOf(row(id))!, { to: "retry", attempts: 1, dueAt });
+    expect(row(id).cutoff ?? null).toBeNull();
+  });
+
+  it("records a send the provider probably accepted as skipped, with its own reason", async () => {
+    const id = await plan();
+    const store = adminOutboxStore(ctx());
+    await store.claim(outboxRowOf(row(id))!, NOW);
+    await store.finish(outboxRowOf(row(id))!, { to: "skipped", reason: "sent-unconfirmed" });
+    expect(row(id)).toMatchObject({ status: "skipped", skip_reason: "sent-unconfirmed" });
+  });
+
   it("records sent, skipped, failed and retry, and release", async () => {
     const store = adminOutboxStore(ctx());
     const a = await plan({ subjectId: "a" });

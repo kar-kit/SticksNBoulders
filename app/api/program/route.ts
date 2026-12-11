@@ -57,17 +57,30 @@ export async function POST(request: Request) {
     // Notification email (design 2). Off unless EMAIL_OUTBOX_PRODUCERS=on. The
     // write is judged on the state before it ran, so the facts are read first,
     // and an unreadable state means no email, never a failed write.
+    // None of the email half may fail the write or turn its answer into a 500: each step has its own catch.
     const parsed = emailProducersOn() ? readProgramOp(body) : null;
-    const facts = parsed?.ok ? await readProgramFacts(tables, config.databaseId, parsed.op) : null;
+    let facts: Awaited<ReturnType<typeof readProgramFacts>> | null = null;
+    if (parsed?.ok) {
+      try {
+        facts = await readProgramFacts(tables, config.databaseId, parsed.op);
+      } catch (error) {
+        console.error("[program] email facts unreadable, no email planned", error);
+      }
+    }
 
     const result = await runProgramOp(tables, config.databaseId, callerId, body, { newId: () => ID.unique(), now: () => new Date() });
 
     if (result.status === "ok" && parsed?.ok && facts) {
-      const decision = classifyProgramOp(parsed.op, facts, callerId);
-      if ("send" in decision) {
-        const outbox = adminEmailOutbox(admin, config.databaseId);
-        const log = (message: string, error?: unknown) => (error === undefined ? console.error(message) : console.error(message, error));
-        await afterResponse(() => enqueueProgramUpdate(outbox, decision.send, new Date(), log));
+      try {
+        const decision = classifyProgramOp(parsed.op, facts, callerId);
+        if ("send" in decision) {
+          const outbox = adminEmailOutbox(admin, config.databaseId);
+          const log = (message: string, error?: unknown) => (error === undefined ? console.error(message) : console.error(message, error));
+          await afterResponse(() => enqueueProgramUpdate(outbox, decision.send, new Date(), log));
+        }
+      } catch (error) {
+        // The write has succeeded. A planning failure is logged and never reaches the caller.
+        console.error("[program] email not planned", error);
       }
     }
     switch (result.status) {

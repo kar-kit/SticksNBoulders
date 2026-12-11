@@ -13,13 +13,15 @@
 import { serverAppwriteConfig } from "../appwrite/env";
 import { createServerClient } from "../appwrite/server-client";
 import { dedupeSdkWarnings } from "../appwrite/dedupe-sdk-warning";
+import { adminContentReader, adminContentTables } from "../appwrite/documents/email-content-admin";
+import { appwriteWeeklySource } from "../appwrite/documents/weekly-source-admin";
 import { adminOutboxStore, adminOutboxTables } from "../appwrite/documents/email-outbox-admin";
-import { adminEmailPrefsTables, isMissingPrefsTable, readEmailPrefs } from "../appwrite/documents/email-prefs-admin";
+import { adminEmailPrefsTables, readEmailPrefs } from "../appwrite/documents/email-prefs-admin";
 import { consentHeld, restPort } from "../appwrite/documents/health-gate-fn";
 import { restTables } from "../appwrite/documents/rest-tables";
-import { defaultEmailPrefs } from "../lib/email/prefs";
+import { createContentPort } from "../lib/email/content/port";
 import { createResendMailer } from "../lib/marketing/email/send";
-import { notWiredContent, runEmailFlush, type RealPorts } from "./email-flush-core";
+import { runEmailFlush, type RealPorts } from "./email-flush-core";
 
 dedupeSdkWarnings();
 
@@ -34,17 +36,11 @@ const real = async (): Promise<RealPorts> => {
   const port = restPort(rest, config.databaseId, process.env.HEALTH_CONSENT_VERSION || undefined);
   return {
     store: adminOutboxStore(outbox),
-    prefs: async (userId) => {
-      try {
-        return await readEmailPrefs(prefsCtx, userId);
-      } catch (error) {
-        // v34 not applied somewhere: no row means every switch is on.
-        if (isMissingPrefsTable(error)) return defaultEmailPrefs();
-        throw error;
-      }
-    },
+    // v34 is live: a missing prefs table is an error (the row is left pending), never "every switch is on".
+    prefs: (userId) => readEmailPrefs(prefsCtx, userId),
     held: (athleteId) => consentHeld(port, athleteId),
-    content: notWiredContent,
+    // Read-only: names, a program, a session, a comment, and the address from Users.get at send time.
+    content: createContentPort({ reader: adminContentReader(adminContentTables(client), config.databaseId), weekly: appwriteWeeklySource(client, config.databaseId), now }),
     makeMailer: (apiKey) => createResendMailer({ apiKey }),
   };
 };

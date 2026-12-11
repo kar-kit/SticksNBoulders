@@ -109,7 +109,8 @@ async function activeCoaches(reader: EmailReader, athleteId: string): Promise<st
  * nothing for those states unless the read comes good.
  */
 async function consentStops(deps: EmailProducerDeps, rule: B2Rule, athleteId: string): Promise<boolean> {
-  if (rule === "always") return false;
+  // Only a gated email can be stopped here. `degrade` (3 and 6) is planned whatever the consent: the flusher drops the gated part.
+  if (rule !== "gated") return false;
   let held: boolean | null = null;
   if (deps.consent.gate === "on") {
     try {
@@ -252,8 +253,10 @@ async function produceThread(deps: EmailProducerDeps, e: Extract<EmailEvent, { k
   } else {
     // 6 and 7b. The athlete hears from a coach, and only a coach who is
     // linked NOW: a revoked coach's late comment sends nothing. The link row
-    // must say what was asked for, as `recipientsFor` insists.
-    rule = b2Rule("thread", "comment");
+    // must say what was asked for, as `recipientsFor` insists. A coach's reply
+    // (7b) is gated like 7a; an opening comment (6) degrades, so it is enqueued
+    // whatever the consent state and the flusher drops the text if need be.
+    rule = b2Rule("thread", e.isReply ? "coach-reply" : "comment");
     const links = await deps.reader.listRows(
       "coach_athlete_links",
       { athlete_id: e.athleteId, coach_id: e.authorId, status: "active" },

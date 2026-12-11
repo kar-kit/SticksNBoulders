@@ -4,6 +4,12 @@
 # harmless until /etc/snb/email.env says EMAIL_NOTIFICATIONS_LIVE=on: every run
 # before that is a read-only dry run.
 #
+# NO OVERLAP. OnUnitInactiveSec counts from the END of the last run, so a slow run
+# is never joined by the next one; the service also holds a flock (see its header).
+# Do not add an OnCalendar or OnActiveSec line here: a second trigger could start a
+# run while one is in progress. Exactly one flusher instance may run
+# (docs/email-notifications.md, "One flusher instance").
+#
 # The weekly summary is NOT on this timer. It needs its own producer and its own
 # Sunday 18:00 Europe/London timer, which belong to the weekly-summary producer
 # PR (docs/email-notifications.md, "What is not built yet").

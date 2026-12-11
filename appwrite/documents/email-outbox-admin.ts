@@ -55,10 +55,13 @@ export function adminOutboxStore(ctx: Ctx): OutboxStore {
     listStaleSending: (claimedBefore, limit) =>
       list(ctx, [Query.equal("status", "sending"), Query.lessThanEqual("claimed_at", claimedBefore.toISOString()), Query.limit(limit)]),
 
-    async claim(row, now) {
+    async claim(row, now, cutoff) {
       const fresh = await ctx.tables.getRow({ databaseId: ctx.databaseId, tableId: EMAIL_OUTBOX_TABLE, rowId: row.id });
       if (fresh.status !== "pending") return false;
-      await updateEmailOutboxRow(writeDeps(ctx), row.id, { status: "sending", claimedAt: now });
+      // A producer may have moved a debounced row on since it was listed (a program edit reschedules `due_at`): not due now, not ours.
+      const due = typeof fresh.due_at === "string" ? new Date(fresh.due_at).getTime() : NaN;
+      if (!(due <= now.getTime())) return false;
+      await updateEmailOutboxRow(writeDeps(ctx), row.id, { status: "sending", claimedAt: now, ...(cutoff ? { cutoff } : {}) });
       return true;
     },
 
@@ -79,7 +82,15 @@ export function adminOutboxStore(ctx: Ctx): OutboxStore {
           await updateEmailOutboxRow(deps, row.id, { status: "failed", attempts: outcome.attempts });
           return;
         case "retry":
-          await updateEmailOutboxRow(deps, row.id, { status: "pending", attempts: outcome.attempts, dueAt: outcome.dueAt, claimedAt: null });
+          // A counted retry (a new idempotency key) re-reads its window up to the new send time: a row that is pending again is, to a
+          // producer, an open window. A same-key retry keeps the cutoff so the payload is identical.
+          await updateEmailOutboxRow(deps, row.id, {
+            status: "pending",
+            attempts: outcome.attempts,
+            dueAt: outcome.dueAt,
+            claimedAt: null,
+            ...(outcome.keepCutoff ? {} : { cutoff: null }),
+          });
           return;
       }
     },

@@ -49,9 +49,17 @@ describe("the privacy page describes the email notifications (Joey's approved wo
     expect(s).toMatch(/An athlete's reply to their coach is emailed only while you have agreed to share health data, and we check that again at the moment of sending/);
     expect(s).toMatch(/If you have not agreed, your replies are not emailed to your coach at all\./);
     expect(s).toMatch(/this email is sent only if the athlete has agreed to share it\./);
-    // A coach's own comment is not gated (NOT_GATED in lib/legal/health-gate.ts), and the page says so.
-    expect(s).toMatch(/A coach's comment to an athlete is the coach's own words and is emailed whether or not the athlete has agreed/);
     expect(s).toMatch(/No email carries your bodyweight or your notes\./);
+  });
+
+  // PAGE MISMATCH (Mackey wiring review F2, 2026-12-11; app/privacy/page.tsx is Joey's to edit, not changed here).
+  // The page still says a coach's comment is "emailed whether or not the athlete has agreed". The code no longer does that:
+  // email 6 degrades (the comment text only while the athlete's health agreement is held or the gate is off, else a text-free
+  // "open the app" email) and a coach's reply (7b) is emailed only while the agreement is held, like the athlete's reply (7a).
+  // `it.fails` passes while the page is wrong and goes RED when the page is corrected: then delete `.fails` and the line below it.
+  it.fails("PAGE MISMATCH: the page must say a coach's comment text, and a coach's reply, follow the health agreement (F2)", () => {
+    const s = emailSection();
+    expect(s).not.toMatch(/is emailed whether or not the athlete has agreed/);
   });
 
   it("says an email cannot be taken back, here and under deletion", () => {

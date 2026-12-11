@@ -1,7 +1,7 @@
 // @vitest-environment node
-import { DAILY_CAP, MAX_ATTEMPTS, MAX_AGE_MS, RETENTION_MS, RETRY_DELAYS_MS, SENDING_TIMEOUT_MS, type OutboxKind } from "./outbox";
+import { AMBIGUOUS_RETRY_MS, DAILY_CAP, DRY_RUN_BUILD_CAP, MAX_ATTEMPTS, MAX_AGE_MS, RETENTION_MS, RETRY_DELAYS_MS, SENDING_TIMEOUT_MS, type OutboxKind } from "./outbox";
 import { defaultEmailPrefs, mergeEmailPrefs, type EmailPrefs, type PrefKind } from "./prefs";
-import { flushOnce, outboxRowOf, summaryLine, type ConsentPort, type ContentPort, type FlushDeps, type OutboxRow, type OutboxStore } from "./flusher";
+import { classifySendFailure, flushOnce, outboxRowOf, summaryLine, type ConsentPort, type ContentPort, type FlushDeps, type OutboxRow, type OutboxStore } from "./flusher";
 import { parseAllowlist } from "./rails";
 import { verifyUnsubscribeToken, type UnsubscribeKey } from "./unsubscribe-token";
 import { NOTIFICATION_FROM, NOTIFICATION_REPLY_TO } from "./mail";
@@ -29,23 +29,28 @@ const raw = (over: Raw = {}): Raw => ({
 });
 
 /** An in-memory outbox that applies what the flusher tells it, and remembers every mutation. */
-function memoryStore(rows: Raw[], opts: { sentToday?: Record<string, number>; claimFails?: boolean; finishThrowsOn?: string } = {}) {
+function memoryStore(rows: Raw[], opts: { sentToday?: Record<string, number>; claimFails?: boolean; finishThrowsOn?: string; honest?: boolean } = {}) {
   const calls: string[] = [];
+  const claims: Array<{ id: string; cutoff?: Date }> = [];
   const store: OutboxStore = {
     // Deliberately returns EVERY pending row, due or not: the engine must not trust the query alone.
-    async listDue() {
+    async listDue(now, limit) {
+      // `honest` behaves like the real query: due rows only, oldest first, at most `limit`.
+      if (opts.honest) return rows.filter((r) => r.status === "pending" && String(r.due_at) <= now.toISOString()).sort((a, b) => String(a.due_at).localeCompare(String(b.due_at))).slice(0, limit);
       return rows.filter((r) => r.status === "pending");
     },
     async listStaleSending(before) {
       return rows.filter((r) => r.status === "sending" && typeof r.claimed_at === "string" && r.claimed_at <= before.toISOString());
     },
-    async claim(row) {
+    async claim(row, _now, cutoff) {
       calls.push("claim");
+      claims.push({ id: row.id, cutoff });
       if (opts.claimFails) return false;
       const stored = rows.find((r) => r.$id === row.id)!;
       if (stored.status !== "pending") return false;
       stored.status = "sending";
       stored.claimed_at = NOW.toISOString();
+      if (cutoff) stored.cutoff = cutoff.toISOString();
       return true;
     },
     async release(row) {
@@ -70,6 +75,7 @@ function memoryStore(rows: Raw[], opts: { sentToday?: Record<string, number>; cl
           return;
         case "retry":
           Object.assign(stored, { status: "pending", attempts: outcome.attempts, due_at: outcome.dueAt.toISOString(), claimed_at: null });
+          if (!outcome.keepCutoff) stored.cutoff = null;
           return;
       }
     },
@@ -84,7 +90,7 @@ function memoryStore(rows: Raw[], opts: { sentToday?: Record<string, number>; cl
       rows.splice(rows.findIndex((r) => r.$id === row.id), 1);
     },
   };
-  return { store, rows, calls };
+  return { store, rows, calls, claims };
 }
 
 function fakeMailer(result: (email: OutgoingEmail, n: number) => SendResult | Promise<SendResult> = () => ({ ok: true, id: "prov_1" })) {
@@ -106,18 +112,19 @@ const FACTS: Record<OutboxKind, { prefKind: PrefKind | null; b2: B2Rule }> = {
   thread: { prefKind: "thread_reply", b2: "gated" },
 };
 
-function fakeContent(over: { facts?: (row: OutboxRow) => Awaited<ReturnType<ContentPort["facts"]>>; build?: (row: OutboxRow, cleared: Cleared) => Awaited<ReturnType<ContentPort["build"]>> } = {}) {
-  const calls = { facts: 0, build: 0, clips: [] as boolean[] };
+function fakeContent(over: { facts?: (row: OutboxRow) => Awaited<ReturnType<ContentPort["facts"]>>; build?: (row: OutboxRow, cleared: Cleared, cutoff?: Date) => Awaited<ReturnType<ContentPort["build"]>> } = {}) {
+  const calls = { facts: 0, build: 0, clips: [] as boolean[], cutoffs: [] as Array<Date | undefined> };
   const content: ContentPort = {
     async facts(row) {
       calls.facts += 1;
       if (over.facts) return over.facts(row);
       return { ...FACTS[row.kind], consentAthleteId: "athlete_sam" };
     },
-    async build(row, cleared) {
+    async build(row, cleared, cutoff) {
       calls.build += 1;
       calls.clips.push(cleared.clips);
-      if (over.build) return over.build(row, cleared);
+      calls.cutoffs.push(cutoff);
+      if (over.build) return over.build(row, cleared, cutoff);
       return { to: "sam@example.com", subject: "Your week", html: "<p>hi</p>", text: "hi", unsubscribe: row.kind === "welcome" ? null : "weekly_summary" };
     },
   };
@@ -508,13 +515,13 @@ describe("what goes on the wire", () => {
     expect(h.sent[0].idempotencyKey).toBe(`${row.$id}-2`);
   });
 
-  it("does not send an email the mail layer would refuse: a bad address is skipped as no-address, before the claim", async () => {
+  it("does not send an email the mail layer would refuse: a bad address is skipped as no-address", async () => {
     const h = harness([raw()]);
     h.deps.content = fakeContent({ build: () => ({ to: "not an address", subject: "s", html: "h", text: "t", unsubscribe: null }) }).content;
     const report = await flushOnce(h.deps);
     expect(report.skipped).toEqual({ "no-address": 1 });
     expect(h.sent).toEqual([]);
-    expect(h.mem.calls).toEqual(["finish:skipped"]);
+    expect(h.mem.calls).toEqual(["claim", "finish:skipped"]);
   });
 
   it("passes on a skip the content port gives (unlinked, empty, no-content), and builds nothing more", async () => {
@@ -530,7 +537,7 @@ describe("failure, retry and recovery", () => {
   it("backs off 1, 5 then 30 minutes, then 30 again, and fails on the fifth", async () => {
     const row = raw();
     const h = harness([row]);
-    h.deps.mailer = fakeMailer(() => ({ ok: false, error: "http-503" })).mailer;
+    h.deps.mailer = fakeMailer(() => ({ ok: false, error: "http-422" })).mailer;
     const waits: number[] = [];
     for (let i = 1; i <= MAX_ATTEMPTS; i += 1) {
       (row as Raw).due_at = at(-minutes(1));
@@ -548,10 +555,10 @@ describe("failure, retry and recovery", () => {
     expect(waits).toEqual([minutes(1), minutes(5), minutes(30), minutes(30)]);
   });
 
-  it("uses a new idempotency key after each counted failure, so a retry is not mistaken for the first", async () => {
+  it("uses a new idempotency key after each definitive refusal, so a corrected retry is not mistaken for the first", async () => {
     const row = raw();
     const h = harness([row]);
-    const fm = fakeMailer(() => ({ ok: false, error: "timeout" }));
+    const fm = fakeMailer(() => ({ ok: false, error: "http-400" }));
     h.deps.mailer = fm.mailer;
     await flushOnce(h.deps);
     (row as Raw).due_at = at(-minutes(1));
@@ -559,14 +566,14 @@ describe("failure, retry and recovery", () => {
     expect(fm.sent.map((e) => e.idempotencyKey)).toEqual([`${row.$id}-0`, `${row.$id}-1`]);
   });
 
-  it("treats a mailer that throws as a failed attempt, not a crash", async () => {
+  it("treats a mailer that throws as an ambiguous failure, not a crash: retried with the same key", async () => {
     const row = raw();
     const h = harness([row]);
     h.deps.mailer = async () => {
       throw new Error("boom sam@example.com");
     };
     expect((await flushOnce(h.deps)).retried).toBe(1);
-    expect(row.attempts).toBe(1);
+    expect(row.attempts).toBe(0);
   });
 
   it("does not send when the claim is lost to another run", async () => {
@@ -596,7 +603,7 @@ describe("failure, retry and recovery", () => {
     expect(h.sent[0].idempotencyKey).toBe(`${row.$id}-1`);
   });
 
-  it("leaves a pending row alone when a port throws, counts the error and carries on with the rest", async () => {
+  it("puts a row whose port throws back five minutes, attempts unchanged, counts the error and carries on with the rest", async () => {
     const bad = raw({ recipient_id: "athlete_bad" });
     const good = raw({ recipient_id: "athlete_sam" });
     const h = harness([bad, good]);
@@ -606,7 +613,8 @@ describe("failure, retry and recovery", () => {
     };
     const report = await flushOnce(h.deps);
     expect(report).toMatchObject({ errors: 1, sent: 1 });
-    expect(bad.status).toBe("pending");
+    expect(bad).toMatchObject({ status: "pending", attempts: 0 });
+    expect(Date.parse(String(bad.due_at))).toBe(NOW.getTime() + AMBIGUOUS_RETRY_MS);
   });
 
   it("fails closed on the unsubscribe link: no signing key means no send, as a counted failure", async () => {
@@ -615,6 +623,260 @@ describe("failure, retry and recovery", () => {
     const report = await flushOnce(h.deps);
     expect(h.sent).toEqual([]);
     expect(report.retried).toBe(1);
+  });
+});
+
+describe("how a failed send is read (classifySendFailure)", () => {
+  it("is definitive for a refusal or a local failure, ambiguous when the send may have landed, unconfirmed for a reused key with a changed payload", () => {
+    const table: Array<[string, string | undefined, string]> = [
+      ["http-400", undefined, "definitive"],
+      ["http-401", undefined, "definitive"],
+      ["http-403", undefined, "definitive"],
+      ["http-422", undefined, "definitive"],
+      ["http-408", undefined, "ambiguous"],
+      ["http-429", undefined, "ambiguous"],
+      ["http-500", undefined, "ambiguous"],
+      ["http-502", undefined, "ambiguous"],
+      ["http-503", undefined, "ambiguous"],
+      ["http-409", "concurrent_idempotent_requests", "ambiguous"],
+      ["http-409", undefined, "ambiguous"],
+      ["http-409", "invalid_idempotent_request", "unconfirmed"],
+      ["timeout", undefined, "ambiguous"],
+      ["network", undefined, "ambiguous"],
+      ["mailer-threw", undefined, "ambiguous"],
+      ["bad-header", undefined, "definitive"],
+      ["no-address", undefined, "definitive"],
+      ["no-unsubscribe-key", undefined, "definitive"],
+      ["something-new", undefined, "definitive"],
+    ];
+    for (const [error, detail, expected] of table) expect(classifySendFailure(error, detail), `${error} ${detail ?? ""}`).toBe(expected);
+  });
+});
+
+describe("an ambiguous failure keeps its idempotency key (Tweek: duplicate send)", () => {
+  it.each([["http-503"], ["http-500"], ["http-429"], ["timeout"], ["network"]])("%s: same key, attempts unchanged, five minutes later, however many times it repeats", async (error) => {
+    const row = raw();
+    const h = harness([row]);
+    const fm = fakeMailer(() => ({ ok: false, error }));
+    h.deps.mailer = fm.mailer;
+    for (let i = 0; i < 4; i += 1) {
+      (row as Raw).due_at = at(-minutes(1));
+      const report = await flushOnce(h.deps);
+      expect(report).toMatchObject({ retried: 1, failed: 0, unconfirmed: 0 });
+      expect(row).toMatchObject({ status: "pending", attempts: 0 });
+      expect(Date.parse(String(row.due_at)) - NOW.getTime()).toBe(AMBIGUOUS_RETRY_MS);
+    }
+    expect(new Set(fm.sent.map((e) => e.idempotencyKey))).toEqual(new Set([`${row.$id}-0`]));
+  });
+
+  it("keeps a batch row's cutoff across the retry, so the same window is rebuilt", async () => {
+    const row = raw({ kind: "thread", subject_id: "s1" });
+    const h = harness([row]);
+    h.deps.content = fakeContent({ facts: (r) => ({ ...FACTS[r.kind], consentAthleteId: "athlete_sam", windowed: true }) }).content;
+    const fm = fakeMailer((_e, n) => (n === 1 ? { ok: false, error: "timeout" } : { ok: true, id: "prov_2" }));
+    h.deps.mailer = fm.mailer;
+    await flushOnce(h.deps);
+    const cutoff = row.cutoff;
+    expect(cutoff).toBe(NOW.toISOString());
+    expect(row.status).toBe("pending");
+    const later = new Date(NOW.getTime() + minutes(6));
+    h.deps.now = () => later;
+    await flushOnce(h.deps);
+    expect(row).toMatchObject({ status: "sent", cutoff });
+    expect(h.mem.claims.map((c) => c.cutoff?.toISOString())).toEqual([NOW.toISOString(), undefined]);
+  });
+
+  it("a definitive refusal moves the key on and clears the cutoff, so the next attempt reads a fresh window", async () => {
+    const row = raw({ kind: "thread", subject_id: "s1" });
+    const h = harness([row]);
+    h.deps.content = fakeContent({ facts: (r) => ({ ...FACTS[r.kind], consentAthleteId: "athlete_sam", windowed: true }) }).content;
+    h.deps.mailer = fakeMailer(() => ({ ok: false, error: "http-422" })).mailer;
+    await flushOnce(h.deps);
+    expect(row).toMatchObject({ status: "pending", attempts: 1, cutoff: null });
+  });
+});
+
+describe("409 invalid_idempotent_request: probably sent, never retried (Tweek: duplicate send)", () => {
+  it("marks the row skipped as sent-unconfirmed, counts it, and the next run leaves it alone", async () => {
+    const row = raw();
+    const h = harness([row]);
+    const fm = fakeMailer(() => ({ ok: false, error: "http-409", detail: "invalid_idempotent_request" }));
+    h.deps.mailer = fm.mailer;
+    const first = await flushOnce(h.deps);
+    expect(first).toMatchObject({ sent: 0, retried: 0, failed: 0, unconfirmed: 1 });
+    expect(row).toMatchObject({ status: "skipped", skip_reason: "sent-unconfirmed" });
+    const second = await flushOnce(h.deps);
+    expect(second).toMatchObject({ due: 0, unconfirmed: 0 });
+    expect(fm.sent).toHaveLength(1);
+  });
+
+  it("shows in the summary line, which is what the alert reads", async () => {
+    const h = harness([raw()]);
+    h.deps.mailer = fakeMailer(() => ({ ok: false, error: "http-409", detail: "invalid_idempotent_request" })).mailer;
+    await flushOnce(h.deps);
+    expect(h.logs[0]).toContain("unconfirmed=1");
+  });
+
+  it("does not treat a concurrent-request 409 as sent: it is retried with the same key", async () => {
+    const row = raw();
+    const h = harness([row]);
+    h.deps.mailer = fakeMailer(() => ({ ok: false, error: "http-409", detail: "concurrent_idempotent_requests" })).mailer;
+    expect(await flushOnce(h.deps)).toMatchObject({ unconfirmed: 0, retried: 1 });
+    expect(row).toMatchObject({ status: "pending", attempts: 0 });
+  });
+});
+
+describe("a rebuilt row is byte-identical (Tweek: duplicate send)", () => {
+  const created = at(-minutes(3));
+
+  it("signs the unsubscribe token at the row's creation, so a rebuild at a later time sends the same headers", async () => {
+    const row = raw({ $createdAt: created });
+    const h = harness([row]);
+    const fm = fakeMailer((_e, n) => (n === 1 ? { ok: false, error: "timeout" } : { ok: true, id: "prov_2" }));
+    h.deps.mailer = fm.mailer;
+    await flushOnce(h.deps);
+    h.deps.now = () => new Date(NOW.getTime() + minutes(7));
+    await flushOnce(h.deps);
+    expect(fm.sent).toHaveLength(2);
+    expect(fm.sent[1].headers).toEqual(fm.sent[0].headers);
+    expect(fm.sent[1]).toEqual(fm.sent[0]);
+  });
+
+  it("does the same for a row recovered from `sending` after a crash, hours later", async () => {
+    const row = raw({ $createdAt: created, status: "sending", claimed_at: at(-SENDING_TIMEOUT_MS - 1) });
+    const first = harness([{ ...row, status: "pending", claimed_at: null, $id: row.$id }]);
+    const fm1 = fakeMailer();
+    first.deps.mailer = fm1.mailer;
+    await flushOnce(first.deps);
+    const second = harness([row]);
+    const fm2 = fakeMailer();
+    second.deps.mailer = fm2.mailer;
+    second.deps.now = () => new Date(NOW.getTime() + minutes(5));
+    second.deps.content = first.deps.content;
+    await flushOnce(second.deps);
+    expect(fm2.sent[0].headers).toEqual(fm1.sent[0].headers);
+    expect(fm2.sent[0].idempotencyKey).toBe(fm1.sent[0].idempotencyKey);
+  });
+
+  it("falls back to due_at for a row with no creation time, still deterministic", async () => {
+    const row = raw();
+    const h = harness([row]);
+    const fm = fakeMailer((_e, n) => (n === 1 ? { ok: false, error: "http-503" } : { ok: true, id: "p" }));
+    h.deps.mailer = fm.mailer;
+    await flushOnce(h.deps);
+    (row as Raw).due_at = at(-minutes(1));
+    h.deps.now = () => new Date(NOW.getTime() + minutes(9));
+    await flushOnce(h.deps);
+    expect(fm.sent[1].headers).toEqual(fm.sent[0].headers);
+  });
+});
+
+describe("claim, then build (Tweek: lost comment, claim only if due)", () => {
+  it("claims before it builds, and builds up to the cutoff the claim wrote", async () => {
+    const order: string[] = [];
+    const row = raw({ kind: "thread", subject_id: "s1" });
+    const h = harness([row]);
+    const storeClaim = h.mem.store.claim.bind(h.mem.store);
+    h.mem.store.claim = async (...args) => {
+      order.push("claim");
+      return storeClaim(...args);
+    };
+    h.deps.content = fakeContent({
+      facts: (r) => ({ ...FACTS[r.kind], consentAthleteId: "athlete_sam", windowed: true }),
+      build: (_r, _c, cutoff) => {
+        order.push(`build:${cutoff?.toISOString()}`);
+        return { to: "sam@example.com", subject: "s", html: "h", text: "t", unsubscribe: "thread_reply" };
+      },
+    }).content;
+    await flushOnce(h.deps);
+    expect(order).toEqual(["claim", `build:${NOW.toISOString()}`]);
+    expect(h.mem.claims).toEqual([{ id: row.$id, cutoff: NOW }]);
+  });
+
+  it("does not build at all when the claim is lost", async () => {
+    const mem = memoryStore([raw()], { claimFails: true });
+    const h = harness([], { store: mem.store });
+    await flushOnce(h.deps);
+    expect(h.fc.calls.build).toBe(0);
+  });
+
+  it("passes no cutoff for a row that is not windowed", async () => {
+    const h = harness([raw()]);
+    await flushOnce(h.deps);
+    expect(h.mem.claims).toEqual([{ id: only(h.mem.rows)!.$id, cutoff: undefined }]);
+    expect(h.fc.calls.cutoffs).toEqual([undefined]);
+  });
+});
+
+describe("one bad row cannot hold up the queue (Tweek: head-of-line)", () => {
+  it("a row whose port keeps throwing goes back five minutes each time, so the next list moves past it, and ages out as late", async () => {
+    const bad = raw({ recipient_id: "athlete_bad", $createdAt: at(-MAX_AGE_MS.weekly_summary + minutes(8)) });
+    const rows = [bad];
+    for (let i = 0; i < 40; i += 1) rows.push(raw({ recipient_id: `athlete_${i}`, due_at: at(-minutes(1) + i) }));
+    const h = harness(rows);
+    const mem = memoryStore(rows, { honest: true });
+    h.deps.store = mem.store;
+    h.deps.prefs = async (id) => {
+      if (id === "athlete_bad") throw new Error("table down");
+      return defaultEmailPrefs();
+    };
+    const run1 = await flushOnce(h.deps);
+    expect(run1).toMatchObject({ errors: 1, sent: 40 });
+    expect(bad.status).toBe("pending");
+    expect(Date.parse(String(bad.due_at))).toBe(NOW.getTime() + AMBIGUOUS_RETRY_MS);
+    // Not due again for five minutes: the next run's list does not even contain it.
+    expect((await flushOnce(h.deps)).due).toBe(0);
+    // Ten minutes on it has been retried, still failing, and now it is older than a weekly summary may be.
+    h.deps.now = () => new Date(NOW.getTime() + minutes(10));
+    const run3 = await flushOnce(h.deps);
+    expect(run3.skipped).toEqual({ late: 1 });
+    expect(bad).toMatchObject({ status: "skipped", skip_reason: "late" });
+  });
+
+  it("lateness runs from creation, not from the last push-back", async () => {
+    const row = raw({ $createdAt: at(-MAX_AGE_MS.weekly_summary - minutes(1)), due_at: at(-minutes(1)) });
+    const h = harness([row]);
+    expect((await flushOnce(h.deps)).skipped).toEqual({ late: 1 });
+    expect(h.sent).toEqual([]);
+  });
+});
+
+describe("a due row is claimed only if it is still due (Tweek: claim)", () => {
+  it("builds nothing and sends nothing when the claim is refused because the row moved", async () => {
+    const mem = memoryStore([raw()], { claimFails: true });
+    const h = harness([], { store: mem.store });
+    const report = await flushOnce(h.deps);
+    expect(report).toMatchObject({ sent: 0, retried: 0, errors: 0 });
+    expect(h.sent).toEqual([]);
+    expect(h.fc.calls.build).toBe(0);
+  });
+});
+
+describe("the dry run builds a few, not fifty (Tweek: note)", () => {
+  it("proves the first few render, counts the rest as would-send and unbuilt, and writes nothing", async () => {
+    const rows = Array.from({ length: DRY_RUN_BUILD_CAP + 7 }, (_, i) => raw({ recipient_id: `athlete_${i}`, due_at: at(-minutes(10) + i) }));
+    const h = harness(rows, { live: false });
+    const report = await flushOnce(h.deps);
+    expect(h.fc.calls.build).toBe(DRY_RUN_BUILD_CAP);
+    expect(report).toMatchObject({ wouldSend: DRY_RUN_BUILD_CAP + 7, built: DRY_RUN_BUILD_CAP, unbuilt: 7 });
+    expect(h.mem.calls).toEqual([]);
+    expect(h.logs[0]).toContain("unbuilt=7");
+  });
+
+  it("still finds a template that throws among the first few", async () => {
+    const h = harness([raw()], { live: false });
+    h.deps.content = fakeContent({
+      build: () => {
+        throw new Error("template broke");
+      },
+    }).content;
+    expect((await flushOnce(h.deps)).errors).toBe(1);
+  });
+
+  it("does not cap a live run", async () => {
+    const rows = Array.from({ length: DRY_RUN_BUILD_CAP + 3 }, (_, i) => raw({ recipient_id: `athlete_${i}` }));
+    const h = harness(rows);
+    expect((await flushOnce(h.deps)).sent).toBe(DRY_RUN_BUILD_CAP + 3);
   });
 });
 
@@ -635,7 +897,7 @@ describe("logging", () => {
     await flushOnce(h.deps);
     expect(h.logs).toHaveLength(1);
     const line = h.logs[0];
-    expect(line).toBe(summaryLine({ live: true, due: 2, sent: 1, wouldSend: 0, skipped: { "not-allowed": 1 }, deferred: 0, retried: 0, failed: 0, ignored: 0, errors: 0, recovered: 0, pruned: 0 }));
+    expect(line).toBe(summaryLine({ live: true, due: 2, sent: 1, wouldSend: 0, skipped: { "not-allowed": 1 }, deferred: 0, retried: 0, failed: 0, ignored: 0, errors: 0, unconfirmed: 0, unbuilt: 0, built: 0, recovered: 0, pruned: 0 }));
     for (const secret of ["sam@example.com", "athlete_sam", "athlete_alex", "Your week", "<p>", "eo_"]) expect(line).not.toContain(secret);
   });
 

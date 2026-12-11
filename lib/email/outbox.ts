@@ -45,6 +45,9 @@ export const SKIP_REASONS = [
   "not-allowed",
   "no-address",
   "no-content",
+  // The provider answered an idempotency key we reused with a DIFFERENT payload (409 invalid_idempotent_request): the first send
+  // almost certainly landed and this one differs only because the rebuilt email did. Never retried, and always alerted.
+  "sent-unconfirmed",
 ] as const;
 export type SkipReason = (typeof SKIP_REASONS)[number];
 
@@ -53,6 +56,15 @@ export const MAX_ATTEMPTS = 5;
 
 /** Backoff before a retry, by the attempt that just failed: 1, 5, then 30 minutes (design D1). */
 export const RETRY_DELAYS_MS: readonly number[] = [1, 5, 30].map((m) => m * 60_000);
+
+/**
+ * After an ambiguous failure (a timeout, a network error, a 5xx, a 429) the row waits this long and is sent again with the SAME
+ * idempotency key, so a send that did land is answered with the first result. It is bounded by the row's age (`MAX_AGE_MS`).
+ */
+export const AMBIGUOUS_RETRY_MS = 5 * 60_000;
+
+/** A dry run proves emails render by building this many; the rest are counted, not built (it would rebuild the same rows every minute). */
+export const DRY_RUN_BUILD_CAP = 5;
 
 /** A send that was claimed and never recorded is read as pending again after this long (design D1). */
 export const SENDING_TIMEOUT_MS = 10 * 60_000;

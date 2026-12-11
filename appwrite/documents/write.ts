@@ -2294,7 +2294,8 @@ export interface EmailOutboxPatch {
   dueAt?: Date;
   claimedAt?: Date | null;
   sentAt?: Date;
-  cutoff?: Date;
+  /** `null` clears it (a retry reads its window afresh). */
+  cutoff?: Date | null;
   skipReason?: SkipReason;
   providerId?: string | null;
 }
@@ -2323,7 +2324,7 @@ export async function updateEmailOutboxRow(deps: WriteDeps, rowId: string, patch
       ...(patch.dueAt !== undefined && { due_at: iso(patch.dueAt) }),
       ...(patch.claimedAt !== undefined && { claimed_at: patch.claimedAt === null ? null : iso(patch.claimedAt) }),
       ...(patch.sentAt !== undefined && { sent_at: iso(patch.sentAt) }),
-      ...(patch.cutoff !== undefined && { cutoff: iso(patch.cutoff) }),
+      ...(patch.cutoff !== undefined && { cutoff: patch.cutoff === null ? null : iso(patch.cutoff) }),
       ...(patch.skipReason !== undefined && { skip_reason: patch.skipReason }),
       ...(patch.providerId !== undefined && { provider_id: patch.providerId === null ? null : patch.providerId.slice(0, PROVIDER_ID_MAX) }),
     },

@@ -429,11 +429,38 @@ describe("a coach's comment, to the athlete (emails 6 and 7b)", () => {
     expect(outbox().map((r) => r.recipient_id)).toEqual([A]);
   });
 
-  it.each([false, null, "throws", true, "gate-unset"] as const)("is not gated: plans it whatever the consent (%s), and never reads it", async (consent) => {
+  it.each([false, null, "throws", true, "gate-unset"] as const)("an opening comment (6) degrades, so it is planned whatever the consent (%s), and never reads it", async (consent) => {
     const { deps, outbox, asked } = setup({ consent });
     await produceEmails(deps, COMMENT_ROWS, comment());
     expect(outbox()).toHaveLength(1);
     expect(asked).toEqual([]);
+  });
+
+  describe("a coach's reply (7b) follows the 7a rule (Mackey F2)", () => {
+    const reply = (over: Record<string, unknown> = {}) => comment({ $id: "c2", parent_id: "c0", ...over });
+
+    it.each([
+      ["gate off", "gate-off", 1],
+      ["gate undeclared", "gate-unset", 1],
+      ["held", true, 1],
+      ["withheld", false, 0],
+      ["unknown", null, 1],
+      ["unreadable", "throws", 1],
+    ] as const)("%s plans %s batch(es)", async (_name, consent, rows) => {
+      const { deps, outbox } = setup({ consent });
+      const result = await produceEmails(deps, COMMENT_ROWS, reply());
+      expect(outbox()).toHaveLength(rows);
+      if (rows === 0) expect(result).toMatchObject({ action: "skip", reason: "athlete does not hold the health consent" });
+    });
+
+    it("asks about the athlete the thread belongs to, and only with the gate on", async () => {
+      const on = setup({ consent: true });
+      await produceEmails(on.deps, COMMENT_ROWS, reply());
+      expect(on.asked).toEqual([A]);
+      const off = setup({ consent: "gate-off" });
+      await produceEmails(off.deps, COMMENT_ROWS, reply());
+      expect(off.asked).toEqual([]);
+    });
   });
 
   describe("guards", () => {

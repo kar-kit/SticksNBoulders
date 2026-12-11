@@ -56,6 +56,21 @@ describe("createResendMailer", () => {
     expect(JSON.stringify(result)).not.toContain("coach@example.com");
   });
 
+  it("adds the provider's error NAME as detail, so a reused idempotency key can be told from a concurrent request", async () => {
+    const body = JSON.stringify({ name: "invalid_idempotent_request", message: "Same key, different payload for coach@example.com", statusCode: 409 });
+    const { fetchImpl } = fakeFetch(() => new Response(body, { status: 409 }));
+    const result = await createResendMailer({ apiKey: "re_test", fetchImpl })(MAIL);
+    expect(result).toEqual({ ok: false, error: "http-409", detail: "invalid_idempotent_request" });
+    expect(JSON.stringify(result)).not.toContain("coach@example.com");
+  });
+
+  it("drops a detail that is not a short lowercase name, and survives an unreadable error body", async () => {
+    for (const text of [JSON.stringify({ name: "Contains Spaces And coach@example.com" }), JSON.stringify({ name: 42 }), "<html>bad gateway</html>", ""]) {
+      const { fetchImpl } = fakeFetch(() => new Response(text, { status: 502 }));
+      expect(await createResendMailer({ apiKey: "re_test", fetchImpl })(MAIL)).toEqual({ ok: false, error: "http-502" });
+    }
+  });
+
   it("reports a time-out and a network failure as classes", async () => {
     const timeout = createResendMailer({
       apiKey: "k",

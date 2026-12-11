@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { runEmailFlush, notWiredContent, type RealPorts } from "./email-flush-core";
+import { runEmailFlush, type RealPorts } from "./email-flush-core";
 import { runDemo, demoScenarios } from "./email-flush-demo";
 import { defaultEmailPrefs } from "../lib/email/prefs";
 import type { OutboxStore } from "../lib/email/flusher";
@@ -102,12 +102,12 @@ describe("--demo", () => {
     }
     expect(report).toMatchObject({ sent: 6, deferred: 1, ignored: 1 });
     expect(sent).toHaveLength(6);
-    // Every address is undeliverable, every email came from the real templates, and the thank-you has no one-click header.
+    // Every address is undeliverable, every email came from the real templates, and every one carries the one-click headers, the thank-you included.
     for (const email of sent) {
       expect(email.to).toMatch(/@example\.invalid$/);
       expect(email.html.length).toBeGreaterThan(1000);
     }
-    expect(sent.filter((e) => !e.headers).length).toBe(1);
+    expect(sent.filter((e) => !e.headers?.["List-Unsubscribe"] || !e.headers?.["List-Unsubscribe-Post"])).toHaveLength(0);
     expect(text).toContain("Nothing is sent");
   });
 
@@ -148,7 +148,7 @@ describe("a real run with the switch off (the default)", () => {
 describe("a real run with the switch on refuses to start unless everything is declared", () => {
   const LIVE = { EMAIL_NOTIFICATIONS_LIVE: "on" };
   const KEYS = { EMAIL_UNSUBSCRIBE_KEYS: `1:${"u".repeat(40)}` };
-  const FULL = { ...LIVE, ...KEYS, RESEND_API_KEY: "r".repeat(30), HEALTH_CONSENT_GATE: "on" };
+  const FULL = { ...LIVE, ...KEYS, RESEND_API_KEY: "r".repeat(30), HEALTH_CONSENT_GATE: "on", EMAIL_NOTIFICATIONS_ALLOWLIST: "athlete_sam" };
 
   it("names the missing variable and touches nothing", async () => {
     const cases: Array<[Record<string, string>, string]> = [
@@ -163,6 +163,65 @@ describe("a real run with the switch on refuses to start unless everything is de
       expect(logs.join("\n")).toContain(name);
       expect(p.calls, name).toEqual([]);
     }
+  });
+
+  // Mackey F3: who it may send to is chosen on purpose. Empty or unset used to mean everyone, so a lost line widened to every account.
+  it.each([[undefined], [""], ["   "], [","], ["not valid,also bad"]])("refuses to start live with the allowlist %j, naming it, and touches nothing", async (value) => {
+    const env: Record<string, string> = { ...FULL };
+    if (value === undefined) delete env.EMAIL_NOTIFICATIONS_ALLOWLIST;
+    else env.EMAIL_NOTIFICATIONS_ALLOWLIST = value;
+    const { code, logs, p } = await run([], env);
+    expect(code).toBe(2);
+    expect(logs.join("\n")).toContain("EMAIL_NOTIFICATIONS_ALLOWLIST");
+    expect(p.calls).toEqual([]);
+    expect(p.mailers).toEqual([]);
+    if (value) expect(logs.join("\n")).not.toContain(value);
+  });
+
+  it("starts live for a list of ids, and for the deliberate *", async () => {
+    for (const value of ["athlete_sam", "athlete_sam, coach_ruairi", " * "]) {
+      const { code, p } = await run([], { ...FULL, EMAIL_NOTIFICATIONS_ALLOWLIST: value });
+      expect(code, value).toBe(0);
+      expect(p.calls, value).toContain("claim");
+    }
+  });
+
+  it("`*` sends to everyone eligible and a list sends only to its ids", async () => {
+    const star = await run([], { ...FULL, EMAIL_NOTIFICATIONS_ALLOWLIST: "*" });
+    expect(star.p.calls).toContain("claim");
+    const other = await run([], { ...FULL, EMAIL_NOTIFICATIONS_ALLOWLIST: "athlete_someone_else" });
+    expect(other.p.calls).not.toContain("claim");
+  });
+
+  it("a dry run is unchanged: an empty or missing allowlist still reads as everyone, and nothing is refused", async () => {
+    for (const env of [{}, { EMAIL_NOTIFICATIONS_ALLOWLIST: "" }, { EMAIL_NOTIFICATIONS_ALLOWLIST: "*" }] as Array<Record<string, string>>) {
+      const { code, logs, p } = await run([], env);
+      expect(code).toBe(0);
+      expect(p.calls).toEqual(["listDue"]);
+      expect(logs.join("\n")).toContain("everyone eligible");
+    }
+  });
+
+  it("refuses live with HEALTH_CONSENT_GATE=off unless EMAIL_ACK_GATE_OFF=yes, and says why", async () => {
+    for (const ack of [undefined, "", "true", "YES", "no", "1"]) {
+      const env: Record<string, string> = { ...FULL, HEALTH_CONSENT_GATE: "off" };
+      if (ack !== undefined) env.EMAIL_ACK_GATE_OFF = ack;
+      const { code, logs, p } = await run([], env);
+      expect(code, String(ack)).toBe(2);
+      expect(logs.join("\n")).toContain("EMAIL_ACK_GATE_OFF");
+      expect(p.calls, String(ack)).toEqual([]);
+    }
+  });
+
+  it("starts live with the gate off once the second word is given", async () => {
+    const { code, p } = await run([], { ...FULL, HEALTH_CONSENT_GATE: "off", EMAIL_ACK_GATE_OFF: "yes" });
+    expect(code).toBe(0);
+    expect(p.calls).toContain("claim");
+  });
+
+  it("does not ask for the acknowledgement when the gate is on, or in a dry run with the gate off", async () => {
+    expect((await run([], FULL)).code).toBe(0);
+    expect((await run([], { HEALTH_CONSENT_GATE: "off" })).code).toBe(0);
   });
 
   it("refuses a malformed key list without echoing it", async () => {
@@ -185,26 +244,119 @@ describe("a real run with the switch on refuses to start unless everything is de
     expect(p.calls).toContain("finish");
   });
 
-  it("applies the allowlist from the environment", async () => {
+  it("applies the allowlist from the environment (again, from the list)", async () => {
     const { p } = await run([], { ...FULL, EMAIL_NOTIFICATIONS_ALLOWLIST: "athlete_someone_else" });
     expect(p.calls).not.toContain("claim");
     expect(p.calls).toContain("finish");
   });
 
-  it("accepts an explicit off for the consent gate, as the live Functions would say if the gate were off", async () => {
-    const { code } = await run([], { ...FULL, HEALTH_CONSENT_GATE: "off" });
+  it("accepts an explicit off for the consent gate, as the live Functions would say if the gate were off, once acknowledged", async () => {
+    const { code } = await run([], { ...FULL, HEALTH_CONSENT_GATE: "off", EMAIL_ACK_GATE_OFF: "yes" });
     expect(code).toBe(0);
   });
 });
 
-describe("the content port that is not wired yet", () => {
-  it("throws, so a row is left pending rather than sent or burned", async () => {
-    await expect(notWiredContent.facts({} as never)).rejects.toThrow("not wired");
+const LIVE_ENV = { EMAIL_NOTIFICATIONS_LIVE: "on", EMAIL_NOTIFICATIONS_ALLOWLIST: "*", EMAIL_UNSUBSCRIBE_KEYS: `1:${"u".repeat(40)}`, RESEND_API_KEY: "r".repeat(30), HEALTH_CONSENT_GATE: "on" };
+
+describe("a content port that throws", () => {
+  it("is never sent or burned: the row goes back five minutes with its attempts untouched, and the run exits 1", async () => {
     const p = ports([due()]);
-    p.real.content = notWiredContent;
-    const { logs } = await run([], { EMAIL_NOTIFICATIONS_LIVE: "on", EMAIL_UNSUBSCRIBE_KEYS: `1:${"u".repeat(40)}`, RESEND_API_KEY: "r".repeat(30), HEALTH_CONSENT_GATE: "on" }, p);
+    p.real.content = {
+      async facts() {
+        throw new Error("boom");
+      },
+      async build() {
+        throw new Error("boom");
+      },
+    };
+    const finishes: unknown[] = [];
+    p.real.store.finish = async (_row, outcome) => {
+      p.calls.push("finish");
+      finishes.push(outcome);
+    };
+    const { code, logs } = await run([], LIVE_ENV, p);
+    expect(code).toBe(1);
     expect(p.calls).not.toContain("claim");
-    expect(p.calls).not.toContain("finish");
+    expect(finishes).toEqual([expect.objectContaining({ to: "retry", attempts: 0 })]);
     expect(logs.join("\n")).toContain("errors=1");
+    expect(logs.join("\n")).not.toContain("boom");
+  });
+});
+
+describe("exit code", () => {
+  it("is 0 for a clean live run and for a dry run", async () => {
+    expect((await run([], LIVE_ENV)).code).toBe(0);
+    expect((await run([], {})).code).toBe(0);
+  });
+
+  it("is 1 when a send is unconfirmed (the provider answered 409 invalid_idempotent_request), and the row is never retried", async () => {
+    const p = ports([due()]);
+    p.real.makeMailer = () => async () => ({ ok: false, error: "http-409", detail: "invalid_idempotent_request" });
+    const finishes: unknown[] = [];
+    p.real.store.finish = async (_row, outcome) => {
+      finishes.push(outcome);
+    };
+    const { code, logs } = await run([], LIVE_ENV, p);
+    expect(code).toBe(1);
+    expect(finishes).toEqual([expect.objectContaining({ to: "skipped", reason: "sent-unconfirmed" })]);
+    expect(logs.join("\n")).toContain("unconfirmed=1");
+  });
+
+  it("is 1 when a row fails for good (the fifth definitive refusal)", async () => {
+    const row = { ...due(), attempts: 4 };
+    const p = ports([row]);
+    p.real.makeMailer = () => async () => ({ ok: false, error: "http-422" });
+    const { code, logs } = await run([], LIVE_ENV, p);
+    expect(code).toBe(1);
+    expect(logs.join("\n")).toContain("failed=1");
+  });
+
+  it("is 0 for a retry that will heal itself: an ambiguous failure is not an alert on its own", async () => {
+    const p = ports([due()]);
+    p.real.makeMailer = () => async () => ({ ok: false, error: "timeout" });
+    const { code, logs } = await run([], LIVE_ENV, p);
+    expect(code).toBe(0);
+    expect(logs.join("\n")).toContain("retried=1");
+  });
+});
+
+describe("--heartbeat", () => {
+  const dueAgo = (minutes: number) => ({ ...due(), due_at: new Date(NOW.getTime() - minutes * 60_000).toISOString() });
+
+  it("does nothing and exits 0 while the live switch is off", async () => {
+    const p = ports([dueAgo(120)]);
+    const { code } = await run(["--heartbeat"], {}, p);
+    expect(code).toBe(0);
+    expect(p.calls).toEqual([]);
+  });
+
+  it("exits 0 when nothing is due", async () => {
+    const { code, logs } = await run(["--heartbeat"], LIVE_ENV, ports([]));
+    expect(code).toBe(0);
+    expect(logs.join("\n")).toContain("nothing due");
+  });
+
+  it("exits 0 for a row that has waited less than fifteen minutes", async () => {
+    const { code } = await run(["--heartbeat"], LIVE_ENV, ports([dueAgo(14)]));
+    expect(code).toBe(0);
+  });
+
+  it("exits 1 for a row that has waited more than fifteen minutes", async () => {
+    const { code, logs } = await run(["--heartbeat"], LIVE_ENV, ports([dueAgo(16)]));
+    expect(code).toBe(1);
+    expect(logs.join("\n")).toContain("STALE");
+  });
+
+  it("is read-only: it claims, sends and writes nothing, builds no mailer and logs no address or id", async () => {
+    const p = ports([dueAgo(60)]);
+    const { logs } = await run(["--heartbeat"], LIVE_ENV, p);
+    expect(p.calls).toEqual(["listDue"]);
+    expect(p.mailers).toEqual([]);
+    const text = logs.join("\n");
+    for (const secret of ["sam@example.com", "athlete_sam", "r".repeat(30), "u".repeat(40)]) expect(text).not.toContain(secret);
+  });
+
+  it("refuses an unknown argument next to it", async () => {
+    expect((await run(["--heartbeat", "--nope"], LIVE_ENV)).code).toBe(2);
   });
 });

@@ -29,13 +29,12 @@ Two new tables, appended last, so applying it rewrites no existing row
   only: no address, no name, no text. Server-only in every direction, nobody
   stamped. Written by producers and the flusher (PR 3) with the API key.
 
-Applied live on 2026-12-11. Still to do, in a separate small change: run
-`npm run appwrite:audit` (it plans one inert outbox row and one prefs row, and
-its teardown deletes both), then remove both tables from `NOT_YET_APPLIED_TABLES`
-in `scripts/optional-tables.ts` once v34 is live everywhere. Until that entry is
-removed, backup, the DSAR export and erasure, the orphan sweep and the e2e purge
-read a missing `email_prefs` or `email_outbox` as "no rows" instead of stopping,
-exactly as they do for `health_holds`. Every outbox row the audit plans, real or
+Applied live on 2026-12-11. `npm run appwrite:audit` passes the `email_prefs` and
+`email_outbox` checks live (863 of 868 cells; the five failures are unrelated and
+known), and both tables are removed from `NOT_YET_APPLIED_TABLES`
+(`scripts/optional-tables.ts`): backup, the DSAR export and erasure, the orphan
+sweep and the e2e purge now treat a missing email table as an error, as for any
+applied table. Every outbox row the audit plans, real or
 forged, is due a year ahead, so the flusher (which claims only due rows) cannot
 act on one even if a run dies before teardown.
 
@@ -124,8 +123,9 @@ email, and nothing sends until `EMAIL_NOTIFICATIONS_LIVE` is turned on.
 **The thank-you disclosure.** `athlete-welcome` carries one paragraph saying which
 emails come (program changes and comments if linked to a coach, the Sunday
 summary, clip-thread replies) and how to switch them off. It names no kind that
-goes only to a coach. It has no one-click header: it is sent once and has no
-switch.
+goes only to a coach. It has no switch of its own, but it carries the one-click
+header like every other email, with target `all` (the master switch), so the
+privacy page's "Every email has an unsubscribe link" is true of it too.
 
 ## The flusher (PR 3)
 
@@ -151,22 +151,81 @@ ports, and `appwrite/documents/email-outbox-admin.ts` is the Appwrite store
    thank-you has no switch.
 6. B2 consent (below).
 7. Daily cap of 20 per recipient in 24 hours: `skipped: capped`.
-8. Claim (pending to sending), build, send, record. A failed send goes back to
-   pending 1, then 5, then 30 minutes later with `attempts + 1`, and to `failed`
-   at the fifth. A row left `sending` by a crash is read as pending after ten
-   minutes and keeps its attempt count, so its idempotency key (`<row id>-<attempts>`)
-   is unchanged and Resend should answer with the first send. [Unverified]:
-   Resend's idempotency window and behaviour, to be confirmed in its docs before
-   going live. The duplicate window is a timeout, where the send may have landed.
+8. Claim (pending to sending), build, send, record. What a failed send does
+   depends on how it failed, because the idempotency key decides whether a retry
+   can duplicate (see "Idempotency and retries" below).
+9. A row left `sending` by a crash is read as pending after ten minutes. It keeps
+   its attempt count and its cutoff, so it is rebuilt to the same bytes and sent
+   under the same key.
+
+### Idempotency and retries
+
+The key is `<row id>-<attempts>`. Resend holds a key for 24 hours and, for a key it
+has seen, answers the first result if the payload is the same and **409
+`invalid_idempotent_request`** if it is not [Unverified: Resend's current
+idempotency documentation, to be re-read before going live; the engine reads only
+the status and the error name]. So a retry is safe exactly when the payload is
+byte-identical, and the engine is built around that.
+
+**The payload is deterministic.** The one field that used to differ between
+attempts was the unsubscribe token (its expiry was `now + 365 days`). It is now
+issued at the row's `$createdAt` (else its `due_at`), so a rebuild after a crash, a
+timeout or a recovery carries the same `List-Unsubscribe` header. The window of a
+batch email is fixed by the row's `cutoff`, which is kept across a same-key retry.
+
+**Failures are read in three ways** (`classifySendFailure`):
+
+| Class | What it is | What happens |
+| :-- | :-- | :-- |
+| ambiguous | a timeout, a network error, a thrown mailer, a 5xx, 408, 429, or a 409 that is not `invalid_idempotent_request` (for example `concurrent_idempotent_requests`) | The first send may have landed. The row goes back to `pending` five minutes on, **attempts unchanged**, cutoff kept. The same key is sent again, so a send that did land is answered with its first result. Not counted towards `failed`. |
+| definitive | any other 4xx, or a failure before the wire (a bad header, a missing signing key, a bad token) | Nothing was sent and the request must change. `attempts + 1` (a new key), put off 1, then 5, then 30, then 30 minutes, to `failed` at the fifth. The cutoff is cleared so the next attempt reads a fresh window. |
+| unconfirmed | 409 `invalid_idempotent_request` | The key was seen with a different payload, so the first send almost certainly landed. The row is `skipped: sent-unconfirmed`, counted as `unconfirmed` in the summary line, **never retried**, and the run exits 1 so Joey is told. |
+
+A port that throws (a failed read, an unreachable table) is also put back five
+minutes with its attempts unchanged and counted as an `error`. Two consequences:
+
+- **Residual, ambiguous retries are bounded only by the row's age.** A send that
+  keeps timing out is retried every five minutes until the row is older than its
+  kind's limit (12 or 24 hours), then skipped as `late` (age runs from
+  `$createdAt`, so a push-back never extends it). Provider downtime therefore
+  retries for hours, then stops without a duplicate.
+- **Residual, an edit between attempts changes the payload.** A comment, a name or
+  a program edited between a timeout and its retry makes the rebuilt email differ,
+  and Resend answers 409 `invalid_idempotent_request`: the row is marked
+  `sent-unconfirmed` and an alert is raised. The cost is one email that may or may
+  not have arrived, never a duplicate. A `startsToday` line is the same: it reads
+  the clock, so a retry that crosses midnight differs.
+
+**Head-of-line blocking.** The list is the oldest 50 due rows. A row that throws on
+every run would otherwise be the oldest forever. It is pushed five minutes on each
+time (so it leaves the next list) and ages out as `late` from its creation. The
+rows behind it are sent in the same run. If more than 50 rows are due, the
+heartbeat (below) sees the backlog.
 
 **B2 consent** is `lib/email/consent-policy.ts`, one pure function pinned by a
 table test (every rule against every state):
 
 | Email | Rule | Gate off | Withheld | `held: null` | Held |
 | :-- | :-- | :-- | :-- | :-- | :-- |
-| 1a, 1b, 2, 4, 6, 7b | always | send | send | send | send |
+| 1a, 1b, 2, 4 | always | send | send | send | send |
 | 3 workout completed | degrade | with clip line | no clip line | no clip line | with clip line |
-| 5 clips ready, 7a athlete reply | gated | send | skip, `no-consent` | **not sent, deferred** | send |
+| 6 coach's opening comment | degrade | with the comment text | **text-free body** | **text-free body** | with the comment text |
+| 5 clips ready, 7a athlete reply, 7b coach's reply | gated | send | skip, `no-consent` | **not sent, deferred** | send |
+
+*Mackey F2, 2026-12-11.* A coach's comment can say something health related ("how is
+the knee?"), and a coach's reply can quote an athlete's reply that is withheld once
+consent is withdrawn. So the coach emails no longer sit under `always`: 7b follows
+7a, and 6 degrades the way 3 does. Only 1a, 1b, 2 and 4 are `always`.
+
+The **text-free body** (6 with consent not open and the gate on) is "A new comment from
+&lt;first name&gt;: open the app to read it", with the clip card, no comment text and no
+count (the count derives from the comments, so the template takes a `textFree` flag
+and ignores them). The subject is the fixed "&lt;name&gt; commented on your clip". A
+window that holds both an opening comment and a reply is held to the stricter (gated)
+rule; a reply that lands between the plan and the claim, with consent not open, is
+dropped from the body by the same flag (the email then says only that a coach
+commented). The producer enqueues 6 whatever the consent and 7b only when the athlete
+is not withheld, exactly as 7a.
 
 `held: null` (an outdated wording version or an unreadable consent row) is never a
 send. The row is put off a minute (then 5, then 30) with `attempts + 1`, looked at
@@ -188,8 +247,29 @@ outdated.
 
 **What goes on the wire.** From `Sticks N Boulders <messages@sticksnboulders.co.uk>`,
 Reply-To `CONTACT_EMAIL` (never a coach's or an athlete's address), the one-click
-headers for every kind but the thank-you, no tracking. The address is resolved at
+headers on every email (the thank-you included, its target is `all`), no tracking. The address is resolved at
 send time by the content port, validated, never stored and never logged.
+
+**One flusher instance (runbook).** Exactly one flusher may run at a time. The
+claim (`pending` to `sending`) is a read, then an update: Appwrite has no
+conditional update, so two flushers racing could both claim a row and send it
+twice. The claim also checks, on that read, that the row is still `pending` **and
+still due** (a producer may have moved a debounced row on since it was listed). The provider's idempotency key (`<row id>-<attempts>`) is the second
+defence, never the first (and only a defence while the payload is byte-identical,
+see "Idempotency and retries"). The rules:
+
+- Run it only from `snb-email-flush.service`. The unit is `Type=oneshot` (systemd
+  will not start it while it runs) and its `ExecStart` takes `flock -n` on
+  `/home/websprint-server/.snb-email-flush.lock`, so a hand-run
+  `systemctl start` and the timer cannot overlap. Exit 75 is "another run holds
+  the lock" and is not a failure.
+- The timer counts from the **end** of the last run (`OnUnitInactiveSec`) and has
+  no calendar or `OnActiveSec` trigger. Do not add one.
+- Never run `npm run email:flush` by hand, on forge or anywhere else, while the
+  timer is enabled: a second host or checkout takes a different lock. To try it,
+  use `-- --demo` (no network, no Appwrite) or stop the timer first.
+- A run killed by the 5 minute `TimeoutStartSec` drops the lock with the process;
+  a row it left `sending` is released after ten minutes with its attempts kept.
 
 **Logging.** One summary line per run, counts only: no address, no subject, no
 body, no row or user id.
@@ -203,10 +283,11 @@ pruned.
 | Rail | Setting | Behaviour |
 | :-- | :-- | :-- |
 | Master switch | `EMAIL_NOTIFICATIONS_LIVE` | Only the exact string `on` is on. While off the run is read-only: it evaluates and renders every due row, counts what it would do, and never claims, sends, updates, recovers or prunes. |
-| Allowlist | `EMAIL_NOTIFICATIONS_ALLOWLIST` | Comma-separated user ids. Non-empty: only those recipients. Empty or unset: everyone eligible. Set but holding no valid id: **nobody**, never everyone. |
+| Allowlist | `EMAIL_NOTIFICATIONS_ALLOWLIST` | Comma-separated user ids, or the deliberate `*` (everyone eligible). **Live refuses to start** unless it is one of those: empty, unset or a list with no valid id is not a choice (Mackey F3: a lost line must not widen to every account). A dry run is unchanged: empty reads as everyone, a list with no valid id as nobody. |
+| Gate acknowledgement | `EMAIL_ACK_GATE_OFF` | Live with `HEALTH_CONSENT_GATE=off` refuses to start unless this is exactly `yes`: a gate line that disagrees with the live Functions would send clips and athlete replies to athletes who withheld consent. With the gate on it is ignored. |
 | Consent | B2, above | Re-checked at send time. |
 | Cap | 20 per recipient per 24 hours | `skipped: capped`. |
-| Attempts | 5 | Then `failed`. |
+| Attempts | 5 definitive refusals | Then `failed`. An ambiguous failure does not count, and ages out as `late` instead. |
 | Logs | counts only | No address, content or id. |
 
 ### Trying it without sending anything
@@ -217,9 +298,222 @@ network. It shows every outcome: sent, opted out, withheld, `held: null`
 deferred, not allowed, late, and a row planned for next year left alone.
 
 `npm run email:flush` with no switch set is the real read-only dry run against
-Appwrite (through the admin wrapper, on forge). Until the content builders land it
-reports `errors=N` for every due row, because the real content port throws and the
-row is left pending: that is deliberate, nothing is sent or burned.
+Appwrite (through the admin wrapper, on forge). It builds due emails from the
+live rows to prove they render, then stops short of sending. It builds at most
+five per run (`DRY_RUN_BUILD_CAP`): the same fifty rows would otherwise be rebuilt,
+every address and thread read again, every minute. The rest are counted as
+`wouldSend` and `unbuilt=N` in the summary line. Five is enough to find a template
+that throws; a go-live check should look at the first dry run with a handful of
+rows, not a backlog.
+
+### Alerts
+
+Everything below is a unit file and a runbook line, **not installed**. Joey installs
+them with the flusher units, and only on his go.
+
+**Exit code of `npm run email:flush`.** 0 for a run that went as planned. 1 when
+something needs a person: a port threw (`errors`), a row failed for good (`failed`,
+the fifth definitive refusal), or a send is unconfirmed (`unconfirmed`). 2 when it
+refused to start (a missing variable in live mode). 75 (another run holds the lock)
+is success, by `SuccessExitStatus=75`. A retry that heals itself (an ambiguous
+failure) is not an alert on its own. A silent failure used to exit 0.
+
+**On a non-zero exit** `snb-email-flush.service` and `snb-email-weekly.service`
+(and the heartbeat unit) trigger `OnFailure=snb-email-alert@%n.service`.
+`snb-email-alert@.service` posts one line to Telegram with the forge bot the backup
+alert already uses (`/home/websprint-server/personal/snb-ops/tg-notify.sh`, which
+sources `telegram.env` beside itself; this repo names that file by path and never
+reads it). The message is the unit name and a `journalctl` hint, never a name, an
+address or a row. It posts at most once per 30 minutes per unit (a stamp file), so a
+flusher failing every minute is one message, not sixty.
+
+**Heartbeat.** `snb-email-heartbeat.timer` runs `snb-email-heartbeat.service` every
+five minutes (`npm run email:flush -- --heartbeat`). It is read-only: no mailer, no
+keys, nothing claimed or written. While `EMAIL_NOTIFICATIONS_LIVE=on`, if the oldest
+**due** pending row has waited more than 15 minutes, it exits 1 and the alert fires:
+the flusher is down, stuck or failing every run, which the flusher itself cannot
+report. With the switch off it logs that and exits 0; it is harmless to enable first.
+It sees a backlog of more than a batch (50) as well, because the oldest row is the
+one it measures.
+
+| Unit | Role |
+| :-- | :-- |
+| `snb-email-flush.service` / `.timer` | the flusher, every minute from the end of the last run |
+| `snb-email-weekly.service` / `.timer` | the weekly producer |
+| `snb-email-alert@.service` | the one-line Telegram alert, instance = the failing unit |
+| `snb-email-heartbeat.service` / `.timer` | the staleness check, every five minutes |
+
+Install order on forge: copy all of them to `/etc/systemd/system/`,
+`systemctl daemon-reload`, `systemctl start snb-email-alert@test.service` once to see
+the Telegram line arrive (it stamps `snb-email-alert-test.stamp`; delete the stamp to
+test again), then enable the timers. [Unverified]: that `tg-notify.sh` still works
+from a systemd unit under `User=websprint-server`; the backup alert uses it the same
+way, and this is checked by that one test start.
+
+## The content port (PR 4)
+
+`lib/email/content/port.ts` is the real `ContentPort`. For one outbox row it
+reads the live rows through `ContentReader` (`lib/email/content/reader.ts`, reads
+only; the admin adapter is `appwrite/documents/email-content-admin.ts`, which
+wraps `listRows`, `getRow` and `Users.get`), then calls the kit template through
+`findTemplate` with `{assetDir: https://www.sticksnboulders.co.uk/email, appUrl:
+https://www.sticksnboulders.co.uk}`. Nothing about the email is stored: a row
+carries ids and instants, so a name changed or a comment deleted after the
+enqueue is what the email says, or the email is not sent.
+
+Two calls per row. `facts(row)` gives the engine its decision inputs (which
+switch, which B2 rule, whose consent) without resolving an address and without
+reading comment text. `build(row, cleared)` runs only after B2 cleared it, and
+resolves the address last (`Users.get`, never stored, never logged).
+
+**Row conventions.** The port conforms to what the producers actually write
+(`docs/email-producers.md` for 3, 5, 6, 7; "What the content port consumes" below
+for 1, 2, 4). [Fact: read from the producer code on dev and PR #175, not assumed.]
+
+| Kind | `recipient_id` | `subject_id` | `ref_id` | Window |
+| :-- | :-- | :-- | :-- | :-- |
+| `access_redeemed` (1a) | the coach | hash of the code | the athlete who joined | |
+| `welcome` (1b) | the athlete | hash of the code | the coach the email may name, or null | |
+| `program_updated` (2) | the athlete | the program | the wording (`programChangeOf`): null an edit of a published week, the program id a published program, a week id that week published | none: one row per program, `due_at` moves with each write |
+| `workout_completed` (3) | the coach | the session | | none: once per session per coach |
+| `clips_ready` (5) | the coach | the session | | `(since, cutoff]` over clip upload times |
+| `weekly_summary` (4) | the athlete | the London Monday, `YYYY-MM-DD` | | |
+| `thread` (6, 7a, 7b) | the other party | the set | | `(since, cutoff]` over comment times |
+
+A batch window is read as `(since, cutoff]`, exclusive below: the producer sets
+`since` to the previous window's `cutoff`, or one millisecond before the opener,
+so the opener is inside. The cutoff is **fixed at the claim**: the flusher claims
+the row first, taking the instant as the cutoff, writes it on the row in the same
+update as the claim, and only then asks the port to build, reading up to it. A
+producer opening the next window the moment the row stops being pending reads the
+same instant, so an item is in this email or the next, never neither. (Before this
+the port read first and the claim came after, and a comment landing between the two
+was lost.) A clip is placed by its file's creation time (the upload finishing), the
+way the producer places it, else the set's last change.
+
+A counted (definitive) send failure clears the cutoff when the row goes back to
+`pending` (otherwise a new item would find an "open" window that excludes it). An
+ambiguous failure and a crash recovery keep it, so the same window is rebuilt
+byte-for-byte under the same idempotency key. Residuals [Inference]: while a failing
+row is back to `pending` with its cutoff kept, a producer that looks for an open
+window sees one and files a newer item into it, after the cutoff, so that item is
+in no email until a later window; and an item arriving while a row is `sending` can
+fall in no email or two. Both are small (minutes at most, one item).
+
+**What each kind reads and says.**
+
+| Kind | Reads | Skips |
+| :-- | :-- | :-- |
+| 1a | profile names, the active link (its `linked_at`) | `unlinked` (link revoked), `empty` (no athlete on the row) |
+| 1b | profile names, the link | none: the thank-you still goes when the link is gone, and then names no coach |
+| 2 | the program; for a published week or program also the week, its days (count, dates, weekday names). An edit names no week: the row records none | `empty` (program or week not published, wrong athlete, a week of another program), `unlinked` |
+| 3 | the session, the athlete's sets (up to 5000), exercise names, earlier sessions (first-session test), clips only when B2 cleared them | `empty` (unfinished, no sets), `unlinked` |
+| 4 | nothing itself: W27's `buildWeeklySummary` over `appwriteWeeklySource` rebuilds the data (figures, records, "of N planned" from published program days; no next-up line) | `empty` (no finished session that week, subject not a Monday), `late` (`weeklyRowIsLate`) |
+| 5 | the session's clips that uploaded inside the window, up to five listed | `empty` (none in the window), `unlinked` |
+| 6, 7a, 7b | the set's comments inside the window, the other party's only; text trimmed to one line and 280 characters | `no-content` (deleted, or only blank), `empty` (every comment in the window is the recipient's own), `unlinked` |
+
+Any email without an address is `no-address` (the engine also re-validates). A
+transient read failure throws, so the engine puts the row back five minutes
+with its attempts unchanged; it does not burn an attempt.
+
+A thread email's variant decides its switch and its B2 rule: a coach's opening
+comment is `comment`/degrade, a coach's reply `thread_reply`/gated, an athlete's
+reply `thread_reply`/gated. The comment text is read in `build`, after B2. When a
+window holds comments by two linked coaches, the email credits neither by name
+("your coach"), so no coach's name sits over the other's words.
+
+The upper bound of a thread window is the row's `cutoff`, which the claim fixed
+(above). **Whose text goes in:** only a comment its author's account actually wrote
+(`authenticRows`, the same provenance check the rest of the app uses), and only from
+the specific linked speaker: for 6 and 7b the athlete's currently linked coach, for
+7a the athlete. A comment from any other account, a revoked coach included, is
+dropped, so a stranger who can write a row cannot put text in an email under
+Sticks N Boulders' name. Sets, sessions and the comments themselves go through the
+same check.
+
+Safety of text: names, program names and exercise names are flattened to one line
+and capped at 60 to 80 characters; comment text at 280. The kit escapes every
+field when it renders (tested with hostile names and comments).
+
+**Clip batching.** The producer opens a clip window at the first clip and makes it
+due ten minutes later; a later clip joins the open window and does **not** push
+`due_at` on (a fixed ten-minute window, not a rolling quiet period). The port
+needs no "try later" result for that: a clip that lands after the cutoff opens the
+next window. Design D2's rolling quiet period would be a producer change.
+
+**Known gaps (not built):**
+
+- A program edit says "a week" without naming it, because the row records no week.
+- A program with several blocks numbers a week by its `position` inside its block.
+
+## Erasure and Resend
+
+What an erasure (or an access request) reaches, and what it cannot. `docs/dsar-runbook.md`
+points here.
+
+**What we delete** (`scripts/dsar/scope.ts`, run by `npm run dsar:delete`):
+
+| Table | Matched on | Effect |
+| :-- | :-- | :-- |
+| `email_prefs` | `user_id` | deleted |
+| `email_outbox` | `recipient_id` | deleted: every email planned or sent TO the person |
+
+The outbox has no `user_id` column; the person is `recipient_id`, and other people's rows
+name them only in `subject_id` or `ref_id`. Those are **not** reached by the erasure and
+**age out with the 90-day prune** (live runs only; the prune keys on `due_at`, so a few hours
+earlier than "90 days after it was sent"). Two cases, both a bare account id with no name,
+address or text [Fact: the row conventions table in "The content port", and `signupEmailRows`, below]: an `access_redeemed`
+row (1a, the coach's) holds the athlete's id as `ref_id`, and a `welcome` row (1b, the
+athlete's) holds the coach's id. A `workout_completed` row (the coach's) names the session,
+and once the athlete's sessions are erased the flusher finds it gone and skips it as `empty`.
+
+**What we cannot reach.**
+
+- **Resend's own log.** Each sent email, with its full text, subject and recipient, is kept
+  by Resend for its retention period. [Fact: resend.com/security/gdpr, read 2026-12-11] Email
+  and log data is retained 30 days on Free, Pro and Scale plans (Enterprise is flexible).
+  [Unverified] which plan this account is on and what retention it shows in the console.
+- **The recipient's mailbox.** A coach's or an athlete's mail provider holds its own copy. Only
+  that person can delete it; the privacy page says so ("We cannot take an email back").
+- **Backups.** The same page says Resend's backups persist 7 days after deletion.
+
+**How to ask Resend to delete a sent email early.** [Fact: resend.com/security/gdpr, read
+2026-12-11] There is no API endpoint and no dashboard setting to delete an individual sent
+email; sent emails go when the retention window ends. Resend deletes specific sent emails
+earlier only to help answer a data subject's erasure request under Article 17, as its DPA
+section 7.2 describes. To ask: contact Resend **from the email address on the Resend
+account**, say it is an erasure request, and include the IDs of the emails that hold that
+person's data, copied from the Resend Emails page. Test, demo or synthetic sends, emails sent
+by mistake, and requests to clear an account's history are not deleted early. Received
+emails cannot be removed before the window ends. [Unverified] the contact route beyond that
+page (the privacy policy names `support@resend.com` for data-subject requests): confirm it
+when first needed, and the current DPA text, since the page and the DPA can drift apart.
+[SME to confirm] what Article 17(2) and Article 19 require of us for Resend's copy and for
+recipients' mailboxes (Mackey's question 6 to the solicitor).
+
+**The IDs to send.** Every sent outbox row holds Resend's message id in `provider_id`
+(a sent row only). The ids are in the DSAR export (`tables/email_outbox.json`) **before** the
+erasure deletes the rows, so the order matters:
+
+1. Run `dsar:export` for the person and keep the export (or just the `email_outbox` rows with
+   `status: "sent"`).
+2. Read each `provider_id` from it. A row with none was never sent (skipped, failed, pending),
+   and there is nothing at Resend for it.
+3. Run `dsar:delete`.
+4. If the person asked for Resend's copy to go too, send Resend the ids as above. The ids are
+   only a message reference; they hold no name or address. Keep the request and Resend's reply
+   with the DSAR record, not in the repo.
+5. Tell the person plainly what remains: their copies in other people's mailboxes, and Resend's
+   copy until it is deleted or its window ends.
+
+Emails to the person are only half of it: a coach's "workout completed", or "clips ready",
+about an athlete went to the **coach** as a row in the coach's name. It holds the athlete's
+data in Resend's log (first name, figures) under an id that is the coach's row. For an
+athlete's erasure, also list the sent outbox rows of kinds `workout_completed`, `clips_ready`
+and `thread` (7a) whose `subject_id` is one of the athlete's sessions or sets, and send those
+`provider_id`s too. Producers log user ids on a queue failure; those are in the operator log,
+not Resend [Fact: Mackey F7]. The unsubscribe token (a user id in readable base64) sits in
+Resend's stored `List-Unsubscribe` header, so it goes with the Resend copy.
 
 ## Going live (Joey's steps, in order)
 
@@ -237,9 +531,12 @@ Nothing here has been run. Each step is Joey's call.
    `RESEND_API_KEY`, `EMAIL_UNSUBSCRIBE_KEYS`, `HEALTH_CONSENT_GATE=on` (the same
    as the live Functions), `HEALTH_CONSENT_VERSION` (as the Functions have it),
    and for the first window `EMAIL_NOTIFICATIONS_ALLOWLIST=<Joey's own user id>`.
-   Leave `EMAIL_NOTIFICATIONS_LIVE` out.
-5. **Install the units**: copy `deploy/systemd/snb-email-flush.service` and `.timer`
-   to `/etc/systemd/system/`, `systemctl daemon-reload`, then run
+   Live refuses to start without an allowlist line, so write one on purpose (ids,
+   or `*`). Never set `EMAIL_ACK_GATE_OFF` unless the live Functions really run
+   with the gate off. Leave `EMAIL_NOTIFICATIONS_LIVE` out.
+5. **Install the units**: copy the units in `deploy/systemd/` (the flush, weekly,
+   alert and heartbeat services and their timers; see "Alerts") to
+   `/etc/systemd/system/`, `systemctl daemon-reload`, then run
    `systemctl start snb-email-flush.service` once and read
    `journalctl -u snb-email-flush.service -n 50`. It must say `dry run (nothing is
    sent or written)`.
@@ -250,8 +547,8 @@ Nothing here has been run. Each step is Joey's call.
    (`systemctl enable --now snb-email-flush.timer`), cause one event for Joey's own
    account, and check the email, its headers (`List-Unsubscribe`,
    `List-Unsubscribe-Post`) and that the unsubscribe page works from the real message.
-8. **Widen**: clear the allowlist line (everyone eligible), after the privacy page
-   is live.
+8. **Widen**: change the allowlist line to `*` (everyone eligible), after the privacy
+   page is live. Clearing the line no longer widens anything: the job refuses to start.
 
 **Rollback**: remove `EMAIL_NOTIFICATIONS_LIVE` from the env file (the next run, at
 most a minute later, is a dry run; no restart or reload). To stop the job
@@ -263,14 +560,8 @@ altogether, `systemctl disable --now snb-email-flush.timer`.
   (workout completed, clips ready, comments and replies, `docs/email-producers.md`),
   the signup and program routes, and the weekly summary generator (the last
   section). Which switch gates which is in "The switches" there.
-- **The real content port.** Reading a row's recipient, address (admin `Users.get`),
-  link status, comments and sets and rendering the kit template. It must supply
-  `Facts` (`prefKind`, `b2`, whose consent) and `build`. The B2 rule per email is
-  `b2Rule(kind, variant)`.
 - **Installing the weekly timer.** The unit files are written and the DST edges
   tested (the last section); installing them is Joey's step.
-- **Removing the v34 tolerance** from `NOT_YET_APPLIED_TABLES`, after
-  `appwrite:audit` has run against v34.
 
 ## Privacy wording for Joey's go
 
@@ -288,11 +579,11 @@ and what is left open:
   the athlete-reply consent rule, "checked again at the moment of sending" and
   "we cannot take an email back". The flusher implements exactly that.
 - **The unsubscribe link and settings.** Covered: "Every email has an unsubscribe
-  link", Me then Email, switches re-checked at send time. **Mismatch to settle:**
-  the thank-you carries the footer's "Manage email notifications" link and the
-  disclosure line but **no one-click unsubscribe header** (it has no switch).
-  Either change the page to "every notification email", or give the thank-you a
-  one-click link that switches everything off (`target: "all"`). Mackey's call.
+  link", Me then Email, switches re-checked at send time. **Settled in PR 4:** the
+  thank-you carries the footer's "Manage email notifications" link, the
+  disclosure line and a one-click unsubscribe header whose target is `all`
+  (`UNSUBSCRIBE_TARGET["athlete-welcome"]`), so the sentence is true without
+  changing the page.
 - **The weekly summary.** Covered: on by default, Sunday evening, none for a week
   with no finished session.
 - **The 90-day outbox prune.** Covered by the page's retention line; this PR ships

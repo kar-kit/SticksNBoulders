@@ -1,0 +1,26 @@
+# Is the email flusher keeping up? (docs/email-notifications.md, "Alerts"). Read-only: it asks the outbox for the oldest due pending
+# row and exits 1 when that row has waited more than 15 minutes while EMAIL_NOTIFICATIONS_LIVE is on, which means the flusher is down,
+# stuck, or failing every run. A failing exit triggers snb-email-alert@, so Joey hears about it on Telegram. With the switch off it
+# does nothing and exits 0. It sends nothing, claims nothing and needs no Resend key.
+#
+# Run every 5 minutes by snb-email-heartbeat.timer. Install on forge with the flusher units; NOT installed by the repo, and only when
+# Joey says go. It reads the same optional root-owned env file as the flusher, for the live switch only.
+[Unit]
+Description=SNB email flusher heartbeat (is the oldest due row stale?)
+Wants=network-online.target
+After=network-online.target docker.service
+OnFailure=snb-email-alert@%n.service
+
+[Service]
+Type=oneshot
+User=websprint-server
+WorkingDirectory=/home/websprint-server/personal/SticksNBoulders
+Environment=PATH=/home/websprint-server/.nvm/versions/node/v26.5.1/bin:/usr/local/bin:/usr/bin:/bin
+Environment=SNB_REASON=email-heartbeat-systemd
+EnvironmentFile=-/etc/snb/email.env
+ExecStart=/home/websprint-server/personal/snb-ops/with-snb-env.sh npm run email:flush -- --heartbeat
+NoNewPrivileges=true
+PrivateTmp=true
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=2min

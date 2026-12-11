@@ -36,6 +36,12 @@ describe("snb-email-flush.service", () => {
     expect(directives(service)).toContain("Type=oneshot");
   });
 
+  it("says in its own words that exactly one instance may run, and why", () => {
+    expect(service).toMatch(/EXACTLY ONE FLUSHER INSTANCE MAY RUN/);
+    expect(service).toMatch(/conditional update/);
+    expect(service).toMatch(/flock/);
+  });
+
   it("runs as the service user, without new privileges", () => {
     expect(directives(service)).toContain("User=websprint-server");
     expect(directives(service)).toContain("NoNewPrivileges=true");
@@ -53,11 +59,74 @@ describe("snb-email-flush.timer", () => {
     expect(directives(timer)).toContain("OnBootSec=2min");
   });
 
+  it("cannot overlap: one trigger only, counted from the end of the last run", () => {
+    const lines = directives(timer);
+    expect(lines.filter((l) => /^On[A-Za-z]+Sec=|^OnCalendar=/.test(l)).sort()).toEqual(["OnBootSec=2min", "OnUnitInactiveSec=1min"]);
+    expect(lines.some((l) => l.startsWith("OnActiveSec="))).toBe(false);
+    expect(timer).toMatch(/NO OVERLAP/);
+    expect(timer).toMatch(/Exactly one flusher instance/);
+  });
+
   it("is not a calendar timer: the weekly summary has its own unit later", () => {
     expect(directives(timer).join("\n")).not.toContain("OnCalendar");
   });
 
   it("says it is not installed by the repo", () => {
     expect(timer).toMatch(/NOT installed by the repo/);
+  });
+});
+
+const alert = readFileSync("deploy/systemd/snb-email-alert@.service", "utf8");
+const heartbeat = readFileSync("deploy/systemd/snb-email-heartbeat.service", "utf8");
+const heartbeatTimer = readFileSync("deploy/systemd/snb-email-heartbeat.timer", "utf8");
+const weekly = readFileSync("deploy/systemd/snb-email-weekly.service", "utf8");
+
+describe("failure alerts", () => {
+  it("the flush, weekly and heartbeat units each alert through the template unit on failure", () => {
+    for (const unit of [service, weekly, heartbeat]) expect(directives(unit)).toContain("OnFailure=snb-email-alert@%n.service");
+  });
+
+  it("the flush unit treats a busy lock as success and any other non-zero exit as a failure that alerts", () => {
+    expect(directives(service)).toContain("SuccessExitStatus=75");
+    expect(directives(service).some((l) => l.startsWith("SuccessExitStatus=") && l !== "SuccessExitStatus=75")).toBe(false);
+  });
+
+  it("the alert is one Telegram line through the existing forge notifier, by path, throttled to once per 30 minutes per unit", () => {
+    const exec = directives(alert).find((l) => l.startsWith("ExecStart=")) ?? "";
+    expect(exec).toContain("/home/websprint-server/personal/snb-ops/tg-notify.sh");
+    expect(exec).toContain("-mmin -30");
+    expect(exec).toContain("%i");
+    expect(directives(alert)).toContain("Type=oneshot");
+  });
+
+  it("never reads or names a secret: the token file is not opened, sourced or catted, and no token or chat id is written down", () => {
+    for (const text of [alert, heartbeat, heartbeatTimer]) {
+      for (const line of directives(text)) {
+        expect(line, line).not.toMatch(/\b(cat|source|\.)\s+\S*telegram\.env/);
+        expect(line, line).not.toMatch(/TG_BOT_TOKEN|TG_CHAT_ID|EnvironmentFile=.*telegram/);
+      }
+      expect(text).not.toMatch(/\b\d{6,}:[A-Za-z0-9_-]{20,}\b/);
+    }
+  });
+
+  it("the alert says it is not installed by the repo", () => {
+    expect(alert).toMatch(/NOT installed by the repo/);
+  });
+});
+
+describe("snb-email-heartbeat", () => {
+  it("runs the flusher's read-only heartbeat through the admin-key wrapper, with no Resend key and no lock needed", () => {
+    const exec = directives(heartbeat).find((l) => l.startsWith("ExecStart=")) ?? "";
+    expect(exec).toContain("with-snb-env.sh npm run email:flush -- --heartbeat");
+    expect(heartbeat).not.toMatch(/RESEND_API_KEY=/);
+    expect(directives(heartbeat)).toContain("Type=oneshot");
+    expect(directives(heartbeat)).toContain("NoNewPrivileges=true");
+  });
+
+  it("is on its own timer, every five minutes from the end of the last run, and says it is not installed", () => {
+    expect(directives(heartbeatTimer)).toContain("OnUnitInactiveSec=5min");
+    expect(directives(heartbeatTimer).join("\n")).not.toContain("OnCalendar");
+    expect(heartbeat).toMatch(/NOT installed by the repo/);
+    expect(heartbeatTimer).toMatch(/NOT installed by the repo/);
   });
 });

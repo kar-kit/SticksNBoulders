@@ -41,7 +41,8 @@ const PREF_FOR: Record<OutboxKind, PrefKind | null> = {
   clips_ready: "clips_ready",
   thread: "comment",
 };
-const TARGET_FOR: Record<OutboxKind, PrefTarget | null> = { ...PREF_FOR };
+// The thank-you has no switch, but it carries the one-click header for "all" (the privacy page: every email has one).
+const TARGET_FOR: Record<OutboxKind, PrefTarget | null> = { ...PREF_FOR, welcome: "all" };
 
 interface Scenario {
   label: string;
@@ -70,7 +71,7 @@ const CONSENT: Record<string, boolean | null> = { demo_athlete_1: true, demo_ath
 export function demoScenarios(): Scenario[] {
   return [
     { label: "weekly summary, ordinary", row: row({}), expect: "sent" },
-    { label: "thank-you to a new athlete", row: row({ kind: "welcome", subject_id: "demo_athlete_1" }), expect: "sent, no unsubscribe header" },
+    { label: "thank-you to a new athlete", row: row({ kind: "welcome", subject_id: "demo_athlete_1" }), expect: "sent, one-click unsubscribe for all" },
     { label: "program changed", row: row({ kind: "program_updated", subject_id: "prog_1" }), expect: "sent" },
     { label: "athlete joined, to a coach", row: row({ kind: "access_redeemed", recipient_id: "demo_coach_1", subject_id: "code_1" }), expect: "sent" },
     { label: "session finished, athlete consents", row: row({ kind: "workout_completed", recipient_id: "demo_coach_1", subject_id: "session_1" }), expect: "sent with the clip line" },
