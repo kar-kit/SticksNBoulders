@@ -8,39 +8,53 @@ import { button, defineBlockEmail, firstName, headline, linkParagraph, paragraph
  * name is already in hand and the coach, if the code names one, is known.
  *
  * Fixed words and, at most, a first name in the body. The subject carries no
- * name. The coach's first name appears only when the code linked one.
+ * name. The coach's first name, "they can see the sessions you log" and the
+ * line about Today showing the plan appear only when the link is `linked` or
+ * `already-linked`: a `linked-not-visible` coach sees nothing yet (signup.ts),
+ * and the program row exists only for an athlete with a coach.
+ *
+ * Promotion-free on purpose (design E4): a test bans upgrade, refer, offer and
+ * the like, so this stays a service message.
  */
+export type WelcomeLinkStatus = "linked" | "already-linked" | "linked-not-visible";
+
 export interface AthleteWelcomeData {
   /** The display name they signed up with. Required and without an "@" by the signup route. */
   athleteName: string;
   /** The coach the code linked them to, or null for a code that links nobody. */
   coachName: string | null;
+  /** How the link to that coach ended, as `performSignup` reports it. Null when the code links nobody. */
+  linkStatus: WelcomeLinkStatus | null;
 }
+
+/** True only when the coach can see what the athlete logs, so the email may say so. */
+export const coachCanSee = (d: AthleteWelcomeData): boolean => d.coachName !== null && (d.linkStatus === "linked" || d.linkStatus === "already-linked");
 
 export const athleteWelcomeTemplate = defineBlockEmail<AthleteWelcomeData>({
   id: "athlete-welcome",
   title: "Welcome to early access",
   audience: "athlete",
   sentTo: "An athlete who has just created an account with an early-access code",
-  note: "Warm and short. What happens next, how to log a first session, how to reach support. The coach line appears only when the code linked a coach.",
+  note: "Warm and short. What happens next, how to log a first session, how to reach support. The coach line and the line about Today appear only when the link is linked or already-linked, never when the coach cannot see the athlete yet.",
   samples: [
-    { id: "default", label: "With a coach", data: { athleteName: "Sam Example", coachName: "Rae Example" } },
-    { id: "no-coach", label: "No coach", data: { athleteName: "Sam Example", coachName: null } },
-    { id: "long-name", label: "Long names", data: { athleteName: "Alexandria-Josephine Featherstonehaugh-Smythe", coachName: "Bartholomew-Maximilian Example" } },
+    { id: "default", label: "With a coach", data: { athleteName: "Sam Example", coachName: "Rae Example", linkStatus: "linked" } },
+    { id: "no-coach", label: "No coach", data: { athleteName: "Sam Example", coachName: null, linkStatus: null } },
+    { id: "not-visible", label: "Coach cannot see yet", data: { athleteName: "Sam Example", coachName: "Rae Example", linkStatus: "linked-not-visible" } },
+    { id: "long-name", label: "Long names", data: { athleteName: "Alexandria-Josephine Featherstonehaugh-Smythe", coachName: "Bartholomew-Maximilian Example", linkStatus: "already-linked" } },
   ],
   subject: () => "Welcome to the Sticks N Boulders early access programme",
   preheader: () => "Your account is ready. Here is how to log your first session.",
   reason: () => "You are getting this because you created a Sticks N Boulders account with an early-access code.",
   blocks: (d, ctx) => {
     const name = firstName(d.athleteName, "there");
-    const coach = d.coachName === null ? null : firstName(d.coachName, "your coach");
+    const coach = coachCanSee(d) ? firstName(d.coachName as string, "your coach") : null;
     return [
       headline("Thank you for joining the early access programme"),
       paragraph(`Hi ${name}, your account is ready. Sticks N Boulders is still being built, and you are one of the first people using it, so your feedback shapes what we do next.`),
       ...(coach === null ? [] : [paragraph(`You are linked to ${coach}, so they can see the sessions you log.`)]),
       steps([
         { title: "Open the app", body: "Sign in with the email address you joined with." },
-        { title: "Log your first session", body: "Tap Log, then Start a session, and add your first exercise. Today shows what is planned for you." },
+        { title: "Log your first session", body: `Tap Log, then Start a session, and add your first exercise.${coach === null ? "" : " Today shows what is planned for you."}` },
         { title: "Tell us what you find", body: "Early access means rough edges. If something is confusing or broken, say so and it gets fixed." },
       ]),
       button({ label: "Open Sticks N Boulders", href: `${ctx.appUrl}/today` }),

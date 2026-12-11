@@ -9,8 +9,9 @@ import type { Block, EmailContext, RenderedEmail } from "./types";
 
 /**
  * The shell every kit email sits in: preheader, a wordmark header, the
- * template's blocks, and a footer with the reason the person is getting it, a
- * manage-notifications line and the controller's details.
+ * template's blocks, and a footer with the reason the person is getting it and
+ * the controller's details. A manage-notifications line sits between them once
+ * a preferences page exists (MANAGE_NOTIFICATIONS_LIVE, below). Today it does not.
  *
  * Built for the worst client first, like auto-reply.ts: nested tables with
  * inline styles and bgcolor attributes, a ghost table so Outlook for Windows
@@ -37,13 +38,41 @@ export interface LayoutOptions {
   blocks: readonly Block[];
   /** Why this person is getting it, one sentence, shown first in the footer. */
   reason?: string;
-  /** The manage-notifications line. On by default; turn it off only for an email that is not a notification. */
+  /**
+   * The manage-notifications line. A template may leave it out even when the kit
+   * switch is on (an email that is not a notification). It never renders while
+   * MANAGE_NOTIFICATIONS_LIVE is false, whatever this says.
+   */
   manage?: boolean;
+  /**
+   * Test seam for the kit switch. Production code never passes it, and
+   * defineBlockEmail does not forward it. It exists so a test can show what turning
+   * the switch on does.
+   */
+  manageLive?: boolean;
   /** Load Archivo and IBM Plex Mono from the asset directory. On by default; the fallback stacks cover a client that cannot. */
   webFonts?: boolean;
 }
 
-/** Where the app lets a person change what they are notified about (components/profile/notification-settings.tsx, on Me). */
+/**
+ * The kit-level switch for the footer's manage-notifications line. OFF.
+ *
+ * The line promises a control, and no control exists: Me (`/me`) holds coach-side
+ * push switches only (components/profile/notification-settings.tsx), an athlete
+ * sees no notification section, and the email preferences, the settings section
+ * and the unsubscribe route are future work (docs/email-kit.md, design E1 to E3).
+ * Turning this on is a wiring gate: do it in the PR that ships the preferences
+ * page, point MANAGE_PATH at where that page really is, and invert the guard test
+ * in kit.test.ts in the same PR. Until then no email says a person can change or
+ * turn off what they are sent, in the footer or in a template's `reason`.
+ */
+export const MANAGE_NOTIFICATIONS_LIVE = false;
+
+/**
+ * Where the manage-notifications link goes once MANAGE_NOTIFICATIONS_LIVE is on.
+ * Placeholder: `/me` is NOT where email settings live today. Re-point it at the
+ * real preferences page in the PR that builds it.
+ */
 export const MANAGE_PATH = "/me";
 
 const PREHEADER_FILLER = "&zwnj;&nbsp;".repeat(60);
@@ -62,7 +91,7 @@ export function renderEmail(options: LayoutOptions): RenderedEmail {
   const subject = subjectLine(options.subject);
   const dir = escapeHtml(ctx.assetDir);
   const manageHref = safeUrl(`${ctx.appUrl}${MANAGE_PATH}`);
-  const showManage = options.manage ?? true;
+  const showManage = (options.manageLive ?? MANAGE_NOTIFICATIONS_LIVE) && (options.manage ?? true);
   const identity = controllerLine();
   const adaptive = scheme === "adaptive";
 
