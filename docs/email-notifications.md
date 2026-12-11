@@ -8,8 +8,8 @@ foundation PRs land.
 
 | PR | What it adds | State |
 | :-- | :-- | :-- |
-| 1 `email-prefs-v34` | Schema v34 (two server-only tables), the preferences library, `/api/email-prefs`, the Email section in Me | this one |
-| 2 `email-unsubscribe` | Signed token, `/unsubscribe`, one-click headers, the live footer link | stacked on PR 1 |
+| 1 `email-prefs-v34` | Schema v34 (two server-only tables), the preferences library, `/api/email-prefs`, the Email section in Me | open |
+| 2 `email-unsubscribe` | Signed token, `/unsubscribe`, one-click headers, the live footer link, the thank-you disclosure | this one (stacked on PR 1) |
 | 3 `email-outbox-flusher` | Outbox core and flusher engine (no producers), safety rails, forge unit files (not installed), this runbook | stacked on PR 2 |
 
 ## Schema v34 (not applied)
@@ -74,9 +74,57 @@ switch, then one switch per kind, the coach ones only for someone who coaches.
 Turning the master off disables the rest without changing them. Password resets
 and account messages (Appwrite SMTP) are outside this table and always send.
 
+## Unsubscribe (PR 2)
+
+**The footer link.** Every kit email ends with "Manage email notifications",
+pointing at `/me/email` (`MANAGE_PATH`). That page redirects to the Email section
+of Me. The address is the same for everyone and carries no token. The kit switch
+`MANAGE_NOTIFICATIONS_LIVE` is now `true`; see `docs/email-kit.md`.
+
+**The one-click link.** Each notification kind also carries RFC 8058 headers,
+`List-Unsubscribe: <https://…/unsubscribe?t=TOKEN>` and
+`List-Unsubscribe-Post: List-Unsubscribe=One-Click`, so a mail client's own
+Unsubscribe button works. The token is signed, binds one user and one target
+(a single kind, or `all` for the master switch) and expires after a year:
+
+| Part | Where | Notes |
+| :-- | :-- | :-- |
+| Token | `lib/email/unsubscribe-token.ts` | HMAC-SHA256 over a versioned payload `{ v, u, t, k, e }`. Signature checked before the claims are believed. |
+| Keys | env `EMAIL_UNSUBSCRIBE_KEYS` | `kid:secret,kid:secret`. The first signs, all verify. Each secret at least 32 characters. **Joey sets this; it is not in the repo.** |
+| Rotation | add a new key first, keep the old one until its last token has expired, then drop it | A token whose key id is no longer listed is refused, which is also how a leaked secret is killed. |
+| Headers | `lib/marketing/email/kit/headers.ts` | `UNSUBSCRIBE_TARGET` says which switch each template's link turns off. https only; refuses a comma or angle bracket. |
+| Route | `app/api/unsubscribe/route.ts`, served at `/unsubscribe` by a re-export in `app/unsubscribe/route.ts` | One handler for GET and POST (a page cannot take a POST). It sits under `app/api` because the repo keeps the admin Appwrite client out of every other route (`guard.test.ts`). |
+
+- `GET /unsubscribe?t=…` shows a page with a button and **never writes**. Mail
+  scanners and link previews open links, and an unsubscribe on GET would switch
+  people off who never clicked.
+- `POST /unsubscribe?t=…` turns the token's one switch off, once. A mail
+  provider's one-click POST (body `List-Unsubscribe=One-Click`) gets a bare 200;
+  the page's own button gets a page. A replay finds the switch already off and
+  writes nothing.
+- The user and the target come from the signed token alone. Every failure to
+  verify (missing, malformed, tampered, wrong key, expired) answers the same
+  "This link does not work" page with 400, so the response says nothing about why.
+- No signing key set, or a malformed key list: 503, nothing changed. Schema v34
+  not applied: 503. Rate limited to 60 POSTs per 10 minutes per address.
+- The page has no script, no remote file, no cookie, `Referrer-Policy:
+  no-referrer` (the token is in the address) and a closed Content Security Policy.
+- No log line carries a token, a user id or an address.
+
+This is the **one** per-recipient link in the notification emails. The rule in
+`docs/early-access.md` ("never a per-recipient link") holds for the two
+early-access emails and is relaxed here for the unsubscribe address only (design
+G5). **Not yet sending:** nothing mints a token until PR 3's flusher builds an
+email, and nothing sends until `EMAIL_NOTIFICATIONS_LIVE` is turned on.
+
+**The thank-you disclosure.** `athlete-welcome` carries one paragraph saying which
+emails come (program changes and comments if linked to a coach, the Sunday
+summary, clip-thread replies) and how to switch them off. It names no kind that
+goes only to a coach. It has no one-click header: it is sent once and has no
+switch.
+
 ## What comes next
 
-PR 2 and PR 3 extend this file: the unsubscribe token and headers, the outbox
-state machine, the safety rails (`EMAIL_NOTIFICATIONS_LIVE`,
-`EMAIL_NOTIFICATIONS_ALLOWLIST`), the forge unit files and the runbook, and the
-privacy wording for Joey's go.
+PR 3 extends this file: the outbox state machine, the safety rails
+(`EMAIL_NOTIFICATIONS_LIVE`, `EMAIL_NOTIFICATIONS_ALLOWLIST`), the forge unit
+files and the runbook, and the privacy wording for Joey's go.

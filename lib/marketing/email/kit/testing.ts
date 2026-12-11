@@ -60,9 +60,10 @@ export function urlsIn(html: string): string[] {
 
 /**
  * What a recipient is promised when a notification control exists. No email may say
- * any of it while MANAGE_NOTIFICATIONS_LIVE (layout.ts) is false: registry.test.ts
- * checks every template and sample, kit.test.ts checks the layout itself. Invert
- * both in the PR that ships the preferences page.
+ * any of it while MANAGE_NOTIFICATIONS_LIVE (layout.ts) is false, and the subject,
+ * preheader and `reason` of every template never say it: registry.test.ts checks
+ * every template and sample, kit.test.ts checks the layout itself. (The footer's
+ * own line reads "Manage email notifications", which this pattern does not match.)
  */
 export const MANAGE_CLAIM = /manage notifications|change which notifications|turn (it|this|these|them) off|notification settings|email settings|unsubscribe/i;
 

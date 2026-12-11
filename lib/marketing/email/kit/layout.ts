@@ -11,8 +11,8 @@ import type { Block, EmailContext, RenderedEmail } from "./types";
 /**
  * The shell every kit email sits in: preheader, a logo header (the app's own mark, linked to the site, with the name beside it), the
  * template's blocks, and a footer with the reason the person is getting it and
- * the controller's details. A manage-notifications line sits between them once
- * a preferences page exists (MANAGE_NOTIFICATIONS_LIVE, below). Today it does not.
+ * the controller's details. A "Manage email notifications" line sits between
+ * them (MANAGE_NOTIFICATIONS_LIVE, below), pointing at the settings page in the app.
  *
  * Built for the worst client first, like auto-reply.ts: nested tables with
  * inline styles and bgcolor attributes, a ghost table so Outlook for Windows
@@ -41,15 +41,15 @@ export interface LayoutOptions {
   /** Why this person is getting it, one sentence, shown first in the footer. */
   reason?: string;
   /**
-   * The manage-notifications line. A template may leave it out even when the kit
-   * switch is on (an email that is not a notification). It never renders while
-   * MANAGE_NOTIFICATIONS_LIVE is false, whatever this says.
+   * The manage line. A template may leave it out (an email that is not a
+   * notification). It never renders while MANAGE_NOTIFICATIONS_LIVE is false,
+   * whatever this says.
    */
   manage?: boolean;
   /**
    * Test seam for the kit switch. Production code never passes it, and
-   * defineBlockEmail does not forward it. It exists so a test can show what turning
-   * the switch on does.
+   * defineBlockEmail does not forward it. It exists so a test can show what the
+   * switch does either way.
    */
   manageLive?: boolean;
   /** Load Archivo and IBM Plex Mono from the asset directory. On by default; the fallback stacks cover a client that cannot. */
@@ -57,25 +57,28 @@ export interface LayoutOptions {
 }
 
 /**
- * The kit-level switch for the footer's manage-notifications line. OFF.
+ * The kit-level switch for the footer's manage line. ON.
  *
- * The line promises a control, and no control exists: Me (`/me`) holds coach-side
- * push switches only (components/profile/notification-settings.tsx), an athlete
- * sees no notification section, and the email preferences, the settings section
- * and the unsubscribe route are future work (docs/email-kit.md, design E1 to E3).
- * Turning this on is a wiring gate: do it in the PR that ships the preferences
- * page, point MANAGE_PATH at where that page really is, and invert the guard test
- * in kit.test.ts in the same PR. Until then no email says a person can change or
- * turn off what they are sent, in the footer or in a template's `reason`.
+ * It was off while the line promised a control that did not exist (council
+ * finding, Mackey 1, Wendy 1 and 2). It is on now because the control does: the
+ * Email section in Me, on its own page at MANAGE_PATH, backed by `email_prefs`
+ * and `/api/email-prefs` (docs/email-notifications.md), and every notification
+ * email carries a signed one-click unsubscribe in its headers (kit/headers.ts,
+ * `/unsubscribe`). Turning it off again hides the line from every email at once.
+ *
+ * Both halves hold until schema v34 is applied and the unsubscribe secret is
+ * set: no email sends before then (the flusher's live switch is off), so the line
+ * is not seen by anyone while it could not work.
  */
-export const MANAGE_NOTIFICATIONS_LIVE = false;
+export const MANAGE_NOTIFICATIONS_LIVE = true;
 
 /**
- * Where the manage-notifications link goes once MANAGE_NOTIFICATIONS_LIVE is on.
- * Placeholder: `/me` is NOT where email settings live today. Re-point it at the
- * real preferences page in the PR that builds it.
+ * Where the manage line goes: the Email page in the app (`app/(athlete)/me/email`).
+ * No query and no fragment, and the same address for every recipient: an email
+ * that has to be opened by a signed-in person needs no token in the link. The
+ * app sends a signed-out visitor to sign in first.
  */
-export const MANAGE_PATH = "/me";
+export const MANAGE_PATH = "/me/email";
 
 const PREHEADER_FILLER = "&zwnj;&nbsp;".repeat(60);
 
@@ -119,7 +122,7 @@ export function renderEmail(options: LayoutOptions): RenderedEmail {
   const footer = [
     options.reason ? footerParagraph(escapeHtml(options.reason), "0") : "",
     showManage
-      ? footerParagraph(`You can change which notifications you get in the app. <a href="${escapeHtml(manageHref)}" class="${CLASS.accentText}" style="color:${p.accentText};text-decoration:underline;">Manage notifications</a>`, options.reason ? "8px" : "0")
+      ? footerParagraph(`You can change which emails you get in the app. <a href="${escapeHtml(manageHref)}" class="${CLASS.accentText}" style="color:${p.accentText};text-decoration:underline;">Manage email notifications</a>`, options.reason ? "8px" : "0")
       : "",
     footerParagraph(escapeHtml(identity), options.reason || showManage ? "8px" : "0"),
   ]
@@ -193,7 +196,7 @@ ${footer}
   const footerText = [
     "--",
     ...(options.reason ? [options.reason] : []),
-    ...(showManage ? [`Manage notifications: ${manageHref}`] : []),
+    ...(showManage ? [`Manage email notifications: ${manageHref}`] : []),
     identity,
   ].join("\n");
   const text = wrap(plain(`${BRAND_NAME}\n\n${blocksText(options.blocks)}\n\n${footerText}\n`).replace(/\r\n?/g, "\n"));

@@ -16,6 +16,10 @@ import { button, defineBlockEmail, firstName, headline, linkParagraph, motion, p
  * No app picture: Joey's review (2026-12-11) kept the example screenshot in the coach's
  * "athlete joined" email only.
  *
+ * Carries the one disclosure line (design G5): which emails will come and how
+ * to switch them off. It names kinds, never a time or a person's data beyond the
+ * coach's first name, which the email already shows.
+ *
  * Promotion-free on purpose (design E4): a test bans upgrade, refer, offer and
  * the like, so this stays a service message.
  */
@@ -61,6 +65,10 @@ export const athleteWelcomeTemplate = defineBlockEmail<AthleteWelcomeData>({
         { title: "Tell us what you find", body: "Early access means rough edges. If something is confusing or broken, say so and it gets fixed." },
       ]),
       button({ label: "Open Sticks N Boulders", href: `${ctx.appUrl}/today` }),
+      // The one place the app says which emails it sends (design G5). The rest are transactional and carry the footer link.
+      paragraph(
+        `${coach === null ? "We will email you a short summary on Sunday evenings if you trained that week, and when someone replies in a clip thread." : `We will email you when ${coach} changes your program or comments on one of your clips, and a short summary on Sunday evenings if you trained that week.`} You can switch any of these off in the app, under Me, then Email, or with the link at the bottom of any of them.`,
+      ),
       linkParagraph({ before: "Stuck, or something not working? Email ", label: CONTACT_EMAIL, href: `mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent("Sticks N Boulders help")}`, after: " and I will reply." }, "muted"),
       signoff("Joey", "Sticks N Boulders"),
     ];

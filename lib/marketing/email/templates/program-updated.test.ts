@@ -151,7 +151,7 @@ describe("program-updated: what it says", () => {
 });
 
 describe("program-updated: one button, no tokens, no tracking", () => {
-  const buttons = (html: string) => [...new Set(urlsIn(withoutBrandPictures(html)))].filter((u) => u.startsWith(TEST_CTX.appUrl) && !u.startsWith(TEST_CTX.assetDir) && !u.endsWith("/me"));
+  const buttons = (html: string) => [...new Set(urlsIn(withoutBrandPictures(html)))].filter((u) => u.startsWith(TEST_CTX.appUrl) && !u.startsWith(TEST_CTX.assetDir) && !u.endsWith("/me") && !u.endsWith("/me/email"));
 
   it("sends Open today when the first day is today, and See your week otherwise", () => {
     const today = render(SAMPLE("week-published"));
@@ -168,7 +168,7 @@ describe("program-updated: one button, no tokens, no tracking", () => {
     for (const s of template.samples) {
       for (const url of urlsIn(withoutBrandPictures(render(s.data as ProgramUpdatedData).html))) {
         if (!url.startsWith(TEST_CTX.appUrl) || url.startsWith(TEST_CTX.assetDir)) continue;
-        expect(url, url).toMatch(/^https:\/\/www\.sticksnboulders\.co\.uk\/(today|today\/program|me)$/);
+        expect(url, url).toMatch(/^https:\/\/www\.sticksnboulders\.co\.uk\/(today|today\/program|me|me\/email)$/);
       }
     }
   });
