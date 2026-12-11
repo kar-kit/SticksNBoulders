@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HOSTILE, TEST_CTX, urlsIn, visibleText } from "../kit/testing";
+import { HOSTILE, MANAGE_CLAIM, TEST_CTX, urlsIn, visibleText } from "../kit/testing";
 import { athleteRepliedTemplate, type AthleteRepliedData } from "./athlete-replied";
 
 const base = athleteRepliedTemplate.samples[0].data as AthleteRepliedData;
@@ -84,7 +84,7 @@ describe("athlete-replied", () => {
     const mail = render(base);
     const links = urlsIn(mail.html).filter((u) => u.startsWith(TEST_CTX.appUrl));
     expect(links).toContain(`${TEST_CTX.appUrl}/coach/replies/set_example_01`);
-    expect(links).toContain(`${TEST_CTX.appUrl}/me`);
+    expect(links).not.toContain(`${TEST_CTX.appUrl}/me`);
     for (const u of links) expect(u).not.toMatch(/[?#]/);
     expect(mail.html).not.toMatch(/mailto:/);
   });
@@ -95,14 +95,19 @@ describe("athlete-replied", () => {
     for (const url of urlsIn(mail.html)) expect(url.startsWith(TEST_CTX.assetDir) || url.startsWith(TEST_CTX.appUrl), url).toBe(true);
   });
 
-  it("says in html and text to reply in the app, and keeps the manage footer", () => {
+  // Wendy 5, Kyle 7: whether a reply by email reaches anyone is undecided (design G3), so no template
+  // says it does or does not. It says how to reply: in the app.
+  it("says 'To reply, open the app' in html and text, promises no reply route, and promises no notification control", () => {
     for (const s of athleteRepliedTemplate.samples) {
       const mail = render(s.data as AthleteRepliedData);
-      expect(visibleText(mail.html), s.id).toContain("Reply in the app. Replying to this email does not reach anyone.");
-      expect(mail.text, s.id).toContain("Reply in the app.");
-      expect(visibleText(mail.html), s.id).toContain("Manage notifications");
-      expect(mail.text, s.id).toContain("Manage notifications:");
+      expect(visibleText(mail.html), s.id).toContain("To reply, open the app.");
+      expect(mail.text, s.id).toContain("To reply, open the app.");
+      for (const where of [visibleText(mail.html), mail.text.replace(/\s+/g, " ")]) {
+        expect(where, s.id).not.toMatch(/does not reach|reach(es)? anyone|reply to this email|replying to this email/i);
+        expect(where, s.id).not.toMatch(MANAGE_CLAIM);
+      }
     }
+    expect(athleteRepliedTemplate.note).not.toMatch(/reaches nobody|does not reach/i);
   });
 
   it("states the facts in the plain-text part", () => {

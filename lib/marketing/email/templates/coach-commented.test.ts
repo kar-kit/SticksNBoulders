@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HOSTILE, TEST_CTX, urlsIn, visibleText } from "../kit/testing";
+import { HOSTILE, MANAGE_CLAIM, TEST_CTX, urlsIn, visibleText } from "../kit/testing";
 import { coachCommentedTemplate, type CoachCommentedData } from "./coach-commented";
 
 const base = coachCommentedTemplate.samples[0].data as CoachCommentedData;
@@ -16,34 +16,38 @@ describe("coach-commented", () => {
   it("makes the content-free sample the default and the snippet one a variant", () => {
     expect(coachCommentedTemplate.samples[0].id).toBe("single-comment");
     expect((coachCommentedTemplate.samples[0].data as CoachCommentedData).snippet).toBeNull();
+    // G1 is Joey's decision. Until he answers, every sample but the one variant is content-free, and so is any data with no snippet.
+    for (const s of coachCommentedTemplate.samples.filter((x) => x.id !== "with-snippet")) expect((s.data as CoachCommentedData).snippet, s.id).toBeNull();
+    const { snippet: _omitted, ...noSnippet } = base;
+    expect(visibleText(render(noSnippet as CoachCommentedData).html)).not.toContain("Depth looks good");
     const variant = coachCommentedTemplate.samples.find((s) => s.id === "with-snippet");
     expect(typeof (variant!.data as CoachCommentedData).snippet).toBe("string");
   });
 
   it("uses singular and plural wording for comments and replies", () => {
     const one = render({ ...base, newCount: 1 });
-    expect(visibleText(one.html)).toContain("1 new comment from Rory");
+    expect(visibleText(one.html)).toContain("1 new comment from Reese");
     expect(visibleText(one.html)).not.toContain("1 new comments");
     const three = render({ ...base, newCount: 3 });
-    expect(visibleText(three.html)).toContain("3 new comments from Rory");
+    expect(visibleText(three.html)).toContain("3 new comments from Reese");
     expect(three.text).toContain("3 new comments");
     const reply = render({ ...base, kind: "reply", newCount: 1 });
-    expect(visibleText(reply.html)).toContain("1 new reply from Rory");
-    expect(visibleText(render({ ...base, kind: "reply", newCount: 4 }).html)).toContain("4 new replies from Rory");
+    expect(visibleText(reply.html)).toContain("1 new reply from Reese");
+    expect(visibleText(render({ ...base, kind: "reply", newCount: 4 }).html)).toContain("4 new replies from Reese");
   });
 
   it("keeps a bad count sane", () => {
     for (const newCount of [0, -2, Number.NaN, Number.POSITIVE_INFINITY]) {
-      expect(visibleText(render({ ...base, newCount }).html), String(newCount)).toContain("1 new comment from Rory");
+      expect(visibleText(render({ ...base, newCount }).html), String(newCount)).toContain("1 new comment from Reese");
     }
     expect(visibleText(render({ ...base, newCount: 2.9 }).html)).toContain("2 new comments");
   });
 
   it("writes a subject of fixed words and the coach's first name", () => {
-    expect(render(base).subject).toBe("Rory commented on your clip");
-    expect(render({ ...base, kind: "reply" }).subject).toBe("Rory replied on your clip");
-    expect(render({ ...base, newCount: 3 }).subject).toBe("3 new comments from Rory on your clip");
-    expect(render({ ...base, kind: "reply", newCount: 2 }).subject).toBe("2 new replies from Rory on your clip");
+    expect(render(base).subject).toBe("Reese commented on your clip");
+    expect(render({ ...base, kind: "reply" }).subject).toBe("Reese replied on your clip");
+    expect(render({ ...base, newCount: 3 }).subject).toBe("3 new comments from Reese on your clip");
+    expect(render({ ...base, kind: "reply", newCount: 2 }).subject).toBe("2 new replies from Reese on your clip");
     expect(render({ ...base, coachName: "" }).subject).toBe("Your coach commented on your clip");
     expect(render({ ...base, coachName: "", newCount: 3 }).subject).toBe("3 new comments from your coach on your clip");
   });
@@ -78,7 +82,7 @@ describe("coach-commented", () => {
     expect(mail.text).toContain(SECRET);
     expect(mail.subject).not.toContain(SECRET);
     expect(coachCommentedTemplate.preheader(d)).not.toContain(SECRET);
-    expect(mail.html.slice(mail.html.indexOf("<body"))).toContain(`>Rory</`);
+    expect(mail.html.slice(mail.html.indexOf("<body"))).toContain(`>Reese</`);
   });
 
   it("truncates a long snippet to 140 characters and ends it with three full stops", () => {
@@ -117,7 +121,7 @@ describe("coach-commented", () => {
     const mail = render(base);
     const links = urlsIn(mail.html).filter((u) => u.startsWith(TEST_CTX.appUrl));
     expect(links).toContain(`${TEST_CTX.appUrl}/history/clips/set_example_01`);
-    expect(links).toContain(`${TEST_CTX.appUrl}/me`);
+    expect(links).not.toContain(`${TEST_CTX.appUrl}/me`);
     for (const u of links) expect(u).not.toMatch(/[?#]/);
     expect(render(base).html).toBe(mail.html);
   });
@@ -128,14 +132,19 @@ describe("coach-commented", () => {
     for (const url of urlsIn(mail.html)) expect(url.startsWith(TEST_CTX.assetDir) || url.startsWith(TEST_CTX.appUrl), url).toBe(true);
   });
 
-  it("says in html and text to reply in the app, and keeps the manage footer", () => {
+  // Wendy 5, Kyle 7: whether a reply by email reaches anyone is undecided (design G3), so no template
+  // says it does or does not. It says how to reply: in the app.
+  it("says 'To reply, open the app' in html and text, promises no reply route, and promises no notification control", () => {
     for (const s of coachCommentedTemplate.samples) {
       const mail = render(s.data as CoachCommentedData);
-      expect(visibleText(mail.html), s.id).toContain("Reply in the app. Replying to this email does not reach anyone.");
-      expect(mail.text, s.id).toContain("Reply in the app.");
-      expect(visibleText(mail.html), s.id).toContain("Manage notifications");
-      expect(mail.text, s.id).toContain("Manage notifications:");
+      expect(visibleText(mail.html), s.id).toContain("To reply, open the app.");
+      expect(mail.text, s.id).toContain("To reply, open the app.");
+      for (const where of [visibleText(mail.html), mail.text.replace(/\s+/g, " ")]) {
+        expect(where, s.id).not.toMatch(/does not reach|reach(es)? anyone|reply to this email|replying to this email/i);
+        expect(where, s.id).not.toMatch(MANAGE_CLAIM);
+      }
     }
+    expect(coachCommentedTemplate.note).not.toMatch(/reaches nobody|does not reach/i);
   });
 
   it("states the facts in the plain-text part", () => {

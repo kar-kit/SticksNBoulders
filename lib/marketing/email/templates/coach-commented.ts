@@ -54,28 +54,28 @@ export const coachCommentedTemplate = defineBlockEmail<CoachCommentedData>({
   title: "Your coach commented",
   audience: "athlete",
   sentTo: "An athlete, once per clip thread per 15 minutes, when a coach comments or replies on their clip.",
-  note: "Content-free by default: coach first name, exercise, set, date and a count. The snippet variant is a pending decision (design G1) and shows the coach's words, clipped to 140 characters. Replying to the email reaches nobody, so it says to reply in the app.",
+  note: "Content-free by default: coach first name, exercise, set, date and a count. The snippet variant is a pending decision (design G1) and shows the coach's words, clipped to 140 characters. The email says To reply, open the app, and promises no reply by email: the sender and Reply-To are not decided yet (design G3).",
   samples: [
     {
       id: "single-comment",
       label: "Comment",
-      data: { coachName: "Rory Example", exercise: "Back squat", setLabel: "Set 3, 180 kg x 1", sessionDate: "2026-12-08T17:30:00.000Z", setId: "set_example_01", newCount: 1, kind: "comment", snippet: null },
+      data: { coachName: "Reese Coach", exercise: "Back squat", setLabel: "Set 3, 180 kg x 1", sessionDate: "2026-12-08T17:30:00.000Z", setId: "set_example_01", newCount: 1, kind: "comment", snippet: null },
     },
     {
       id: "single-reply",
       label: "Reply",
-      data: { coachName: "Rory Example", exercise: "Back squat", setLabel: "Set 3, 180 kg x 1", sessionDate: "2026-12-08T17:30:00.000Z", setId: "set_example_01", newCount: 1, kind: "reply", snippet: null },
+      data: { coachName: "Reese Coach", exercise: "Back squat", setLabel: "Set 3, 180 kg x 1", sessionDate: "2026-12-08T17:30:00.000Z", setId: "set_example_01", newCount: 1, kind: "reply", snippet: null },
     },
     {
       id: "three-comments",
       label: "3 comments",
-      data: { coachName: "Rory Example", exercise: "Competition-pause bench press", setLabel: "Set 2, 112.5 kg x 2", sessionDate: "2026-12-07T09:05:00.000Z", setId: "set_example_02", newCount: 3, kind: "comment", snippet: null },
+      data: { coachName: "Reese Coach", exercise: "Competition-pause bench press", setLabel: "Set 2, 112.5 kg x 2", sessionDate: "2026-12-07T09:05:00.000Z", setId: "set_example_02", newCount: 3, kind: "comment", snippet: null },
     },
     {
       id: "with-snippet",
       label: "Snippet",
       data: {
-        coachName: "Rory Example",
+        coachName: "Reese Coach",
         exercise: "Back squat",
         setLabel: "Set 3, 180 kg x 1",
         sessionDate: "2026-12-08T17:30:00.000Z",
@@ -99,7 +99,7 @@ export const coachCommentedTemplate = defineBlockEmail<CoachCommentedData>({
       clipCard({ title: d.exercise, meta: `${d.setLabel}, ${ukDate(d.sessionDate)}`, href }),
       ...(snippet ? [commentBubble({ author: name || "Your coach", text: snippet, when: countOf(d) > 1 ? "latest" : undefined, maxLength: SNIPPET_MAX })] : []),
       button({ label: "Open the thread", href }),
-      paragraph("Reply in the app. Replying to this email does not reach anyone.", "muted"),
+      paragraph("To reply, open the app.", "muted"),
     ];
   },
 });

@@ -45,7 +45,7 @@ export const athleteRepliedTemplate = defineBlockEmail<AthleteRepliedData>({
   title: "Athlete replied on a clip",
   audience: "coach",
   sentTo: "A coach, once per clip thread per 15 minutes, when their athlete replies on a clip.",
-  note: "Content-free only. The input type has no text field, because the athlete's words are health-gated and must never be in an email. Sent only while the athlete's consent is held or the gate is off (design B2). Replying to the email reaches nobody, so it says to reply in the app.",
+  note: "Content-free only. The input type has no text field, because the athlete's words are health-gated and must never be in an email. Sent only while the athlete's consent is held or the gate is off (design B2). The email says To reply, open the app, and promises no reply by email: the sender and Reply-To are not decided yet (design G3).",
   samples: [
     {
       id: "single-reply",
@@ -69,7 +69,7 @@ export const athleteRepliedTemplate = defineBlockEmail<AthleteRepliedData>({
       paragraph(`${name || "Your athlete"} replied on a clip. Open the thread in the app to read ${countOf(d) === 1 ? "it" : "them"} and answer.`),
       clipCard({ title: d.exercise, meta: `${d.setLabel}, ${ukDate(d.sessionDate)}`, href }),
       button({ label: "Open the thread", href }),
-      paragraph("Reply in the app. Replying to this email does not reach anyone.", "muted"),
+      paragraph("To reply, open the app.", "muted"),
     ];
   },
 });
