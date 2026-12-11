@@ -1,4 +1,4 @@
-import { button, clip, defineBlockEmail, firstName, headline, paragraph, steps, summaryCard, type Block } from "../kit";
+import { appScreenshot, button, clip, defineBlockEmail, firstName, headline, paragraph, steps, summaryCard, type Block } from "../kit";
 
 /**
  * Email 2, "Program updated", to the athlete (docs: Email Notifications Design,
@@ -176,7 +176,11 @@ export const programUpdatedTemplate = defineBlockEmail<ProgramUpdatedData>({
       out.push(steps(days.map((title) => ({ title }))));
     }
 
-    out.push(d.startsToday ? button({ label: "Open today", href: `${ctx.appUrl}/today` }) : button({ label: "See your week", href: `${ctx.appUrl}/today/program` }));
+    // The same address for the picture and the button.
+    const href = d.startsToday ? `${ctx.appUrl}/today` : `${ctx.appUrl}/today/program`;
+    // My program, from the media set: the real screen over invented data, captioned as an example. An optional slot.
+    out.push(appScreenshot({ name: "app-my-program", href }));
+    out.push(button({ label: d.startsToday ? "Open today" : "See your week", href }));
 
     const named = firstName(d.coachName, "");
     out.push(paragraph(`This is an automatic note from Sticks N Boulders. The program comes from your coach${named ? `, ${named}` : ""}.`, "small"));

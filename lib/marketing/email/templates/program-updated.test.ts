@@ -151,7 +151,7 @@ describe("program-updated: what it says", () => {
 });
 
 describe("program-updated: one button, no tokens, no tracking", () => {
-  const buttons = (html: string) => urlsIn(html).filter((u) => u.startsWith(TEST_CTX.appUrl) && !u.startsWith(TEST_CTX.assetDir) && !u.endsWith("/me"));
+  const buttons = (html: string) => [...new Set(urlsIn(html))].filter((u) => u.startsWith(TEST_CTX.appUrl) && !u.startsWith(TEST_CTX.assetDir) && !u.endsWith("/me"));
 
   it("sends Open today when the first day is today, and See your week otherwise", () => {
     const today = render(SAMPLE("week-published"));
@@ -173,8 +173,22 @@ describe("program-updated: one button, no tokens, no tracking", () => {
     }
   });
 
-  it("has no image slot at all: the email is text, so nothing loads but the fonts", () => {
-    for (const s of template.samples) expect(render(s.data as ProgramUpdatedData).html).not.toMatch(/<img\b/i);
+  it("has one optional picture slot: My program from the media set, captioned as an example, and nothing else loads but the fonts", () => {
+    const caption = "Example from the app, with invented data.";
+    for (const s of template.samples) {
+      const data = s.data as ProgramUpdatedData;
+      const full = render(data);
+      const imgs = full.html.match(/<img\b[^>]*>/gi) ?? [];
+      expect(imgs, s.id).toHaveLength(1);
+      expect(imgs[0]).toContain(`src="${TEST_CTX.assetDir}/app/app-my-program.png"`);
+      expect(imgs[0]).toContain('alt="My program in Sticks N Boulders: the block laid out by week, with the current week open to show each day."');
+      expect(visibleText(full.html)).toContain(caption);
+      expect(full.text).not.toContain(caption);
+      const bare = template.render(data, { ...TEST_CTX, appImages: false });
+      expect(bare.html).not.toMatch(/<img\b/i);
+      expect(bare.text).toBe(full.text);
+      expect(flat(visibleText(bare.html))).toBe(flat(visibleText(full.html).replace(caption, "")));
+    }
   });
 });
 
