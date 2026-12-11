@@ -9,22 +9,32 @@ import { Tick } from "./tick";
 
 /**
  * Health-data consent, on a screen of its own (UK GDPR Art. 9(2)(a) wants it
- * explicit, and it must never ride along with the Terms). Unticked, optional
- * and plainly skippable: Continue with the box empty is the same as Skip, and
- * nothing is recorded either way. Only a tick writes a row.
+ * explicit, and it must never ride along with the Terms). Always unticked.
  *
- * Shown in /welcome to a new account (source "welcome") and, after the
- * required step, in the re-consent popup to an existing account that has never
- * answered (source "reconsent"); the words are the same in both.
+ * Two modes, same question and same `body` and `agree` words:
+ *
+ * - `required` (a new account in /welcome, source "welcome"): the tick is a
+ *   condition of creating the account. No Skip; Continue without the box
+ *   ticked says so and records nothing.
+ * - not required (the re-consent popup, source "reconsent", for an existing
+ *   account that has never answered): optional and plainly skippable. Continue
+ *   with the box empty is the same as Skip and nothing is recorded either way.
+ *   Existing accounts are never blocked on it.
+ *
+ * Only a tick writes a row. Withdrawal is on Me (privacy-settings.tsx) and is
+ * unchanged by either mode.
  */
 export function HealthStep({
   userId,
   onDone,
   source = "welcome",
+  required = false,
 }: {
   userId: string;
   onDone: () => void;
   source?: Extract<ConsentSource, "welcome" | "reconsent">;
+  /** True only for a new sign-up. Removes Skip and refuses an empty box. */
+  required?: boolean;
 }) {
   const headingId = useId();
   const [agreed, setAgreed] = useState(false);
@@ -34,7 +44,8 @@ export function HealthStep({
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!agreed) {
-      onDone();
+      if (required) setError(HEALTH_COPY.missing);
+      else onDone();
       return;
     }
     setBusy(true);
@@ -57,7 +68,7 @@ export function HealthStep({
         <p className="m-0 text-body text-muted">{HEALTH_COPY.body}</p>
       </div>
 
-      <Tick checked={agreed} onChange={setAgreed} hint={HEALTH_COPY.optional}>
+      <Tick checked={agreed} onChange={setAgreed} hint={required ? HEALTH_COPY.required : HEALTH_COPY.optional}>
         {HEALTH_COPY.agree}
       </Tick>
 
@@ -71,9 +82,11 @@ export function HealthStep({
         <Button type="submit" size="xl" block disabled={busy}>
           {busy ? "Saving…" : HEALTH_COPY.submit}
         </Button>
-        <Button size="xl" block variant="secondary" disabled={busy} onClick={onDone}>
-          {HEALTH_COPY.skip}
-        </Button>
+        {required ? null : (
+          <Button size="xl" block variant="secondary" disabled={busy} onClick={onDone}>
+            {HEALTH_COPY.skip}
+          </Button>
+        )}
       </div>
     </form>
   );

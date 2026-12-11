@@ -93,6 +93,11 @@ export const viewport = publicViewport;
  * to the code constants by app/privacy-email-claims.test.tsx. The "Last updated" date is LEGAL_UPDATED_ISO in
  * lib/marketing/config.ts (11 December), no longer derived from the version strings.
  *
+ * 2026-12-11 (health consent required at sign-up, Joey's decision): the health bullet in section 3 no longer calls the
+ * consent "optional"; it says it is ticked separately when creating an account, the service is not offered without it, and it
+ * can be taken back on Me. PRIVACY_VERSION and HEALTH_CONSENT_VERSION NOT bumped here (same-day bumps are not allowed, 2026-12-12
+ * is live, and a bump needs a Functions redeploy first); the PR says whether a bump is needed and Joey decides.
+ *
  * [SME to confirm] the health wording as a whole: that explicit consent is the
  * right basis for bodyweight, notes and video; that holding withdrawn data for
  * 90 days (rather than deleting it at once) has a lawful basis once consent is
@@ -246,8 +251,8 @@ const SECTIONS: LegalSection[] = [
           </LI>
           <LI>
             <Strong>Health information you choose to record</Strong>: your bodyweight, notes (including notes on days you mark as not training), replies
-            on clips and video. Basis: your explicit consent, which is separate from the Terms and optional. If you take it
-            back, your coach stops seeing that information, you cannot add more, and what is already stored is held and
+            on clips and video. Basis: your explicit consent, which is separate from the Terms. You tick it separately when you create your account, because the
+            service is not offered without it. You can take it back at any time on Me, under Privacy. If you do, your coach stops seeing that information, you cannot add more, and what is already stored is held and
             then deleted, as set out under How long we keep it.
           </LI>
         </UL>

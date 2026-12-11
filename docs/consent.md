@@ -6,7 +6,7 @@ Behind `NEXT_PUBLIC_CONSENT_FLOW`. With it unset, which is how production runs, 
 
 - SNB is run by a sole trader.
 - The service is **18+ only**. A tick, **no date of birth** collected anywhere.
-- Consent to health data is a **separate, unticked, withdrawable** choice, never bundled with the Terms.
+- Consent to health data is a **separate, unticked, withdrawable** choice, never bundled with the Terms. Since 11 Dec 2026 it is also a **required tick at sign-up** (new accounts only); existing accounts are never blocked on it, and withdrawal on Me is unchanged.
 
 ## What is recorded
 
@@ -53,7 +53,7 @@ All lazy-loaded, behind an inline `process.env.NEXT_PUBLIC_CONSENT_FLOW === "on"
 **`/welcome`, new accounts** (`components/consent/welcome-consent.tsx`), before coach or athlete:
 
 1. "I am 18 or over" and "I accept the Terms and have read the Privacy Policy", both unticked, both required. Links open in a new tab so the screen survives reading them. One request, `source: welcome`.
-2. Health information, on its own screen, unticked: *"Bodyweight, training notes, sick-day notes, your replies on clips, injury or pain you write, and video can reveal health information."* / *"I agree to SNB storing and showing it to my linked coach."* Skip, or Continue with the box empty, records nothing. Only a tick writes a row.
+2. Health information, on its own screen, unticked: *"Bodyweight, training notes, sick-day notes, your replies on clips, injury or pain you write, and video can reveal health information."* / *"I agree to SNB storing and showing it to my linked coach."* **Required for a new account (Joey, 11 Dec 2026):** there is no Skip, Continue with the box empty shows "Tick the box to create your account." and records nothing, and the hint under the tick (`HEALTH_COPY.required`) says it is required and can be taken back on Me. Only a tick writes a row. This is enforced by the screen only: `POST /api/consent` and the schema are unchanged, so the server cannot tell a new sign-up from an existing account and does not refuse an account that skipped. The re-consent popup below keeps its optional, skippable version of the same step (`HealthStep` without `required`), so no existing account is blocked.
 3. *"SNB is in private alpha. Nothing is guaranteed, including backups: export your log if you need your own copy. Your coach sees what you log."* Notice only, nothing recorded.
 
 A reload halfway reads what is recorded and does not ask for it again.
