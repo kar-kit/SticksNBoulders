@@ -19,9 +19,9 @@ import {
   weekChart,
 } from "./blocks";
 import { firstName, safeAssetPath, safeUrl, subjectLine, ukDate, ukTime } from "./format";
-import { MANAGE_PATH, controllerLine, renderEmail } from "./layout";
+import { MANAGE_NOTIFICATIONS_LIVE, MANAGE_PATH, controllerLine, renderEmail } from "./layout";
 import { ACCENT_FILL, CLASS, DARK, LIGHT, ON_ACCENT } from "./theme";
-import { HOSTILE, TEST_CTX, urlsIn, visibleText } from "./testing";
+import { HOSTILE, MANAGE_CLAIM, TEST_CTX, urlsIn, visibleText } from "./testing";
 import { defineBlockEmail } from "./define";
 import { defineEmail, type Block, type Palette } from "./types";
 import { LEGAL } from "../../config";
@@ -334,22 +334,47 @@ describe("layout", () => {
     expect(renderEmail({ ...base, scheme: "adaptive", webFonts: false }).html).not.toContain("@font-face");
   });
 
-  it("footer: the reason, a manage-notifications link to the app, and the controller details from the legal constant", () => {
+  it("footer: the reason and the controller details from the legal constant", () => {
     expect(adaptive.html).toContain("You joined.");
-    expect(adaptive.html).toContain(`href="${TEST_CTX.appUrl}${MANAGE_PATH}"`);
-    expect(adaptive.html).toContain("Manage notifications");
     expect(controllerLine()).toContain(LEGAL.entityName as string);
     expect(controllerLine()).toContain(LEGAL.address as string);
     expect(adaptive.html).toContain("Joey Pang, a sole trader trading as Sticks N Boulders");
-    expect(adaptive.text).toContain(`Manage notifications: ${TEST_CTX.appUrl}${MANAGE_PATH}`);
     expect(adaptive.text.replace(/\s+/g, " ")).toContain("71-75 Shelton Street");
-    expect(renderEmail({ ...base, scheme: "adaptive", manage: false }).html).not.toContain("Manage notifications");
-    expect(renderEmail({ ...base, scheme: "adaptive", manage: false }).text).not.toContain("Manage notifications");
+  });
+
+  // The manage line promises a control (design E1 to E3) that is not built. These two tests are the
+  // gate: the first fails if the claim renders while the kit switch is off, the second documents what
+  // turning the switch on does, so whoever flips it sees the exact change and inverts the first test.
+  it("manage line GUARD: the kit switch is off, so no manage claim renders in the html, the text or the reason", () => {
+    expect(MANAGE_NOTIFICATIONS_LIVE).toBe(false);
+    for (const scheme of ["adaptive", "dark"] as const) {
+      for (const manage of [undefined, true, false]) {
+        const mail = renderEmail({ ...base, scheme, reason: "You joined.", manage });
+        for (const where of [visibleText(mail.html), mail.text.replace(/\s+/g, " ")]) {
+          expect(where).not.toMatch(MANAGE_CLAIM);
+        }
+        expect(mail.html).not.toContain(`${TEST_CTX.appUrl}${MANAGE_PATH}`);
+        expect(mail.text).not.toContain(`${TEST_CTX.appUrl}${MANAGE_PATH}`);
+      }
+    }
+    expect(adaptive.text).toContain("\n--\nYou joined.\nJoey Pang");
+  });
+
+  it("manage line WIRING GATE: turning the switch on (needs the preferences page first) renders the link, and a template can still opt out", () => {
+    const on = renderEmail({ ...base, scheme: "adaptive", reason: "You joined.", manageLive: true });
+    expect(on.html).toContain("You can change which notifications you get in the app.");
+    expect(on.html).toContain(`href="${TEST_CTX.appUrl}${MANAGE_PATH}"`);
+    expect(on.html).toContain("Manage notifications");
+    expect(on.text).toContain(`Manage notifications: ${TEST_CTX.appUrl}${MANAGE_PATH}`);
+    expect(on.text).toContain("\n--\nYou joined.\nManage notifications:");
+    const optedOut = renderEmail({ ...base, scheme: "adaptive", manage: false, manageLive: true });
+    expect(optedOut.html).not.toContain("Manage notifications");
+    expect(optedOut.text).not.toContain("Manage notifications");
   });
 
   it("plain text: blocks first, then a rule and the footer; no markup; wrapped for a terminal", () => {
     expect(adaptive.text.startsWith("Hello\n\nBody text\n\nOpen: ")).toBe(true);
-    expect(adaptive.text).toContain("\n--\nYou joined.\nManage notifications:");
+    expect(adaptive.text).toContain("\n--\nYou joined.\n");
     expect(adaptive.text).not.toMatch(/<[a-z/][^>]*>/i);
     for (const line of adaptive.text.split("\n")) expect(line.length).toBeLessThanOrEqual(72);
   });

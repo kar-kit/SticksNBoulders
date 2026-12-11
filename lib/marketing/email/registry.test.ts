@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { escapeHtml } from "./escape";
-import { AUDIENCES } from "./kit";
-import { TEST_CTX, urlsIn, visibleText } from "./kit/testing";
+import { AUDIENCES, MANAGE_NOTIFICATIONS_LIVE } from "./kit";
+import { MANAGE_CLAIM, PROMOTIONAL, TEST_CTX, urlsIn, visibleText } from "./kit/testing";
 import { PREVIEW_CONTEXT, PREVIEW_GROUPS, PREVIEW_TEMPLATES, renderPreview } from "./previews";
 import { EMAIL_TEMPLATES, findTemplate } from "./registry";
 
@@ -16,6 +16,8 @@ const BANNED_WORDS =
 const AMERICAN = /\b(color|colors|favorite|center|analyze|organize|behavior|gray)\b/i;
 // A query key that would make an address personal to one recipient.
 const PERSONAL_QUERY = /[?&](token|key|sig|signature|email|uid|user|userid|session|secret|auth|code)=/i;
+
+const flat = (t: string) => t.replace(/\s+/g, " ");
 
 const cases = EMAIL_TEMPLATES.flatMap((t) => t.samples.flatMap((s) => t.schemes.map((scheme) => ({ t, s, scheme, name: `${t.id} / ${s.id} / ${scheme}` }))));
 
@@ -100,7 +102,14 @@ describe.each(cases)("$name", ({ t, s, scheme }) => {
     expect(mail.text.length).toBeGreaterThan(20);
     expect(mail.text).not.toMatch(/<[a-z/][^>]*>/i);
     for (const line of mail.text.split("\n")) expect(line.length, line).toBeLessThanOrEqual(72);
-    if (mail.html.includes("Manage notifications")) expect(mail.text).toContain("Manage notifications:");
+  });
+
+  // No control for email notifications exists (design E1 to E3, not built), so nothing may promise one:
+  // not the footer, not a template's own `reason` or body. A promise that is false when sent is the
+  // finding the council filed (Wendy 1 and 2, Mackey 1). Invert with MANAGE_NOTIFICATIONS_LIVE.
+  it("promises no way to change, manage or turn off notifications while the kit switch is off", () => {
+    expect(MANAGE_NOTIFICATIONS_LIVE).toBe(false);
+    for (const where of [visible, flat(mail.text), mail.subject, t.preheader(s.data)]) expect(where).not.toMatch(MANAGE_CLAIM);
   });
 
   it("renders through the preview in both schemes it allows", () => {
@@ -108,4 +117,46 @@ describe.each(cases)("$name", ({ t, s, scheme }) => {
     expect(preview.html.length).toBeGreaterThan(500);
     expect(urlsIn(preview.html).filter((u) => u.startsWith(PREVIEW_CONTEXT.assetDir) || u.startsWith("mailto:") || u.startsWith(PREVIEW_CONTEXT.appUrl)).length).toBe(urlsIn(preview.html).length);
   });
+});
+
+/**
+ * Service messages must stay service messages (design E4, Mackey 7): a weekly digest or a
+ * welcome that sells, invites a friend or announces a feature is direct marketing under PECR
+ * and needs consent. These are the two the council named. Add an id here when another
+ * template is scheduled or unsolicited. A link may go to the app or a mailto, nowhere else.
+ */
+const SERVICE_ONLY = ["athlete-welcome", "weekly-summary"] as const;
+
+describe("service-only templates carry no promotional phrasing or link", () => {
+  it("names templates that exist (the weekly joins when its branch is merged)", () => {
+    expect(EMAIL_TEMPLATES.some((t) => t.id === "athlete-welcome")).toBe(true);
+    for (const id of SERVICE_ONLY) {
+      const t = findTemplate(id);
+      if (t === undefined) continue;
+      expect(t.id).toBe(id);
+    }
+  });
+
+  it("the PROMOTIONAL list catches what it is for, so an empty match is not a broken pattern", () => {
+    for (const phrase of ["Upgrade to Pro", "Refer a friend", "Invite a friend", "A special offer", "10% discount", "Try our new feature", "Sign up for the newsletter", "Limited time"]) {
+      expect(phrase, phrase).toMatch(PROMOTIONAL);
+    }
+    for (const phrase of ["Heaviest set", "Open your week", "You did 3 sessions", "Tell us what you find"]) expect(phrase, phrase).not.toMatch(PROMOTIONAL);
+  });
+
+  for (const id of SERVICE_ONLY) {
+    const t = findTemplate(id);
+    if (t === undefined) continue;
+    for (const s of t.samples) {
+      for (const scheme of t.schemes) {
+        it(`${id} / ${s.id} / ${scheme}`, () => {
+          const mail = t.render(s.data, TEST_CTX);
+          for (const where of [visibleText(mail.html), flat(mail.text), mail.subject, t.preheader(s.data)]) expect(where).not.toMatch(PROMOTIONAL);
+          for (const url of urlsIn(mail.html).filter((u) => !u.startsWith(TEST_CTX.assetDir))) {
+            expect(url.startsWith(TEST_CTX.appUrl) || url.startsWith("mailto:"), url).toBe(true);
+          }
+        });
+      }
+    }
+  }
 });
