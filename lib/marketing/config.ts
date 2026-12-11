@@ -7,7 +7,6 @@
  * the first charge. No page quotes a competitor price either: the coach platform
  * Ruairi named as the anchor has not been identified or its price checked.
  */
-import { HEALTH_CONSENT_VERSION, PRIVACY_VERSION, TERMS_VERSION } from "@/lib/legal/versions";
 
 /**
  * Said next to the pricing wording. Joey is a sole trader and is not VAT registered, so
@@ -70,13 +69,7 @@ export const REQUEST_ACCESS_HREF =
  * stopping an unreviewed contract going out under the product's name.
  */
 export const LEGAL_REVIEWED = false;
-/**
- * The "Last updated" date on both legal pages: the newest of the three
- * wording versions (`lib/legal/versions.ts`), which are ISO dates. Derived, so
- * moving a wording version moves the date printed on the page with it
- * (round-2 finding 6: it said 3 December 2026 while the wording had moved to
- * 8 December). `config.test.ts` pins the derivation.
- */
+/** Writes an ISO date as the legal pages print it ("11 December 2026"). */
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 export function longDate(iso: string): string {
@@ -87,7 +80,14 @@ export function longDate(iso: string): string {
   return `${Number(match[3])} ${month} ${match[1]}`;
 }
 
-export const LEGAL_UPDATED = longDate([TERMS_VERSION, PRIVACY_VERSION, HEALTH_CONSENT_VERSION].sort().at(-1) as string);
+/**
+ * The date the legal pages show as "Last updated": the day the wording really changed. It is NOT derived from the
+ * version strings, because a version is also a uniqueness key (one string cannot name two texts, so
+ * PRIVACY_VERSION and HEALTH_CONSENT_VERSION moved to 2026-12-12 although the words changed on 11 December).
+ * Move it when the wording changes; `config.test.ts` fails if it is later than the newest version.
+ */
+export const LEGAL_UPDATED_ISO = "2026-12-11";
+export const LEGAL_UPDATED = longDate(LEGAL_UPDATED_ISO);
 
 export const LEGAL = {
   /**

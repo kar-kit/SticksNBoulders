@@ -29,17 +29,17 @@ describe("the privacy page describes the early-access sign-up form as built (Mac
     expect(text).not.toMatch(/a waiting-list form is planned/);
   });
 
-  it("processors: Resend sends the account emails and the two waiting-list emails, keeps its own record, and the open facts are a plain Gap", () => {
+  it("processors: Resend sends the account emails and the two waiting-list emails, keeps its record for 30 days (as Resend states), and the one open fact is a plain Gap", () => {
     const text = privacyText();
     expect(text).toMatch(/Resend sends our emails: account emails, such as password resets, the two waiting-list emails described above, and the notification emails under Emails we send you\. For each email, your email address, your name as it appears in the email, its subject and its full text go to Resend so it can deliver it\./);
-    expect(text).toMatch(/Resend keeps its own record of what it sent, for its own stated period\./);
+    expect(text).toMatch(/Resend states that it keeps the content and logs of what it sent for 30 days\./);
     expect(text).toMatch(/We also email ourselves a copy of each request \(the address, how many athletes you coach, the form and the time\) so we know someone asked; Resend delivers that copy too, and it sits in our mailbox, hosted by Google \(Gmail\)\./);
-    expect(text).toMatch(/\[To confirm: where Resend processes this data, the route that protects it when it leaves the UK, and how long Resend keeps its record of sends\]/);
+    expect(text).toMatch(/\[To confirm: which sending region we chose for messages@sticksnboulders\.co\.uk\]/);
   });
 
-  it("keep: the request and the mailbox copy are deleted on request, Resend keeps its own record, backups age out on the existing schedule without a second figure", () => {
+  it("keep: the request and the mailbox copy are deleted on request, Resend's 30 days is stated, backups age out on the existing schedule without a second figure", () => {
     const text = privacyText();
-    expect(text).toMatch(/Waiting-list requests until founding places have opened and you have been invited, or for 12 months if you are not, or until you ask us to delete the request\. When you ask, we delete the request and our mailbox copy of it\. Resend keeps its own record of the emails it sent, for its own stated period\. Backups of the request age out on the fixed schedule in the Backups paragraph below\./);
+    expect(text).toMatch(/Waiting-list requests until founding places have opened and you have been invited, or for 12 months if you are not, or until you ask us to delete the request\. When you ask, we delete the request and our mailbox copy of it\. Resend states that it keeps its record of the emails it sent for 30 days\. Backups of the request age out on the fixed schedule in the Backups paragraph below\./);
     expect(text).toMatch(/\[To confirm: deletion on request is by hand; automatic deletion after 12 months ships after the alpha/);
     expect(text).not.toMatch(/cleared on request/);
     // The backup window is stated once, by its own paragraph.

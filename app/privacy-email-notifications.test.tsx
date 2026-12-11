@@ -46,7 +46,7 @@ describe("the privacy page describes the email notifications (Joey's approved wo
 
   it("gates an athlete's reply, and the clips-ready email, on the health agreement, checked again at sending (B2 rows 5 and 7a)", () => {
     const s = emailSection();
-    expect(s).toMatch(/An athlete's reply to their coach is emailed only while the athlete has agreed to share health information, and we check that again at the moment of sending/);
+    expect(s).toMatch(/An athlete's reply to their coach is emailed only while you have agreed to share health data, and we check that again at the moment of sending/);
     expect(s).toMatch(/If you have not agreed, your replies are not emailed to your coach at all\./);
     expect(s).toMatch(/this email is sent only if the athlete has agreed to share it\./);
     // A coach's own comment is not gated (NOT_GATED in lib/legal/health-gate.ts), and the page says so.
@@ -65,14 +65,14 @@ describe("the privacy page describes the email notifications (Joey's approved wo
   it("names the sender and sends replies to the support address, never to the other party", () => {
     const s = emailSection();
     expect(s).toContain("messages@sticksnboulders.co.uk");
-    expect(s).toContain(`your reply goes to ${CONTACT_EMAIL}, not to your coach or your athlete`);
+    expect(s).toContain(`your reply goes to ${CONTACT_EMAIL}, a Gmail mailbox hosted by Google, not to your coach or your athlete`);
     expect(CONTACT_EMAIL).toBe("jkkpang@gmail.com");
-    expect(s).toMatch(/we never put one person's email address in a message to the other/);
+    expect(s).toMatch(/[Ww]e never put one person's email address in a message to the other/);
   });
 
   it("explains the unsubscribe link, the settings switches, the default, and what has no switch", () => {
     const s = emailSection();
-    expect(s).toMatch(/Every email has an unsubscribe link\. On Me, under Email, you can switch each kind off, or all of them\./);
+    expect(s).toMatch(/Every notification email carries an unsubscribe button in your mail app \(one click\) and a link to manage email notifications in the app\. On Me, under Email, you can switch each kind off, or all of them\./);
     expect(s).toMatch(/Every kind is on by default, the weekly summary included\./);
     expect(s).toMatch(/We do not send a kind you have switched off, and we check your switches again at the moment we send/);
     expect(s).toMatch(/The welcome email has no switch/);
@@ -83,8 +83,8 @@ describe("the privacy page describes the email notifications (Joey's approved wo
     const text = privacyText();
     expect(text).toMatch(/For the comment and reply emails that text includes the comment or reply itself, which can be health information\./);
     expect(text).toMatch(/Email notifications\. Your email switches, and a short record of each email we plan to send you: its kind, your account id, and when it was planned, sent or skipped\. The record holds no email address, no name and no text from the email\./);
-    expect(text).toMatch(/Email records and switches\. The record of each email we plan to send you \(its kind, your account id and the times, with no address, name or text\) is deleted 90 days after the email is sent, skipped or fails\./);
-    expect(text).toMatch(/Resend keeps its own record of each email, including its text, for its own stated period\./);
+    expect(text).toMatch(/Email records and switches\. The record of each email we plan to send you \(its kind, your account id and the times, with no address, name or text\) is deleted 90 days after the time the email was due to be sent, once it has been sent, skipped or has failed\./);
+    expect(text).toMatch(/Resend states that it keeps each email, including its text, and its logs for 30 days\./);
     expect(text).toMatch(/Push notifications go only to coaches\./);
     // Exactly one place says what Resend receives for each email.
     expect(text.match(/its full text go to Resend/g)?.length).toBe(1);

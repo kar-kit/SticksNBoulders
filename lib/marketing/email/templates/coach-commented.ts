@@ -59,7 +59,7 @@ export const coachCommentedTemplate = defineBlockEmail<CoachCommentedData>({
   title: "Your coach commented",
   audience: "athlete",
   sentTo: "An athlete, once per clip thread per 15 minutes, when a coach comments or replies on their clip.",
-  note: "Shows the coach's actual comment text (design G1, decided by Joey 2026-12-11): the latest three in quoted bubbles, each clipped to 280 characters, then 'and N more in the app'. Subject and preheader stay text-free. Before any send, the privacy page and consent wording must say comment text goes to Resend. The email says To reply, open the app, and promises no reply by email: the sender and Reply-To are not decided yet (design G3).",
+  note: "Shows the coach's actual comment text (design G1, decided by Joey 2026-12-11): the latest three in quoted bubbles, each clipped to 280 characters, then 'and N more in the app'. Subject and preheader stay text-free. Before any send, the privacy page and consent wording must say comment text goes to Resend. The email says To reply, open the app, and promises no reply by email: the sender and Reply-To are decided in lib/email/mail.ts (messages@sticksnboulders.co.uk, replies to CONTACT_EMAIL; design G3).",
   samples: [
     {
       id: "single-comment",
