@@ -80,6 +80,8 @@ export const PERSON_COLUMNS = [
   // the claimant's row and an e2e prune can attribute a claimed code to a
   // fixture account.
   "claimed_by",
+  // v34: who an email in the outbox is planned for (email_outbox).
+  "recipient_id",
 ] as const;
 
 /**

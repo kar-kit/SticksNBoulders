@@ -35,6 +35,8 @@ export type ServerTable =
   | "access_codes"
   | "health_holds"
   | "early_access_requests"
+  | "email_prefs"
+  | "email_outbox"
   | ProgramTable;
 
 /** The five tables a program is made of. One policy covers all of them. */
@@ -695,6 +697,33 @@ export function earlyAccessPermissions(): string[] {
   return [];
 }
 
+/**
+ * One user's email switches (schema v34, docs/email-notifications.md).
+ *
+ * Read by its owner, so Me could show it straight from Appwrite, and by
+ * nobody else: not the coach, not the circle. Which emails a person turned
+ * off is theirs. Written by nobody from a session, the owner included: a
+ * session that could write a row here could switch off somebody else's emails,
+ * or switch them back on after an opt-out. POST/PUT /api/email-prefs and the
+ * unsubscribe route write it with the API key, the user from the JWT or from
+ * a verified token, never from a body.
+ */
+export function emailPrefsPermissions({ userId }: { userId: string }): string[] {
+  return [read(user(requireId(userId, "userId")))];
+}
+
+/**
+ * One planned email (schema v34). No permission at all, not even for the
+ * recipient: a row a session could create is an email it could make us send,
+ * and the row names who gets what and when. Producers and the flusher write
+ * it with the API key, which bypasses row permissions and so needs none
+ * stamped. Takes no owner on purpose, for the reason `accessCodePermissions`
+ * takes none: `recipient_id` says who the row is ABOUT, not who may read it.
+ */
+export function emailOutboxPermissions(): string[] {
+  return [];
+}
+
 /** Every policy in one place, so a table can never be added without one. */
 export const POLICIES = {
   profiles: profilePermissions,
@@ -718,6 +747,8 @@ export const POLICIES = {
   access_codes: accessCodePermissions,
   health_holds: healthHoldPermissions,
   early_access_requests: earlyAccessPermissions,
+  email_prefs: emailPrefsPermissions,
+  email_outbox: emailOutboxPermissions,
   programs: programPermissions,
   program_blocks: programPermissions,
   program_weeks: programPermissions,
@@ -759,5 +790,7 @@ export const SERVER_ONLY_TABLES: readonly ServerTable[] = [
   "access_codes",
   "health_holds",
   "early_access_requests",
+  "email_prefs",
+  "email_outbox",
   ...PROGRAM_TABLES,
 ];

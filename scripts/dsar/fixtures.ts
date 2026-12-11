@@ -31,6 +31,8 @@ import {
   threadReadPermissions,
   videoPermissions,
   healthHoldPermissions,
+  emailOutboxPermissions,
+  emailPrefsPermissions,
 } from "../../appwrite/documents/policy";
 import { FakeStore } from "./fake-store";
 
@@ -130,6 +132,11 @@ export function world(): FakeStore {
   s.addRow("sick_days", { $id: "sickA", $permissions: sickDayPermissions({ athleteId: A }), athlete_id: A, starts_on: "2026-10-10", ends_on: "2026-10-12", note: "Flu", created_at: "2026-10-10T00:00:00.000Z", client_sick_id: "sick-1" });
   // v30: a note held back from the coach while A does not hold the health consent.
   s.addRow("health_holds", { $id: "setA2", $permissions: healthHoldPermissions({ athleteId: A }), athlete_id: A, source_table: "sets", source_id: "setA2", notes: "Left knee twinged on the third rep", held_at: "2026-11-30T00:00:00.000Z" });
+  // v34: A's email switches, and two planned emails: one TO A (their weekly summary)
+  // and one TO the coach about A's session (the coach's row, not A's).
+  s.addRow("email_prefs", { $id: A, $permissions: emailPrefsPermissions({ userId: A }), user_id: A, email_on: true, em_weekly_summary: false, updated_at: "2026-12-11T00:00:00.000Z", updated_via: "settings" });
+  s.addRow("email_outbox", { $id: "eo_a_weekly", $permissions: emailOutboxPermissions(), kind: "weekly_summary", recipient_id: A, subject_id: "2026-12-07", seq: 1, status: "sent", due_at: "2026-12-13T18:00:00.000Z", attempts: 1, sent_at: "2026-12-13T18:00:05.000Z", provider_id: "re_123" });
+  s.addRow("email_outbox", { $id: "eo_c_workout", $permissions: emailOutboxPermissions(), kind: "workout_completed", recipient_id: C, subject_id: "sessA1", seq: 1, status: "pending", due_at: "2026-12-12T18:00:00.000Z", attempts: 0 });
   s.addRow("consents", { $id: "conA", $permissions: consentPermissions({ userId: A }), user_id: A, kind: "terms", version: "2026-11-28", granted: true, source: "welcome", accepted_at: "2026-11-28T00:00:00.000Z" });
 
   s.addFile({ $id: "clipA1", bucketId: "set_videos", $permissions: videoPermissions({ athleteId: A }), name: "squat.mov", mimeType: "video/quicktime" }, bytes("clip A1 bytes"));

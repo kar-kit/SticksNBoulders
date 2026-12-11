@@ -17,6 +17,8 @@ import { PUSH_LABEL_MAX, PUSH_TABLE, isP256dh, isPushAuth, isPushEndpoint, type 
 import { REACTION_EMOJIS } from "./reaction";
 import { isDayKey, normaliseSickNote, sickRangeProblem } from "./sick";
 import { CONSENT_TABLE } from "./consent";
+import { EMAIL_PREFS_TABLE, emailPrefsColumns, type EmailPrefs } from "@/lib/email/prefs";
+import { EMAIL_OUTBOX_TABLE, ID_MAX, isOutboxKind, type OutboxKind } from "@/lib/email/outbox";
 import { CURRENT_VERSIONS, isConsentKind, isConsentSource, type ConsentKind, type ConsentSource } from "@/lib/legal/versions";
 import {
   bodyweightPermissions,
@@ -30,6 +32,8 @@ import {
   consentPermissions,
   accessCodePermissions,
   earlyAccessPermissions,
+  emailPrefsPermissions,
+  emailOutboxPermissions,
   commentPermissions,
   reactionPermissions,
   referenceMaxPermissions,
@@ -2178,6 +2182,98 @@ export async function setEarlyAccessEmailState(deps: WriteDeps, rowId: string, p
 /** Deletes a request: the erasure route for a person who asks to come off the list. */
 export async function deleteEarlyAccessRequest(deps: WriteDeps, rowId: string) {
   return deps.writer.deleteRow({ databaseId: deps.databaseId, tableId: "early_access_requests", rowId });
+}
+
+/* -------------------------------------------------------------------------
+ * Email preferences (schema v34)
+ *
+ * Server-only, like push subscriptions: every function here runs with the API
+ * key, behind /api/email-prefs or the unsubscribe route. The user is the one
+ * the route resolved from the JWT (or from a verified unsubscribe token),
+ * never an id from a request body. The row id IS the user id, so one user is
+ * one row, and every switch is written explicitly so a stored row never leans
+ * on a column default.
+ * ---------------------------------------------------------------------- */
+
+export type EmailPrefsVia = "settings" | "link" | "admin";
+
+function emailPrefsData(actor: Actor, prefs: EmailPrefs, via: EmailPrefsVia, now: Date) {
+  return { user_id: actor.userId, ...emailPrefsColumns(prefs), updated_at: iso(now), updated_via: via };
+}
+
+export async function createEmailPrefs(deps: WriteDeps, actor: Actor, input: { prefs: EmailPrefs; via: EmailPrefsVia }) {
+  return deps.writer.createRow({
+    databaseId: deps.databaseId,
+    tableId: EMAIL_PREFS_TABLE,
+    rowId: actor.userId,
+    data: emailPrefsData(actor, input.prefs, input.via, deps.now()),
+    permissions: emailPrefsPermissions({ userId: actor.userId }),
+  });
+}
+
+/** Re-stamped on every write, so the owner cannot drift. */
+export async function updateEmailPrefs(deps: WriteDeps, actor: Actor, input: { prefs: EmailPrefs; via: EmailPrefsVia }) {
+  return deps.writer.updateRow({
+    databaseId: deps.databaseId,
+    tableId: EMAIL_PREFS_TABLE,
+    rowId: actor.userId,
+    data: emailPrefsData(actor, input.prefs, input.via, deps.now()),
+    permissions: emailPrefsPermissions({ userId: actor.userId }),
+  });
+}
+
+/* -------------------------------------------------------------------------
+ * The email outbox (schema v34)
+ *
+ * Server-only in every direction: a producer (the notify Function, a route)
+ * or the flusher, always with the API key. A row names a recipient by id,
+ * never by address, and carries no name and no text, so there is nothing here
+ * to leak. The stamp is empty (policy.ts emailOutboxPermissions).
+ * ---------------------------------------------------------------------- */
+
+export interface CreateEmailOutboxInput {
+  /** From outboxRowId (lib/email/outbox-id.ts): deterministic, so a replay is a 409. */
+  rowId: string;
+  kind: OutboxKind;
+  recipientId: string;
+  subjectId: string;
+  refId?: string | null;
+  seq: number;
+  dueAt: Date;
+  since?: Date | null;
+}
+
+const idOk = (value: string) => value.length > 0 && value.length <= ID_MAX;
+
+/**
+ * Plans one email: a `pending` row, no attempts, due at `dueAt`. A create with
+ * an id that already exists fails with 409, which the producer reads as
+ * "already enqueued" and counts as success.
+ */
+export async function createEmailOutboxRow(deps: WriteDeps, input: CreateEmailOutboxInput) {
+  if (!isOutboxKind(input.kind)) throw new Error("email outbox: unknown kind");
+  if (!idOk(input.recipientId) || !idOk(input.subjectId) || (input.refId != null && !idOk(input.refId))) {
+    throw new Error("email outbox: recipient, subject and ref must be ids of 1 to 36 characters");
+  }
+  if (!Number.isInteger(input.seq) || input.seq < 1) throw new Error("email outbox: seq starts at 1");
+  if (!/^eo_[a-f0-9]{30}$/.test(input.rowId)) throw new Error("email outbox: rowId must come from outboxRowId");
+  return deps.writer.createRow({
+    databaseId: deps.databaseId,
+    tableId: EMAIL_OUTBOX_TABLE,
+    rowId: input.rowId,
+    data: {
+      kind: input.kind,
+      recipient_id: input.recipientId,
+      subject_id: input.subjectId,
+      ...(input.refId != null && { ref_id: input.refId }),
+      seq: input.seq,
+      status: "pending",
+      due_at: iso(input.dueAt),
+      ...(input.since != null && { since: iso(input.since) }),
+      attempts: 0,
+    },
+    permissions: emailOutboxPermissions(),
+  });
 }
 
 export { circleTeamId };

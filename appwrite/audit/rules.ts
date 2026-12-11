@@ -331,6 +331,42 @@ export const RULES: readonly ResourceRule[] = [
       "Server-only in every direction. The fixture is stored through the helper under a fixture address on example.com.",
   },
   {
+    key: "email_prefs",
+    kind: "table",
+    resource: "email_prefs",
+    target: "A's email switches, through POST /api/email-prefs (schema v34)",
+    // A's alone, like push_subscriptions. Which emails a person turned off is
+    // nobody else's business, the coach's included.
+    allow: serverOnly(owner),
+    ownerColumn: "user_id",
+    // What a stamp cannot carry. The row id IS the user id (one row per user),
+    // and a row at another id is a second row the flusher would never read.
+    invariant: (row) => (row.$id === row.user_id ? null : "the row id is not the user id"),
+    notes:
+      "Server-only, the owner included: a session that could write a row here could switch off somebody else's " +
+      "emails, or switch them back on after an opt-out. The route takes the user from the JWT.",
+  },
+  {
+    key: "email_outbox",
+    kind: "table",
+    resource: "email_outbox",
+    target: "a planned email to A, written by a producer (schema v34)",
+    // Nobody, the recipient included. A row a session could create is an email
+    // it could make us send, to anyone; a row it could read says who is getting
+    // what and when. Producers and the flusher use the API key.
+    allow: serverOnly(nobody),
+    ownerColumn: "recipient_id",
+    invariant: (row) =>
+      !["pending", "sending", "sent", "skipped", "failed"].includes(String(row.status))
+        ? `status is ${JSON.stringify(row.status)}`
+        : typeof row.attempts === "number" && row.attempts > 5
+          ? `attempts is ${row.attempts}, past the cap of 5`
+          : null,
+    notes:
+      "Server-only in every direction. The row stores ids and timings only: no address, no name, no comment text. " +
+      "The audit's fixture is written through the helper with recipient_id = A.",
+  },
+  {
     key: "coach_athlete_links",
     kind: "table",
     resource: "coach_athlete_links",

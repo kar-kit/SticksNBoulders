@@ -31,6 +31,8 @@ describe("schema shape", () => {
       "comment_reactions",
       "consents",
       "early_access_requests",
+      "email_outbox",
+      "email_prefs",
       "exercises",
       "health_holds",
       "invite_codes",
@@ -263,9 +265,9 @@ describe("access codes (v29)", () => {
 describe("early-access requests (v32)", () => {
   const column = (key: string) => table("early_access_requests").columns.find((c) => c.key === key);
 
-  it("is the last table appended (v32), so applying it rewrote no existing row", () => {
+  it("is the table v32 appended, directly before v34's two, so applying it rewrote no existing row", () => {
     expect(schema.version).toBeGreaterThanOrEqual(32);
-    expect(schema.tables.at(-1)?.id).toBe("early_access_requests");
+    expect(schema.tables.at(-3)?.id).toBe("early_access_requests");
   });
 
   it("holds the form's fields, a timestamp, the consent record and the email state, and nothing that identifies a device", () => {
@@ -848,7 +850,7 @@ describe("push subscriptions (v25, F27)", () => {
     expect(schema.version).toBeGreaterThanOrEqual(25);
     const ids = schema.tables.map((t) => t.id);
     // Everything before it predates v25; only later versions come after.
-    expect(ids.slice(ids.indexOf("push_subscriptions") + 1)).toEqual(["api_tokens", "api_requests", "sick_days", "consents", "access_codes", "health_holds", "early_access_requests"]);
+    expect(ids.slice(ids.indexOf("push_subscriptions") + 1)).toEqual(["api_tokens", "api_requests", "sick_days", "consents", "access_codes", "health_holds", "early_access_requests", "email_prefs", "email_outbox"]);
   });
 
   it("carries the owner, the endpoint and its hash, both keys, a label, the two switches and two times", () => {
@@ -940,7 +942,7 @@ describe("sick days (v27, F31)", () => {
     expect(schema.version).toBeGreaterThanOrEqual(27);
     const ids = schema.tables.map((t) => t.id);
     // Only later versions come after it.
-    expect(ids.slice(ids.indexOf("sick_days") + 1)).toEqual(["consents", "access_codes", "health_holds", "early_access_requests"]);
+    expect(ids.slice(ids.indexOf("sick_days") + 1)).toEqual(["consents", "access_codes", "health_holds", "early_access_requests", "email_prefs", "email_outbox"]);
   });
 
   it("carries the athlete, a run of days, an optional note, a time and an idempotency key", () => {
@@ -985,7 +987,7 @@ describe("consents (v28, GDPR)", () => {
     expect(schema.version).toBeGreaterThanOrEqual(28);
     const ids = schema.tables.map((t) => t.id);
     // Only v29 (access_codes), v30 (health_holds) and v32 (early_access_requests) come after it.
-    expect(ids.slice(ids.indexOf("consents") + 1)).toEqual(["access_codes", "health_holds", "early_access_requests"]);
+    expect(ids.slice(ids.indexOf("consents") + 1)).toEqual(["access_codes", "health_holds", "early_access_requests", "email_prefs", "email_outbox"]);
   });
 
   it("carries who, what, which wording, yes or no, which screen, and the server's time", () => {
@@ -1025,7 +1027,8 @@ describe("health holds (v30, B1)", () => {
 
   it("is the table v30 appended (v31 added sick days to its source enum), directly before v32's, so applying it rewrites no existing row", () => {
     expect(schema.version).toBeGreaterThanOrEqual(31);
-    expect(schema.tables.at(-2)?.id).toBe("health_holds");
+    const ids = schema.tables.map((t) => t.id);
+    expect(ids.at(ids.indexOf("health_holds") + 1)).toBe("early_access_requests");
   });
 
   it("names the three tables a hold can come from", () => {
@@ -1066,8 +1069,8 @@ describe("health holds (v30, B1)", () => {
 describe("self-reported maxes (v33)", () => {
   const column = (key: string) => table("reference_maxes").columns.find((c) => c.key === key);
 
-  it("is schema version 33", () => {
-    expect(schema.version).toBe(33);
+  it("is schema version 33 or later", () => {
+    expect(schema.version).toBeGreaterThanOrEqual(33);
   });
 
   it("adds one optional enum column to reference_maxes, last, so applying it rewrites no existing row", () => {
@@ -1091,5 +1094,81 @@ describe("self-reported maxes (v33)", () => {
     expect(table("reference_maxes").permissions).toEqual([]);
     expect(table("reference_maxes").rowSecurity).toBe(true);
     expect(SERVER_ONLY_TABLES).toContain("reference_maxes");
+  });
+});
+
+describe("email notifications (v34)", () => {
+  const prefs = (key: string) => table("email_prefs").columns.find((c) => c.key === key);
+  const outbox = (key: string) => table("email_outbox").columns.find((c) => c.key === key);
+  const SWITCHES = [
+    "email_on",
+    "em_access_redeemed",
+    "em_workout_completed",
+    "em_clips_ready",
+    "em_program_updated",
+    "em_weekly_summary",
+    "em_comment",
+    "em_thread_reply",
+  ];
+
+  it("is schema version 34, two new tables appended last, so applying it rewrites no existing row", () => {
+    expect(schema.version).toBe(34);
+    const ids = schema.tables.map((t) => t.id);
+    expect(ids.slice(-2)).toEqual(["email_prefs", "email_outbox"]);
+    // Nothing else in the plan: every other table is exactly what v33 had.
+    expect(ids.slice(0, -2)).not.toContain("email_prefs");
+    expect(ids).toHaveLength(28);
+  });
+
+  it("is server-only: no table-level permission, row security on, and neither table user-writable", () => {
+    for (const id of ["email_prefs", "email_outbox"]) {
+      expect(table(id).permissions, id).toEqual([]);
+      expect(table(id).rowSecurity, id).toBe(true);
+      expect(SERVER_ONLY_TABLES, id).toContain(id);
+      expect(USER_WRITABLE_TABLES, id).not.toContain(id);
+    }
+  });
+
+  it("email_prefs: one row per user, every switch optional and defaulting on, so a missing row means all on", () => {
+    expect(columnKeys("email_prefs")).toEqual(["user_id", ...SWITCHES, "updated_at", "updated_via"]);
+    for (const key of SWITCHES) expect(prefs(key), key).toMatchObject({ type: "boolean", required: false, default: true });
+    expect(prefs("user_id")).toMatchObject({ type: "string", size: 36, required: true });
+    expect(prefs("updated_via")).toMatchObject({ type: "enum", elements: ["settings", "link", "admin"], required: false });
+    expect(table("email_prefs").indexes).toEqual([{ key: "idx_user_id", type: "unique", columns: ["user_id"] }]);
+  });
+
+  it("email_outbox: ids and timings only, no address, name or text column", () => {
+    expect(columnKeys("email_outbox")).toEqual([
+      "kind",
+      "recipient_id",
+      "subject_id",
+      "ref_id",
+      "seq",
+      "status",
+      "due_at",
+      "since",
+      "cutoff",
+      "attempts",
+      "skip_reason",
+      "claimed_at",
+      "sent_at",
+      "provider_id",
+    ]);
+    expect(columnKeys("email_outbox").join(" ")).not.toMatch(/mail|address|name|body|text|content|subject_line|note|comment/i);
+    expect(outbox("kind")).toMatchObject({
+      type: "enum",
+      elements: ["access_redeemed", "welcome", "program_updated", "workout_completed", "weekly_summary", "clips_ready", "thread"],
+    });
+    expect(outbox("status")).toMatchObject({ type: "enum", elements: ["pending", "sending", "sent", "skipped", "failed"], required: true });
+    expect(outbox("recipient_id")).toMatchObject({ type: "string", size: 36, required: true });
+    expect(outbox("attempts")).toMatchObject({ type: "integer", required: false, default: 0, min: 0 });
+    expect(outbox("skip_reason")).toMatchObject({ type: "string", size: 40, required: false });
+  });
+
+  it("email_outbox: indexes the flusher's scan, the producers' batch lookup and the per-recipient reads", () => {
+    const indexes = table("email_outbox").indexes;
+    expect(indexes.find((i) => i.key === "idx_status_due")?.columns).toEqual(["status", "due_at"]);
+    expect(indexes.find((i) => i.key === "idx_batch")?.columns).toEqual(["kind", "subject_id", "recipient_id", "seq"]);
+    expect(indexes.find((i) => i.key === "idx_recipient")?.columns).toEqual(["recipient_id"]);
   });
 });

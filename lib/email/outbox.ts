@@ -1,0 +1,77 @@
+/**
+ * The email outbox (schema v34): the vocabulary, pure.
+ *
+ * One row is one planned email to one recipient. Producers write a row and
+ * nothing else; the flusher (lib/email/flusher.ts, a later PR) does the rest.
+ * This file is what every side shares: the kinds and states a row can be in,
+ * the reasons a row is skipped, and the limits that bound it. No client, no
+ * clock, no network, no node:crypto, so the write helper (which the browser
+ * bundles) can import it. The row id derivation needs a hash and lives in
+ * ./outbox-id.ts.
+ */
+
+export const EMAIL_OUTBOX_TABLE = "email_outbox";
+
+/** Matches the `kind` enum in schema v34. Order is the design's A1 table, not a priority. */
+export const OUTBOX_KINDS = [
+  "access_redeemed",
+  "welcome",
+  "program_updated",
+  "workout_completed",
+  "weekly_summary",
+  "clips_ready",
+  "thread",
+] as const;
+export type OutboxKind = (typeof OUTBOX_KINDS)[number];
+
+/** Matches the `status` enum. A row only ever moves pending -> sending -> sent | skipped | failed, or back to pending on a retry. */
+export const OUTBOX_STATUSES = ["pending", "sending", "sent", "skipped", "failed"] as const;
+export type OutboxStatus = (typeof OUTBOX_STATUSES)[number];
+
+/** A row in one of these is over. Only the retention prune ever touches it again. */
+export const TERMINAL_STATUSES: readonly OutboxStatus[] = ["sent", "skipped", "failed"];
+
+/**
+ * Why a row was not sent. Short classes, never a provider message (those can
+ * quote an address). The column holds 40 characters.
+ */
+export const SKIP_REASONS = [
+  "opted-out",
+  "no-consent",
+  "unlinked",
+  "empty",
+  "late",
+  "capped",
+  "not-allowed",
+  "no-address",
+  "no-content",
+] as const;
+export type SkipReason = (typeof SKIP_REASONS)[number];
+
+/** The flusher gives up on a row after this many failed sends. */
+export const MAX_ATTEMPTS = 5;
+
+/** Backoff before a retry, by the attempt that just failed: 1, 5, then 30 minutes (design D1). */
+export const RETRY_DELAYS_MS: readonly number[] = [1, 5, 30].map((m) => m * 60_000);
+
+/** A send that was claimed and never recorded is read as pending again after this long (design D1). */
+export const SENDING_TIMEOUT_MS = 10 * 60_000;
+
+/** Rows that are over are deleted after this long (design D0, data minimisation). */
+export const RETENTION_MS = 90 * 24 * 60 * 60_000;
+
+/** At most this many emails to one recipient in 24 hours, whatever the kind (design D1). */
+export const DAILY_CAP = 20;
+
+/** Comment and reply emails batch for this long from the first comment (design D1). */
+export const THREAD_WINDOW_MS = 15 * 60_000;
+
+/** Column sizes, so a writer can refuse a value the database would. */
+export const ID_MAX = 36;
+export const SKIP_REASON_MAX = 40;
+export const PROVIDER_ID_MAX = 64;
+
+export const isOutboxKind = (value: unknown): value is OutboxKind =>
+  typeof value === "string" && (OUTBOX_KINDS as readonly string[]).includes(value);
+export const isOutboxStatus = (value: unknown): value is OutboxStatus =>
+  typeof value === "string" && (OUTBOX_STATUSES as readonly string[]).includes(value);

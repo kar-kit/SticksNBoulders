@@ -7,7 +7,7 @@ const missingRow = Object.assign(new Error("Row with the requested ID could not 
 describe("tables that may not be applied yet", () => {
   it("names only tables the schema has, and only the newest", () => {
     for (const id of NOT_YET_APPLIED_TABLES) expect(schema.tables.map((t) => t.id)).toContain(id);
-    expect(NOT_YET_APPLIED_TABLES).toEqual(["health_holds"]);
+    expect(NOT_YET_APPLIED_TABLES).toEqual(["health_holds", "email_prefs", "email_outbox"]);
   });
 
   it("reads a missing table, under either name, and nothing else, as missing", () => {
