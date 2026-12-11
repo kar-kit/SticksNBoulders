@@ -5,7 +5,7 @@ import { consentServer, fakeFetch, resetConsentServer } from "@/components/conse
 
 /**
  * NEXT_PUBLIC_CONSENT_FLOW, both halves, through the real screens that read
- * it: /welcome, the athlete layout's providers and Me.
+ * it: /welcome, the athlete layout's providers and Me, Privacy and data.
  *
  * Each of those reads the flag once, when its module loads (that is what lets
  * the bundler drop the lazy import with the flag unset), so every test sets
@@ -39,7 +39,7 @@ vi.mock("@/lib/profile/units-context", () => ({ UnitsProvider: passthrough }));
 vi.mock("@/lib/exercises/library-context", () => ({ ExerciseLibraryProvider: passthrough }));
 vi.mock("@/lib/logging/session-context", () => ({ TrainingSessionProvider: passthrough }));
 
-// Me's other rows, likewise.
+// The other rows on that screen, likewise.
 vi.mock("@/components/coach/coach-link", () => ({ CoachLink: () => null }));
 vi.mock("@/components/profile/training-settings", () => ({ TrainingSettings: () => null }));
 vi.mock("@/components/profile/photo-settings", () => ({ PhotoSettings: () => null }));
@@ -53,12 +53,12 @@ async function load(flag: string | undefined) {
   if (flag === undefined) vi.stubEnv("NEXT_PUBLIC_CONSENT_FLOW", "");
   else vi.stubEnv("NEXT_PUBLIC_CONSENT_FLOW", flag);
   vi.resetModules();
-  const [{ WelcomeScreen }, { AthleteProviders }, { MePanel }] = await Promise.all([
+  const [{ WelcomeScreen }, { AthleteProviders }, { PrivacyScreen }] = await Promise.all([
     import("@/app/welcome/welcome-screen"),
     import("@/app/(athlete)/providers"),
-    import("@/app/(athlete)/me/me-panel"),
+    import("@/app/(athlete)/me/privacy/privacy-screen"),
   ]);
-  return { WelcomeScreen, AthleteProviders, MePanel };
+  return { WelcomeScreen, AthleteProviders, PrivacyScreen };
 }
 
 beforeEach(() => {
@@ -92,9 +92,9 @@ describe("with NEXT_PUBLIC_CONSENT_FLOW unset (production)", () => {
     expect(consentServer.reads).toBe(0);
   });
 
-  it("shows no Privacy row on Me", async () => {
-    const { MePanel } = await load(undefined);
-    render(<MePanel />);
+  it("shows no Privacy section on Privacy and data", async () => {
+    const { PrivacyScreen } = await load(undefined);
+    render(<PrivacyScreen />);
     await new Promise((r) => setTimeout(r, 20));
     expect(screen.queryByRole("heading", { name: PRIVACY_COPY.heading })).toBeNull();
     expect(consentServer.reads).toBe(0);
@@ -133,9 +133,9 @@ describe("with NEXT_PUBLIC_CONSENT_FLOW=on", () => {
     expect(screen.getByText("Today")).toBeInTheDocument();
   });
 
-  it("shows the Privacy row on Me", async () => {
-    const { MePanel } = await load("on");
-    render(<MePanel />);
+  it("shows the Privacy section on Privacy and data", async () => {
+    const { PrivacyScreen } = await load("on");
+    render(<PrivacyScreen />);
     expect(await screen.findByRole("heading", { name: PRIVACY_COPY.heading })).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole("switch", { name: new RegExp(PRIVACY_COPY.health) })).not.toBeChecked());
   });

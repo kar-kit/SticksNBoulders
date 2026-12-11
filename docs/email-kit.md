@@ -145,8 +145,10 @@ the page and the text. `MANAGE_NOTIFICATIONS_LIVE` in `kit/layout.ts` is `true`
 since schema v34's preferences landed (PR 1, then PR 2): the Email section in Me,
 `email_prefs`, `/api/email-prefs`, and a signed one-click unsubscribe for the
 notification kinds. `MANAGE_PATH` is `/me/email`, a page that sends the visitor to
-the Email section of Me (`#email` cannot be in the email itself: the registry test
-forbids a fragment in any address). It is the same address for every recipient, so
+the Email section of Me, Notifications (`/me/notifications#email`; the fragment
+cannot be in the email itself: the registry test forbids one in any address. The
+older `/me#email` is still sent on to the same place by the Me page, and
+`/me#best-lifts` to `/me/stats`, `lib/ui/me-routes.ts`). It is the same address for every recipient, so
 the footer link carries no token. A signed-out visitor goes through sign-in first.
 Setting the constant to `false` hides the line from every email at once; a
 template opts out with `manage: false`. The two early-access emails predate the

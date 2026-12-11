@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
+import { CameraIcon } from "@/components/ui/icons";
 import { UserAvatar } from "@/components/profile/user-avatar";
 import { browserPipeline, prepareAvatar, type AvatarType } from "@/lib/profile/avatar";
 import { useAvatarFile } from "@/lib/profile/avatar-cache";
@@ -31,12 +32,21 @@ export interface PhotoSettingsProps {
   name: string;
   /** Called after a picture is saved. The welcome screen moves on from here. */
   onSaved?: () => void;
+  /**
+   * "row" is the welcome screen's: a small picture with Change and Remove
+   * beside it. "hero" is Me's: a large round picture that is itself the photo
+   * button, with a camera badge, and the name and email under it. The flow
+   * behind both is the same one.
+   */
+  variant?: "row" | "hero";
+  /** Printed under the name in the hero. */
+  email?: string;
 }
 
 const failureMessage = (error: unknown) =>
   error instanceof AvatarUnavailable ? error.message : "Couldn’t save your photo. Check your connection and try again.";
 
-export function PhotoSettings({ userId, name, onSaved }: PhotoSettingsProps) {
+export function PhotoSettings({ userId, name, onSaved, variant = "row", email }: PhotoSettingsProps) {
   const input = useRef<HTMLInputElement>(null);
   const [state, setState] = useState<State>({ status: "idle" });
   const [error, setError] = useState<string | null>(null);
@@ -91,6 +101,80 @@ export function PhotoSettings({ userId, name, onSaved }: PhotoSettingsProps) {
 
   const busy = state.status === "preparing" || state.status === "saving" || state.status === "removing";
 
+  const fileInput = (
+    <input
+      ref={input}
+      type="file"
+      // image/* rather than a list: on a phone it offers the camera and the
+      // library both, and iOS converts HEIC to JPEG on the way out.
+      accept="image/*"
+      hidden
+      onChange={(event) => {
+        void chosen(event.target.files?.[0]);
+        // So choosing the same file again still fires a change.
+        event.target.value = "";
+      }}
+    />
+  );
+
+  if (variant === "hero") {
+    return (
+      <section aria-label="Photo" className="flex flex-col items-center gap-3 pt-1 text-center">
+        <button
+          type="button"
+          onClick={pick}
+          disabled={busy}
+          aria-label={hasPhoto ? "Change photo" : "Add a photo"}
+          className="athlete:tap relative rounded-full focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent-line"
+        >
+          {/* A round crop of the square avatar: the clip is the wrapper's. */}
+          <span className="block size-24 overflow-hidden rounded-full">
+            {state.status === "preview" ? (
+              <Avatar name={name} src={state.url} size={96} />
+            ) : (
+              <UserAvatar userId={userId} name={name} size={96} />
+            )}
+          </span>
+          <span
+            aria-hidden
+            className="absolute bottom-0 right-0 flex size-8 items-center justify-center rounded-full border-2 border-background bg-surface-2 text-foreground"
+          >
+            <CameraIcon width={16} height={16} />
+          </span>
+        </button>
+
+        <div className="flex flex-col gap-0.5">
+          <span className="text-heading font-semibold">{name}</span>
+          {email ? <span className="text-body text-muted">{email}</span> : null}
+        </div>
+
+        {state.status === "preview" ? (
+          <div className="flex gap-2">
+            <Button onClick={() => void save(state.blob, state.type)}>Save photo</Button>
+            <Button variant="secondary" onClick={() => setState({ status: "idle" })}>
+              Cancel
+            </Button>
+          </div>
+        ) : busy ? (
+          <p role="status" className="m-0 text-ui text-muted">
+            {state.status === "preparing" ? "Preparing…" : state.status === "saving" ? "Saving…" : "Removing…"}
+          </p>
+        ) : hasPhoto ? (
+          <Button variant="ghost" onClick={() => void remove()}>
+            Remove photo
+          </Button>
+        ) : null}
+        {error ? (
+          <p role="alert" className="m-0 text-ui text-muted">
+            {error}
+          </p>
+        ) : null}
+
+        {fileInput}
+      </section>
+    );
+  }
+
   return (
     <section aria-label="Photo" className="flex items-center gap-4">
       <button
@@ -143,19 +227,7 @@ export function PhotoSettings({ userId, name, onSaved }: PhotoSettingsProps) {
         ) : null}
       </div>
 
-      <input
-        ref={input}
-        type="file"
-        // image/* rather than a list: on a phone it offers the camera and the
-        // library both, and iOS converts HEIC to JPEG on the way out.
-        accept="image/*"
-        hidden
-        onChange={(event) => {
-          void chosen(event.target.files?.[0]);
-          // So choosing the same file again still fires a change.
-          event.target.value = "";
-        }}
-      />
+      {fileInput}
     </section>
   );
 }

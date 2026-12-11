@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { BackButton } from "@/components/ui/back-button";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { TextField } from "@/components/ui/input";
@@ -51,7 +51,6 @@ import type { QueuedOp } from "@/lib/offline/queue";
  * through the Log.
  */
 export function MyExercisesScreen() {
-  const router = useRouter();
   const { state: sessionState } = useSession();
   const { state: library, rename, flagBodyweight, setKind, remember, forget, reload } = useExerciseLibrary();
 
@@ -184,11 +183,11 @@ export function MyExercisesScreen() {
 
   return (
     <div className="pt-8 flex flex-1 flex-col gap-5 pb-6">
-      <header className="flex flex-col items-start gap-1">
-        <Button variant="ghost" size="sm" onClick={() => router.push("/me")} aria-label="Back to Me">
-          ← Me
-        </Button>
-        <h1 className="m-0 text-display font-semibold">My exercises</h1>
+      <header className="-mt-2 flex flex-col gap-1">
+        <div className="flex min-h-[44px] items-center gap-1">
+          <BackButton />
+          <h1 className="m-0 text-display font-semibold">My exercises</h1>
+        </div>
         <p className="m-0 text-body text-muted">Lifts you added yourself. Renaming one renames every set of it.</p>
       </header>
 

@@ -109,7 +109,7 @@ describe("testMessage", () => {
     const a = testMessage(new Date(1));
     const b = testMessage(new Date(2));
     expect(a.key).not.toBe(b.key);
-    expect(a.url).toBe("/me");
+    expect(a.url).toBe("/me/notifications");
   });
 });
 

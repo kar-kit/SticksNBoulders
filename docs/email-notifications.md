@@ -83,7 +83,7 @@ it goes once, before settings exist.
 is applied `GET` answers the defaults with `stored: false` and `PUT` answers 503,
 and Me says it could not save.
 
-Me, "Email" (`components/profile/email-settings.tsx`, anchor `#email`): a master
+Me, Notifications, "Email" (`components/profile/email-settings.tsx`, `/me/notifications#email`): a master
 switch, then one switch per kind, the coach ones only for someone who coaches.
 Turning the master off disables the rest without changing them. Password resets
 and account messages (Appwrite SMTP) are outside this table and always send.

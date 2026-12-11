@@ -1,8 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
-import { TextField } from "@/components/ui/input";
+import { FieldLabel, TextField } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+import { PeopleIcon, RulerIcon, UserIcon } from "@/components/ui/settings-icons";
+import { ContentRow, Group, IconTile, NavRow } from "./settings-list";
 import { cn } from "@/lib/cn";
 import {
   checkDisplayName,
@@ -42,7 +45,7 @@ type State =
   | { status: "ready"; profile: Profile }
   | { status: "failed" };
 
-export function TrainingSettings() {
+export function TrainingSettings({ children }: { children?: ReactNode }) {
   const [state, setState] = useState<State>({ status: "loading" });
   const [editingName, setEditingName] = useState(false);
   const [draftName, setDraftName] = useState("");
@@ -68,17 +71,31 @@ export function TrainingSettings() {
   }, []);
 
   if (state.status === "loading") {
-    return <p className="m-0 text-body text-muted" aria-busy>Loading your profile…</p>;
+    return (
+      <div aria-busy="true" aria-label="Loading your profile" className="flex flex-col gap-2">
+        <Skeleton className="h-2.5 w-16" />
+        <div className="flex flex-col divide-y divide-border overflow-hidden rounded-control border border-border bg-surface">
+          {[0, 1, 2].map((row) => (
+            <div key={row} className="flex min-h-[52px] items-center gap-3 px-3.5 py-2">
+              <Skeleton className="size-8 flex-none rounded-row" />
+              <Skeleton className="h-4 flex-1" />
+            </div>
+          ))}
+        </div>
+      </div>
+    );
   }
 
   if (state.status === "failed") {
     return (
-      <section className="flex flex-col gap-2">
-        <h2 className="m-0 text-ui font-semibold text-muted">Training</h2>
-        <p className="m-0 text-body text-muted">
-          Couldn&rsquo;t load your profile. Your training is unaffected — try again later.
-        </p>
-      </section>
+      <Group label="Training">
+        <ContentRow>
+          <p className="m-0 text-body text-muted">
+            Couldn&rsquo;t load your profile. Your training is unaffected, try again later.
+          </p>
+        </ContentRow>
+        {children}
+      </Group>
     );
   }
 
@@ -118,61 +135,73 @@ export function TrainingSettings() {
   };
 
   return (
-    <section className="flex flex-col gap-3">
-      <h2 className="m-0 text-ui font-semibold text-muted">Training</h2>
-
-      <div className="flex flex-col gap-1">
-        <span className="text-ui text-muted">Name</span>
-        {editingName ? (
-          <div className="flex flex-col gap-2">
-            <TextField
-              value={draftName}
-              autoFocus
-              maxLength={80}
-              invalid={Boolean(nameError)}
-              onChange={(event) => setDraftName(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") void commitName();
-                if (event.key === "Escape") {
-                  setEditingName(false);
-                  setNameError(null);
-                }
-              }}
-            />
-            {nameError ? <p className="m-0 text-ui text-foreground">{nameError}</p> : null}
-            <div className="flex gap-2">
-              <Button size="sm" onClick={() => void commitName()} disabled={saving}>
-                Save
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => {
-                  setEditingName(false);
-                  setNameError(null);
-                }}
-              >
-                Cancel
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <button
-            type="button"
-            onClick={() => {
-              setDraftName(profile.displayName);
-              setEditingName(true);
+    <Group
+      label="Training"
+      note={
+        <>
+          This is what your coach sees. Units are display only: everything is stored in kilograms, so
+          switching never changes a logged number.
+          {needsSex(profile) ? (
+            // Asked rather than assumed. The blueprint wants this at onboarding;
+            // until that screen exists this is where it gets asked, and DOTS
+            // renders nothing at all until it is answered.
+            <>
+              {" "}
+              Sex is needed for DOTS: the coefficients differ, and there is no sensible default. Your
+              bodyweight score stays hidden until you set it.
+            </>
+          ) : null}
+        </>
+      }
+    >
+      {editingName ? (
+        <ContentRow icon={<UserIcon />}>
+          <FieldLabel htmlFor="me-name">Name</FieldLabel>
+          <TextField
+            id="me-name"
+            value={draftName}
+            autoFocus
+            maxLength={80}
+            invalid={Boolean(nameError)}
+            onChange={(event) => setDraftName(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") void commitName();
+              if (event.key === "Escape") {
+                setEditingName(false);
+                setNameError(null);
+              }
             }}
-            className="flex items-center justify-between rounded-control border border-border px-3 py-2.5 text-left"
-          >
-            <span className="text-body">{profile.displayName || "Not set"}</span>
-            <span className="text-ui text-muted">Edit</span>
-          </button>
-        )}
-        <p className="m-0 text-ui text-muted-2">This is what your coach sees.</p>
-      </div>
+          />
+          {nameError ? <p className="m-0 text-ui text-foreground">{nameError}</p> : null}
+          <div className="flex gap-2">
+            <Button onClick={() => void commitName()} disabled={saving}>
+              Save
+            </Button>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setEditingName(false);
+                setNameError(null);
+              }}
+            >
+              Cancel
+            </Button>
+          </div>
+        </ContentRow>
+      ) : (
+        <NavRow
+          icon={<UserIcon />}
+          label="Name"
+          hint={profile.displayName || "Not set"}
+          onClick={() => {
+            setDraftName(profile.displayName);
+            setEditingName(true);
+          }}
+        />
+      )}
 
-      <Choice
+      <ChoiceRow
+        icon={<PeopleIcon />}
         label="Sex"
         value={profile.sex}
         options={SEX_OPTIONS}
@@ -180,17 +209,9 @@ export function TrainingSettings() {
         onChoose={(sex: Sex) => void apply({ sex })}
         disabled={saving}
       />
-      {needsSex(profile) ? (
-        // Asked rather than assumed. The blueprint wants this at onboarding;
-        // until that screen exists this is where it gets asked, and DOTS
-        // renders nothing at all until it is answered.
-        <p className="m-0 text-ui text-muted">
-          Needed for DOTS — the coefficients differ, and there is no sensible default. Your
-          bodyweight score stays hidden until you set it.
-        </p>
-      ) : null}
 
-      <Choice
+      <ChoiceRow
+        icon={<RulerIcon />}
         label="Units"
         value={profile.units}
         options={UNIT_OPTIONS}
@@ -198,15 +219,14 @@ export function TrainingSettings() {
         onChoose={(units: Units) => void apply({ units })}
         disabled={saving}
       />
-      <p className="m-0 text-ui text-muted-2">
-        Display only. Everything is stored in kilograms, so switching never changes a logged
-        number.
-      </p>
-    </section>
+      {children}
+    </Group>
   );
 }
 
-function Choice<T extends string>({
+/** A label with a segmented choice at the right. A pressed button is the chosen one, in words as well as fill. */
+function ChoiceRow<T extends string>({
+  icon,
   label,
   value,
   options,
@@ -214,6 +234,7 @@ function Choice<T extends string>({
   onChoose,
   disabled,
 }: {
+  icon: ReactNode;
   label: string;
   value: T | null;
   options: readonly T[];
@@ -222,9 +243,10 @@ function Choice<T extends string>({
   disabled: boolean;
 }) {
   return (
-    <div className="flex flex-col gap-1">
-      <span className="text-ui text-muted">{label}</span>
-      <div className="flex gap-2" role="group" aria-label={label}>
+    <div className="flex min-h-[52px] items-center gap-3 px-3.5 py-2">
+      <IconTile>{icon}</IconTile>
+      <span className="flex-1 text-body">{label}</span>
+      <div className="flex rounded-chip border border-border p-0.5" role="group" aria-label={label}>
         {options.map((option) => (
           <button
             key={option}
@@ -233,10 +255,9 @@ function Choice<T extends string>({
             aria-pressed={value === option}
             onClick={() => onChoose(option)}
             className={cn(
-              "h-11 flex-1 rounded-control border px-3 text-body",
-              value === option
-                ? "border-accent-line bg-accent-fill font-semibold text-on-accent"
-                : "border-border text-muted",
+              "athlete:tap h-11 min-w-[60px] rounded-chip px-3 text-ui active:brightness-90",
+              "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent-line",
+              value === option ? "bg-accent-fill font-semibold text-on-accent" : "text-muted",
             )}
           >
             {render(option)}

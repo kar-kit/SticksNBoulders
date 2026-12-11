@@ -1,137 +1,117 @@
 "use client";
 
-import { lazy, Suspense, useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { CoachLink } from "@/components/coach/coach-link";
+import { TempCoachModeChip } from "@/components/profile/temp-coach-mode-chip";
 import { TrainingSettings } from "@/components/profile/training-settings";
 import { PhotoSettings } from "@/components/profile/photo-settings";
-import { SuggestionModeNote } from "@/components/profile/suggestion-mode-note";
-import Link from "next/link";
-import { InviteCodePanel } from "@/components/coach/invite-code";
-import { NotificationSettings } from "@/components/profile/notification-settings";
-import { EmailSettings } from "@/components/profile/email-settings";
 import { ConnectionsLink } from "@/components/profile/connections-link";
-import { ExportLog } from "@/components/export/export-log";
+import { Group, NavRow } from "@/components/profile/settings-list";
+import { CallInSick } from "@/components/sick/call-in-sick";
 import { Button } from "@/components/ui/button";
+import { BellIcon, DumbbellIcon, ExitIcon, ShieldIcon, WhistleIcon } from "@/components/ui/settings-icons";
 import { signOut } from "@/lib/auth/session";
 import { useSession } from "@/lib/auth/session-context";
-import { COACH_HOME } from "@/lib/auth/destinations";
 import { canCoach } from "@/lib/auth/mode";
+import { fetchMyCoach } from "@/lib/coach/link-store";
+import { useFeedbackBadge } from "@/lib/review/feedback-context";
 import { hasUnsynced } from "@/lib/offline/client";
+import { meHashTarget } from "@/lib/ui/me-routes";
 
 /**
- * Profile & Settings.
+ * Me: who is signed in, and the doors to everything else.
  *
- * Order 35 adds TRAINING -- name, sex, units -- to what Orders 15 and 16 had
- * already put here: who is signed in, the way out, the switch into coach mode,
- * the invite code, and the coach who can see this athlete's training.
+ * The page itself is short on purpose. A large round photo that is the photo
+ * button, then Training (name, sex, units, My exercises), then one row each
+ * for Coach, Notifications, Privacy and data, and Connections (only for the
+ * accounts the server allows). The settings that used to run down this page
+ * live on those four sub-pages: /me/coach, /me/notifications, /me/privacy and
+ * /me/connections.
  *
- * Order 39 adds DATA: the training log as a CSV.
+ * Best lifts and Bodyweight are not rows here any more: they are Home's
+ * stats graph (docs in the UI build brief, 2026-12-11), and /me/stats and
+ * /bodyweight still work.
  *
- * Order 28's load-suggestion switch is per athlete and lives on the Athlete
- * View; LOAD SUGGESTIONS here tells an athlete when their coach holds them,
- * and tells a coach where the switch is.
- *
- * The blueprint's remaining rows belong elsewhere on purpose. Bodyweight is
- * Order 36. The coach-side BILLING section waits for something to bill.
+ * Old anchors keep landing somewhere right. Every email footer links to
+ * /me/email, which redirects to /me/notifications#email (app/(athlete)/me/email).
+ * An old bookmark or link to `/me#email` or `/me#best-lifts` is sent on here,
+ * on the client, by `meHashTarget`.
  */
-/** Me, Privacy (docs/consent.md). Folded away at build time with NEXT_PUBLIC_CONSENT_FLOW unset. */
-const PrivacySettings =
-  process.env.NEXT_PUBLIC_CONSENT_FLOW === "on" ? lazy(() => import("@/components/consent/privacy-settings")) : null;
-
 export function MePanel() {
   const router = useRouter();
   const { state, refresh } = useSession();
+  const feedback = useFeedbackBadge();
+
+  // Anchors that used to be sections of this page. A fragment never reaches
+  // the server, so the move has to happen here, on mount and on a later
+  // hash change. `replace`, so Back does not land on the redirecting URL.
+  useEffect(() => {
+    const move = () => {
+      const target = meHashTarget(window.location.hash);
+      if (target) router.replace(target);
+    };
+    move();
+    window.addEventListener("hashchange", move);
+    return () => window.removeEventListener("hashchange", move);
+  }, [router]);
+
+  const [coachName, setCoachName] = useState<string | null | undefined>(undefined);
+  const userId = state.status === "signed-in" ? state.user.id : null;
+  useEffect(() => {
+    if (!userId) return;
+    let cancelled = false;
+    void fetchMyCoach()
+      .then((coach) => {
+        if (!cancelled) setCoachName(coach ? coach.coachName || "Your coach" : null);
+      })
+      .catch(() => {
+        // No signal is not "no coach": leave the row neutral.
+        if (!cancelled) setCoachName(undefined);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [userId]);
+
   if (state.status !== "signed-in") return null;
+  const coaching = canCoach(state.prefs, state.coach.isCoach);
+  const athletes = state.coach.athleteIds.length;
 
   return (
     <div className="pt-8 flex flex-col gap-5 pb-6">
-      <h1 className="m-0 text-display font-semibold">Me</h1>
+      <header className="-mt-2 flex min-h-[44px] items-center justify-between gap-3">
+        <h1 className="m-0 text-display font-semibold">Me</h1>
+        <TempCoachModeChip />
+      </header>
 
-      <div className="flex flex-col gap-1">
-        <span className="text-title font-semibold">{state.user.name}</span>
-        <span className="text-body text-muted">{state.user.email}</span>
-      </div>
+      <PhotoSettings variant="hero" userId={state.user.id} name={state.user.name} email={state.user.email} />
 
-      <PhotoSettings userId={state.user.id} name={state.user.name} />
+      <TrainingSettings>
+        {/* The lifts this athlete typed into existence, which until now could
+            only be seen in the typeahead and never corrected. */}
+        <NavRow icon={<DumbbellIcon />} href="/me/exercises" label="My exercises" hint="Rename & tidy" />
+      </TrainingSettings>
 
-      <TrainingSettings />
+      <Group label="Coach">
+        <NavRow
+          icon={<WhistleIcon />}
+          href="/me/coach"
+          label={coachName === null && !coaching ? "Link a coach" : "Coach"}
+          hint={coachName ? coachName : coaching && athletes > 0 ? `${athletes} athlete${athletes === 1 ? "" : "s"}` : undefined}
+        />
+      </Group>
 
-      {/* Best lifts, sex and bodyweight: the /welcome step, kept here for anyone
-          who skipped it or predates it (docs/onboarding.md). Always shown, so
-          the card on Today has somewhere to point and a reported max somewhere
-          to be reviewed or corrected. */}
-      <Link
-        href="/me/stats"
-        id="best-lifts"
-        className="flex items-center justify-between rounded-control border border-border px-3 py-2.5"
-      >
-        <span className="text-body">Best lifts</span>
-        <span className="text-ui text-muted">Add &amp; review ›</span>
-      </Link>
+      <Group label="Settings">
+        <NavRow icon={<BellIcon />} href="/me/notifications" label="Notification settings" />
+        <NavRow icon={<ShieldIcon />} href="/me/privacy" label="Privacy and data" />
+        {/* F29. Read API tokens, for the user ids on API_TOKEN_USER_IDS only;
+            the row asks the server and stays hidden for everyone else. */}
+        <ConnectionsLink userId={state.user.id} />
+      </Group>
 
-      {/* The blueprint puts bodyweight in TRAINING as a row that opens its own
-          screen, and reaches that screen from here or from Today. It is not a
-          tab: a screen visited once a morning does not earn a permanent
-          quarter of the bottom bar. */}
-      <Link
-        href="/bodyweight"
-        className="flex items-center justify-between rounded-control border border-border px-3 py-2.5"
-      >
-        <span className="text-body">Bodyweight</span>
-        <span className="text-ui text-muted">Log &amp; trend ›</span>
-      </Link>
-
-      {/* The lifts this athlete typed into existence, which until now could
-          only be seen in the typeahead and never corrected. */}
-      <Link
-        href="/me/exercises"
-        className="flex items-center justify-between rounded-control border border-border px-3 py-2.5"
-      >
-        <span className="text-body">My exercises</span>
-        <span className="text-ui text-muted">Rename &amp; tidy ›</span>
-      </Link>
-
-      <CoachLink />
-
-      <SuggestionModeNote athleteId={state.user.id} isCoach={state.coach.isCoach} />
-
-      <InviteCodePanel />
-
-      {/* F27. Coach side only: nothing notifies an athlete yet, so offering
-          them a switch would be a switch that does nothing. */}
-      {canCoach(state.prefs, state.coach.isCoach) ? <NotificationSettings userId={state.user.id} /> : null}
-
-      {/* Email, for everyone: the footer of every email points here (#email).
-          The coach-only switches inside it follow the same rule as the push
-          block above. Switches stored server-side, docs/email-notifications.md. */}
-      <EmailSettings email={state.user.email} isCoach={canCoach(state.prefs, state.coach.isCoach)} />
-
-      <ExportLog athleteId={state.user.id} athleteName={state.user.name} audience="athlete" />
-
-      {PrivacySettings ? (
-        <Suspense fallback={null}>
-          <PrivacySettings userId={state.user.id} />
-        </Suspense>
-      ) : null}
-
-      {/* F29. Read API tokens, for the user ids on API_TOKEN_USER_IDS only;
-          the row asks the server and stays hidden for everyone else. */}
-      <ConnectionsLink userId={state.user.id} />
-
-      {/* For anyone with athletes linked, and for anyone who has chosen coach
-          -- a coach with none yet needs this to reach the invite code on the
-          roster. It used to need a link, which a new coach does not have. */}
-      {canCoach(state.prefs, state.coach.isCoach) ? (
-        <Button variant="secondary" onClick={() => router.push(COACH_HOME)}>
-          Coach mode
-          {state.coach.athleteIds.length > 0 ? (
-            <span className="ml-2 font-mono text-caption text-muted-2">
-              {state.coach.athleteIds.length}
-            </span>
-          ) : null}
-        </Button>
-      ) : null}
+      {/* F31, moved here from Home. Absent without a coach; a call-in already
+          made still shows. The consent gate on the note is inside it. */}
+      <CallInSick athleteId={state.user.id} hasCoach={feedback.hasCoach} variant="row" />
 
       <SignOutButton
         onSignOut={async () => {
@@ -178,6 +158,8 @@ export function SignOutButton({ onSignOut }: { onSignOut: () => Promise<void> })
   return (
     <Button
       variant="secondary"
+      block
+      className="gap-2"
       onClick={async () => {
         if (hasUnsynced()) {
           setWarning(true);
@@ -186,6 +168,7 @@ export function SignOutButton({ onSignOut }: { onSignOut: () => Promise<void> })
         await onSignOut();
       }}
     >
+      <ExitIcon width={18} height={18} />
       Sign out
     </Button>
   );

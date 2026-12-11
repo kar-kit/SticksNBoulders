@@ -31,9 +31,11 @@ export interface ExportLogProps {
   /** Used in the file name. Looked up from the profile when not given. */
   athleteName?: string | null;
   audience: "athlete" | "coach";
+  /** Off where the surrounding group already says "Your data" (Me, Privacy and data). */
+  labelled?: boolean;
 }
 
-export function ExportLog({ athleteId, athleteName, audience }: ExportLogProps) {
+export function ExportLog({ athleteId, athleteName, audience, labelled = true }: ExportLogProps) {
   const [state, setState] = useState<State>({ status: "idle" });
 
   async function run() {
@@ -70,7 +72,7 @@ export function ExportLog({ athleteId, athleteName, audience }: ExportLogProps) 
 
   return (
     <section aria-label="Data" className="flex flex-col items-start gap-2">
-      <h2 className="m-0 text-caption font-semibold tracking-wide text-muted-2">DATA</h2>
+      {labelled ? <h2 className="m-0 text-caption font-semibold tracking-wide text-muted-2">DATA</h2> : null}
       <p className="m-0 max-w-[340px] text-ui text-muted">
         Every set {audience === "athlete" ? "you have" : "they have"} logged, as a CSV that opens in
         Excel or Google Sheets.

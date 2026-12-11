@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
 import { mayUseConnections } from "@/lib/api/token-store";
+import { LinkIcon } from "@/components/ui/settings-icons";
+import { NavRow } from "./settings-list";
 
 /**
  * The Connections row on Me (F29), drawn only once the server has said this
@@ -25,13 +26,5 @@ export function ConnectionsLink({ userId }: { userId: string }) {
   }, [userId]);
 
   if (!allowed) return null;
-  return (
-    <Link
-      href="/me/connections"
-      className="motion-safe:animate-row-in flex items-center justify-between rounded-control border border-border px-3 py-2.5"
-    >
-      <span className="text-body">Connections</span>
-      <span className="text-ui text-muted">API tokens ›</span>
-    </Link>
-  );
+  return <NavRow icon={<LinkIcon />} href="/me/connections" label="Connections" hint="API tokens" />;
 }

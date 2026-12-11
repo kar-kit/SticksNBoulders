@@ -1,6 +1,8 @@
 "use client";
 
+import { BoltIcon } from "@/components/ui/settings-icons";
 import { useSuggestionMode } from "@/lib/coach/use-suggestion-mode";
+import { ContentRow, Group } from "./settings-list";
 
 /**
  * Order 28 on Profile & Settings.
@@ -21,18 +23,21 @@ export function SuggestionModeNote({ athleteId, isCoach }: { athleteId: string; 
   if (!held && !isCoach) return null;
 
   return (
-    <section aria-label="Load suggestions" className="flex flex-col items-start gap-1">
-      <h2 className="m-0 text-caption font-semibold tracking-wide text-muted-2">LOAD SUGGESTIONS</h2>
+    <Group label="Load suggestions">
       {held ? (
-        <p className="m-0 text-ui text-muted">
-          Your coach has load suggestions held, so the logger won’t suggest your next weight.
-        </p>
+        <ContentRow icon={<BoltIcon />}>
+          <p className="m-0 text-ui text-muted">
+            Your coach has load suggestions held, so the logger won’t suggest your next weight.
+          </p>
+        </ContentRow>
       ) : null}
       {isCoach ? (
-        <p className="m-0 text-ui text-muted">
-          Whether each of your athletes sees suggested loads is set on their page in coach mode.
-        </p>
+        <ContentRow icon={<BoltIcon />}>
+          <p className="m-0 text-ui text-muted">
+            Whether each of your athletes sees suggested loads is set on their page in coach mode.
+          </p>
+        </ContentRow>
       ) : null}
-    </section>
+    </Group>
   );
 }
