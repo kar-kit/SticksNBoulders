@@ -112,6 +112,8 @@ describe("the step", () => {
   });
 
   it("has no blocking validation: it asks for no field", async () => {
+    vi.stubEnv("NEXT_PUBLIC_CONSENT_FLOW", "on");
+    seedHealth(true);
     await chooseAthlete();
     await stepHeading();
     expect(screen.getByLabelText("Squat, kg")).not.toBeRequired();
@@ -122,7 +124,7 @@ describe("the step", () => {
   it("explains in one line why sex is asked", async () => {
     await chooseAthlete();
     await stepHeading();
-    expect(screen.getByText("Used for your DOTS score only.")).toBeVisible();
+    expect(screen.getByText("Used to work out your DOTS score. Your coach can see it.")).toBeVisible();
     expect(screen.getByText(/Reported by you, not yet proven in the app/)).toBeVisible();
   });
 });
@@ -230,6 +232,33 @@ describe("with the health consent held", () => {
   });
 });
 
+describe("with the consent flow off", () => {
+  // No consent step exists, so "you have not agreed" would be false and a
+  // bodyweight asked here would be health data collected with no stated basis.
+  it("asks no bodyweight, says it is off for now, and still asks sex and maxes", async () => {
+    await chooseAthlete();
+    await stepHeading();
+    expect(screen.queryByLabelText("Bodyweight, kg")).toBeNull();
+    expect(screen.getByText("Bodyweight is off for now. You can add it in Me.")).toBeVisible();
+    expect(screen.queryByText(/you have not agreed/)).toBeNull();
+    expect(screen.getByLabelText("Squat, kg")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Female" })).toBeVisible();
+
+    await userEvent.type(screen.getByLabelText("Squat, kg"), "220");
+    await userEvent.click(screen.getByRole("button", { name: "Save and continue" }));
+    await screen.findByRole("heading", { name: "Add a photo?" });
+    expect(maxes()).toHaveLength(1);
+    expect(weighIns()).toEqual([]);
+  });
+
+  it("asks no bodyweight even when a consent row is already granted", async () => {
+    seedHealth(true);
+    await chooseAthlete();
+    await stepHeading();
+    expect(screen.queryByLabelText("Bodyweight, kg")).toBeNull();
+  });
+});
+
 describe("without the health consent", () => {
   const OFF = "Bodyweight stays off because you have not agreed to share health data. You can change this in Me.";
 
@@ -285,6 +314,8 @@ describe("without the health consent", () => {
 
 describe("units", () => {
   it("takes pounds, converts them to kilograms to the gram, and stores kilograms", async () => {
+    vi.stubEnv("NEXT_PUBLIC_CONSENT_FLOW", "on");
+    seedHealth(true);
     await chooseAthlete();
     await stepHeading();
     await userEvent.click(screen.getByRole("button", { name: "Pounds" }));
@@ -354,8 +385,17 @@ describe("what is already stored", () => {
     expect(within(squat).getByText("self-reported")).toBeVisible();
     expect(within(squat).getByText("Reported by you, not yet proven in the app")).toBeVisible();
     expect(within(squat).queryByText("tested")).toBeNull();
-    // No way to remove it from /welcome: that is for Me.
-    expect(within(squat).queryByRole("button")).toBeNull();
+    // Remove is offered here too, so a typo does not wait until Me.
+    expect(within(squat).getByRole("button", { name: "Remove my reported Squat" })).toBeVisible();
+  });
+
+  it("removes an earlier self-reported max from /welcome and asks that lift again", async () => {
+    seedMax("old_word", "ex_squat", "tested", 220, { source: "self_reported", recorded_by: "u1" });
+    await chooseAthlete();
+    await stepHeading();
+    await userEvent.click(screen.getByRole("button", { name: "Remove my reported Squat" }));
+    expect(await screen.findByLabelText("Squat, kg")).toBeVisible();
+    expect(maxes()).toHaveLength(0);
   });
 
   it("holds when a row lands between reading and saving: the server refuses it and nothing is shadowed", async () => {

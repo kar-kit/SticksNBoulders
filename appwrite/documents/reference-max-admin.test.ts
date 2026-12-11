@@ -235,6 +235,39 @@ describe("removing a max", () => {
     const { tables } = harness();
     expect(await removeReferenceMax(tables, DB, COACH, "nope")).toEqual({ status: "gone" });
   });
+
+  /**
+   * The athlete may take back their own word and nothing else. The UI hides
+   * Remove on a coach's number, and this is the check that holds when a client
+   * calls DELETE directly.
+   */
+  it("lets the athlete remove their own self-reported row", async () => {
+    const { tables, maxes } = harness({
+      maxes: [{ ...existing(), kind: "tested", source: "self_reported", recorded_by: ATHLETE }],
+    });
+    expect(await removeReferenceMax(tables, DB, ATHLETE, "max_1")).toEqual({ status: "removed" });
+    expect(maxes).toHaveLength(0);
+  });
+
+  it("refuses the athlete a coach's row, of any kind, and leaves it alone", async () => {
+    for (const row of [
+      { ...existing(), recorded_by: COACH },
+      { ...existing(), kind: "tested", recorded_by: COACH },
+      { ...existing(), kind: "tested", recorded_by: COACH, source: undefined },
+    ]) {
+      const { tables, maxes } = harness({ maxes: [row] });
+      expect(await removeReferenceMax(tables, DB, ATHLETE, "max_1")).toEqual({ status: "not-allowed" });
+      expect(maxes).toHaveLength(1);
+    }
+  });
+
+  it("lets a linked coach remove an athlete's reported row, as before", async () => {
+    const { tables, maxes } = harness({
+      maxes: [{ ...existing(), kind: "tested", source: "self_reported", recorded_by: ATHLETE }],
+    });
+    expect(await removeReferenceMax(tables, DB, COACH, "max_1")).toEqual({ status: "removed" });
+    expect(maxes).toHaveLength(0);
+  });
 });
 
 /** v33: the athlete's own unproven word, written at onboarding. */

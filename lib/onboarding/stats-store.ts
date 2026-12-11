@@ -31,7 +31,14 @@ export interface StatsContext {
   latestWeightKg: number | null;
 }
 
-async function healthState(userId: string): Promise<HealthOpen> {
+/**
+ * With the consent flow off there is no consent step, so "you have not agreed"
+ * would be false and asking would collect health data with no stated basis
+ * (Mr. Mackey, 11 Dec 2026): say "unknown" and ask nothing. The condition is
+ * written inline, as in health-gate-client, so the bundler folds it.
+ */
+export async function healthState(userId: string): Promise<HealthOpen> {
+  if (process.env.NEXT_PUBLIC_CONSENT_FLOW !== "on") return "unknown";
   try {
     return (await healthHeldFor(userId)) ? "open" : "closed";
   } catch {

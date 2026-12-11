@@ -1,6 +1,6 @@
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { fakeFetch, resetServer, seedMax, server, table } from "@/components/onboarding/test-kit";
+import { fakeFetch, resetServer, seedHealth, seedMax, server, table } from "@/components/onboarding/test-kit";
 import { forgetCircle } from "@/lib/auth/circle";
 import { forgetUser } from "@/lib/auth/remembered-user";
 import { SessionProvider } from "@/lib/auth/session-context";
@@ -80,5 +80,30 @@ describe("Me > Best lifts", () => {
 
     expect(await screen.findByLabelText("Squat, kg")).toBeVisible();
     await waitFor(() => expect(table("reference_maxes").size).toBe(0));
+  });
+});
+
+describe("Me > Best lifts, bodyweight", () => {
+  it("with the consent flow off asks no bodyweight and says it is off for now, not that the athlete has not agreed", async () => {
+    mount();
+    await screen.findByLabelText("Squat, kg");
+    expect(screen.queryByLabelText("Bodyweight, kg")).toBeNull();
+    expect(screen.getByText("Bodyweight is off for now. You can add it in Me.")).toBeVisible();
+    expect(screen.queryByText(/you have not agreed/)).toBeNull();
+  });
+
+  it("with the flag on and the consent held asks bodyweight", async () => {
+    vi.stubEnv("NEXT_PUBLIC_CONSENT_FLOW", "on");
+    seedHealth(true);
+    mount();
+    expect(await screen.findByLabelText("Bodyweight, kg")).toBeVisible();
+  });
+
+  it("with the flag on and no consent says so and asks nothing", async () => {
+    vi.stubEnv("NEXT_PUBLIC_CONSENT_FLOW", "on");
+    mount();
+    await screen.findByLabelText("Squat, kg");
+    expect(screen.queryByLabelText("Bodyweight, kg")).toBeNull();
+    expect(screen.getByText(/you have not agreed/)).toBeVisible();
   });
 });

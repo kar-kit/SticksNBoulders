@@ -88,10 +88,13 @@ The form reads first and skips (or shows read-only) any lift that already has a
 row from anyone, and the 409 covers the race. A reported row ignores
 `effectiveFrom` and takes effect now. A replayed request writes one row.
 
-**Athlete Remove.** On Me, Best lifts, the athlete can delete their own
-reported row (a typo) and the lift is asked again. That is the existing
-`DELETE /api/reference-max`, which already let an athlete delete their own row;
-a coach's rows are not removable by the athlete.
+**Athlete Remove.** On Me, Best lifts, and on the welcome step, the athlete can
+delete their own reported row (a typo) and the lift is asked again. That is
+`DELETE /api/reference-max`, and the rule is in the code, not only the button:
+`removeReferenceMax` lets the athlete delete a row only when its `source` is
+`self_reported`. A row a coach set or tested is refused to the athlete (403)
+whoever calls it. A linked coach keeps the right to delete an athlete's
+reported row, as before.
 
 **Coach path unchanged.** A coach's write sends no `source`, so it is
 byte-identical to before and works against a project still on v32.

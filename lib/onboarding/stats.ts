@@ -44,7 +44,7 @@ export const STATS_COPY = {
   badge: "self-reported",
   badgeTitle: "Reported by the athlete, not yet proven in the app",
   sexHeading: "Sex",
-  sexReason: "Used for your DOTS score only.",
+  sexReason: "Used to work out your DOTS score. Your coach can see it.",
   bodyweightHeading: "Bodyweight",
   bodyweightOff:
     "Bodyweight stays off because you have not agreed to share health data. You can change this in Me.",

@@ -7,8 +7,8 @@ import { canCoach } from "@/lib/auth/mode";
 import { useSession } from "@/lib/auth/session-context";
 import { fetchLatestBodyweight } from "@/lib/bodyweight/store";
 import type { Exercise } from "@/lib/exercises/match";
-import { healthHeldFor } from "@/lib/legal/health-gate-client";
 import { liftSlots, showStatsCard, STATS_COPY, statsGaps } from "@/lib/onboarding/stats";
+import { healthState } from "@/lib/onboarding/stats-store";
 import { fetchProfile } from "@/lib/profile/profile-store";
 import { COMPETITION_LIFTS } from "@/lib/strength/dots";
 import { fetchReferenceMaxes } from "@/lib/strength/reference-max-store";
@@ -48,8 +48,9 @@ export function StatsCard({ userId, exercises }: { userId: string; exercises: re
           fetchReferenceMaxes(userId),
           fetchProfile(userId),
           // Unknown reads as "do not ask": better to leave bodyweight out of
-          // the card than to offer a field the gate would refuse.
-          healthHeldFor(userId).catch(() => false),
+          // the card than to offer a field the gate would refuse. With the
+          // consent flow off there is no consent step, so nothing is asked.
+          healthState(userId).then((state) => state === "open"),
         ]);
         const latest = held ? await fetchLatestBodyweight(userId).catch(() => null) : null;
         if (cancelled) return;

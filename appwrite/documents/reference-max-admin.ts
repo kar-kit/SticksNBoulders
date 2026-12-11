@@ -215,6 +215,11 @@ export type RemoveMaxResult = { status: "not-allowed" } | { status: "gone" } | {
  * The athlete a row belongs to is read from the row itself rather than taken
  * from the caller: a row id names one row, and trusting a caller's claim about
  * whose it is would let anyone delete anyone's max.
+ *
+ * The athlete may remove only their own word (`source` is `self_reported`).
+ * A number a coach set or tested is the coach's record and stays out of the
+ * athlete's reach here, not just out of the UI. A linked coach keeps the rights
+ * `mayWriteFor` gives them.
  */
 export async function removeReferenceMax(
   tables: ReferenceMaxTables,
@@ -229,6 +234,9 @@ export async function removeReferenceMax(
 
   const athleteId = typeof row.athlete_id === "string" ? row.athlete_id : "";
   if (!(await mayWriteFor(tables, databaseId, callerId, athleteId))) {
+    return { status: "not-allowed" };
+  }
+  if (callerId === athleteId && row.source !== "self_reported") {
     return { status: "not-allowed" };
   }
 

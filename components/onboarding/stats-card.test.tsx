@@ -183,6 +183,14 @@ describe("when there is nothing left to give", () => {
     expect(await screen.findByRole("region", { name: "Add your numbers" })).toBeVisible();
   });
 
+  it("with the consent flow off, never counts a missing bodyweight as something to give: complete but for that, it records done", async () => {
+    completeAll();
+    seedHealth(true);
+    mount();
+    await waitFor(() => expect(server.prefs).toHaveProperty("snb_stats_prompt", "done"));
+    expect(card()).toBeNull();
+  });
+
   it("does not record done when the library lacks a lift, because it cannot be sure", async () => {
     vi.stubEnv("NEXT_PUBLIC_CONSENT_FLOW", "on");
     seedHealth(false);

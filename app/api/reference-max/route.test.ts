@@ -73,8 +73,20 @@ describe("DELETE /api/reference-max", () => {
     expect(maxesOf(ATHLETE)).toHaveLength(1);
   });
 
-  it("lets the athlete remove their own", async () => {
+  it("refuses the athlete a number a coach set, and the row stays", async () => {
+    // `existing` carries no self-reported marker: it is not the athlete's own word.
+    expect((await remove(jwtFor(ATHLETE))).status).toBe(403);
+    expect(maxesOf(ATHLETE)).toHaveLength(1);
+  });
+
+  it("lets the athlete remove their own self-reported row", async () => {
+    appwrite.tables.reference_maxes = [{ ...existing, source: "self_reported", recorded_by: ATHLETE }];
     expect(await (await remove(jwtFor(ATHLETE))).json()).toEqual({ status: "removed" });
+    expect(maxesOf(ATHLETE)).toEqual([]);
+  });
+
+  it("lets a linked coach remove a number they set", async () => {
+    expect(await (await remove(jwtFor(COACH))).json()).toEqual({ status: "removed" });
     expect(maxesOf(ATHLETE)).toEqual([]);
   });
 });
@@ -140,6 +152,13 @@ describe("POST /api/reference-max, self-reported (v33)", () => {
       expect(response.status).toBe(400);
     }
     expect(maxesOf(ATHLETE)).toHaveLength(1);
+  });
+
+  it("lets a linked coach delete the athlete's reported row", async () => {
+    await POST(routeRequest("/api/reference-max", { jwt: jwtFor(ATHLETE), body: report }));
+    const rowId = maxesOf(ATHLETE).find((r) => r.exercise_id === "bench")!.$id;
+    expect((await DELETE(routeRequest(`/api/reference-max?id=${rowId}`, { method: "DELETE", jwt: jwtFor(COACH) }))).status).toBe(200);
+    expect(maxesOf(ATHLETE).find((r) => r.exercise_id === "bench")).toBeUndefined();
   });
 
   it("lets the athlete delete their own reported row to fix a typo, and the lift is open again", async () => {

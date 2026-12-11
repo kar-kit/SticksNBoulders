@@ -107,9 +107,12 @@ redirect cannot fire halfway through it.
 ## Best lifts, sex and bodyweight (11 Dec 2026)
 
 Joey, 11 Dec 2026: ask a new athlete for their highest-ever 1RM on squat, bench
-and deadlift, their sex and their bodyweight, so a DOTS score and a starting
-picture exist from day one. Everything optional and skippable; the maxes are
-the athlete's word and are **never treated as proven**.
+and deadlift, their sex and their bodyweight, so a starting picture exists.
+Everything optional and skippable; the maxes are the athlete's word and are
+**never treated as proven**. That also means **no DOTS at onboarding**: a
+self-reported max is excluded from DOTS (`docs/dots.md`), so a DOTS score
+appears only once the lifts are proven or estimated from logged work. Sex is
+asked early so it is there when that happens.
 
 **Where.** A step in `/welcome` after the coach-or-athlete save and before the
 photo step, athlete side only (`components/onboarding/stats-form.tsx`, variant
@@ -124,15 +127,20 @@ now" and moves on; it never blocks.
 | Field | Asked when | Writes |
 | --- | --- | --- |
 | Squat, bench, deadlift max | the lift has **no `reference_maxes` row at all** (any kind, any date, anyone). A lift with a row is shown read-only, beside its marker if it is the athlete's own word | one `tested` row per lift with `source: "self_reported"`, through `POST /api/reference-max` |
-| Sex (male, female) | the profile has none. One line: "Used for your DOTS score only." | `profiles.sex`, through `saveProfile` |
-| Bodyweight | health consent is **granted** (or the consent flow is off) | one weigh-in through the existing `logBodyweight`, kg, 20 to 400 |
+| Sex (male, female) | the profile has none. One line: "Used to work out your DOTS score. Your coach can see it." | `profiles.sex`, through `saveProfile` |
+| Bodyweight | the consent flow is **on** and health consent is **granted** | one weigh-in through the existing `logBodyweight`, kg, 20 to 400 |
 
-Maxes and sex are not health-gated (`docs/health-consent-gate.md`). Without
-health consent the bodyweight field is replaced by "Bodyweight stays off because
-you have not agreed to share health data. You can change this in Me." and sex
-and maxes are still asked. A consent that cannot be read shows "Bodyweight is
-off for now", never a field the gate would refuse. Nothing here writes a weigh-in
-without consent: the write path refuses it independently.
+Maxes and sex are not health-gated (`docs/health-consent-gate.md`). With the
+consent flow on and health consent not granted, the bodyweight field is replaced
+by "Bodyweight stays off because you have not agreed to share health data. You
+can change this in Me." and sex and maxes are still asked. With the consent flow
+**off** (`NEXT_PUBLIC_CONSENT_FLOW` not "on") there is no consent step, so
+nothing asks bodyweight and the line is "Bodyweight is off for now. You can add
+it in Me." ("you have not agreed" would be false there); the same rule applies
+to the card on Today and to Me, Best lifts (`healthState` in
+`lib/onboarding/stats-store.ts`). A consent that cannot be read shows the same
+"off for now" line, never a field the gate would refuse. Nothing here writes a
+weigh-in without consent: the write path refuses it independently.
 
 **Units and cap.** The kg/lb toggle and parsing are `lib/units.ts`
 (`loadFromInput`, `checkWeight`); a typed value is converted to kg before it is

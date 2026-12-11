@@ -254,7 +254,7 @@ describe("the words", () => {
   });
 
   it("explain why sex is asked in one line", () => {
-    expect(STATS_COPY.sexReason).toBe("Used for your DOTS score only.");
+    expect(STATS_COPY.sexReason).toBe("Used to work out your DOTS score. Your coach can see it.");
   });
 
   it("have no em dash, and no word the repo's voice rules forbid", () => {

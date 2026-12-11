@@ -61,13 +61,17 @@ The coach's own session cannot read it: not in a list, not by id, not the file. 
 ### Onboarding respects the gate (11 Dec 2026)
 
 The best-lifts step in `/welcome` (docs/onboarding.md) asks for a bodyweight only
-when `healthHeldFor(userId)` is true (consent granted, or the consent flow off).
-Otherwise it omits the field with "Bodyweight stays off because you have not
+when `NEXT_PUBLIC_CONSENT_FLOW` is "on" **and** `healthHeldFor(userId)` is true
+(`healthState` in `lib/onboarding/stats-store.ts`). With the flag on and consent
+not granted it omits the field with "Bodyweight stays off because you have not
 agreed to share health data. You can change this in Me." and still asks sex and
-maxes. It writes through the existing `logBodyweight`, which refuses without
-consent on its own, so the step cannot write a weigh-in the gate would hold. An
-unreadable consent is treated as closed. The card on Today applies the same
-test, so it never asks for a bodyweight that could not be saved.
+maxes. With the flag off there is no consent step, so "you have not agreed" would
+be false: it asks nothing and says "Bodyweight is off for now. You can add it in
+Me." (Mr. Mackey, 11 Dec 2026). It writes through the existing `logBodyweight`,
+which refuses without consent on its own, so the step cannot write a weigh-in the
+gate would hold. An unreadable consent shows the same "off for now" line. The card
+on Today and Me, Best lifts apply the same test, so none asks for a bodyweight that
+could not be saved or has no stated basis.
 
 ### What the athlete sees
 

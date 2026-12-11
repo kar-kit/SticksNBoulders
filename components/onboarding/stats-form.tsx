@@ -191,7 +191,7 @@ function Ready({
                 key={slot.lift}
                 slot={slot}
                 unit={unit}
-                onRemoved={variant === "me" ? onChanged : undefined}
+                onRemoved={onChanged}
               />
             ) : (
               <LiftField
