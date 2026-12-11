@@ -35,7 +35,7 @@ Privacy: the form promises the address is used only to reply about access. A pri
 | `/contact` | `app/contact/page.tsx` | Email, reasons to write, sign-up |
 | `/terms`, `/privacy` | `app/terms`, `app/privacy` | DRAFT. Open facts render as `[To confirm: ...]` marks and a banner |
 
-Shared: `page-shell.tsx` (header, footer, phone sticky CTA), `blocks.tsx`, `legal.tsx`, `lib/marketing/{config,faq,nav,seo}.ts`. Photos live in `public/marketing/photos/` (cropped from Joey's Summer Slam shots; the coach photo is a phone snap, replace it). `public/marketing/og.jpg` is the share image.
+Shared: `page-shell.tsx` (header, footer, phone sticky CTA), `blocks.tsx`, `legal.tsx`, `lib/marketing/{config,faq,nav,seo}.ts`. Photos live in `public/marketing/photos/` (cropped from Joey's Summer Slam shots; the coach photo is a phone snap, replace it). `public/marketing/og.jpg` is the share image (1200x630 JPEG: the dark text panel on the left, a photo on the right in a 579x630 slot after a 5px tan strip). `OG_IMAGE` in `lib/marketing/seo.ts` carries a `?v=` query so social platforms, which cache by URL, refetch it: bump the number whenever the picture changes, then re-scrape on LinkedIn (Post Inspector) and Facebook (Sharing Debugger) if a stale preview matters. v2 (December 2026, Joey's pick) swapped the squat photo for a tight crop of `good-lift.webp` (source crop x175 y140 740x805: raised hands, face and belt; the crew member bottom-left is out, the right-hand person is back-on and cut off at the belt). Standing rule from Joey: no squat photo in any share or SEO role without his say-so; `seo.test.ts` enforces it. The same path is the only image in page metadata; the Organization JSON-LD carries only the icon logo.
 
 ### Before the legal pages go live
 
