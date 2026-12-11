@@ -22,7 +22,7 @@ workspace); this file is what the repo does about it.
 | 4b route producers and weekly | Signup and program routes, the weekly summary generator | merged (#175) |
 | 4c `email-content-port` | The real content port for every kind, and the go-live fixes from the Tweek and Mackey reviews (idempotency, authorship, alerts, B2 for coach text, live rails) | merged (#176) |
 | 5 consent copy | The health agreement's wording for clip and reply emails, the privacy page, `HEALTH_CONSENT_VERSION` 2026-12-12 | merged (#177) |
-| 6 `email-daily-budget` | The daily send budget, the 5-a-second pace, priority for every kind over the weekly summary, and these doc corrections | this one |
+| 6 `email-daily-budget` | The daily send budget, the 5-a-second pace, priority for every kind over the weekly summary, and these doc corrections | merged (#179) |
 
 ## Schema v34 (applied live)
 
@@ -128,15 +128,17 @@ Unsubscribe button works. The token is signed, binds one user and one target
 This is the **one** per-recipient link in the notification emails. The rule in
 `docs/early-access.md` ("never a per-recipient link") holds for the two
 early-access emails and is relaxed here for the unsubscribe address only (design
-G5). **Not yet sending:** nothing mints a token until PR 3's flusher builds an
-email, and nothing sends until `EMAIL_NOTIFICATIONS_LIVE` is turned on.
+G5). The flusher's content port mints the token for each email it builds, and nothing
+sends until `EMAIL_NOTIFICATIONS_LIVE` is turned on (see "Going live").
 
 **The thank-you disclosure.** `athlete-welcome` carries one paragraph saying which
 emails come (program changes and comments if linked to a coach, the Sunday
 summary, clip-thread replies) and how to switch them off. It names no kind that
 goes only to a coach. It has no switch of its own, but it carries the one-click
 header like every other email, with target `all` (the master switch), so the
-privacy page's "Every email has an unsubscribe link" is true of it too.
+privacy page's "Every notification email carries an unsubscribe button in your mail app (one click)
+and a link to manage email notifications in the app" is true of it too. (The page excludes password
+resets and other account emails, which the flusher does not send.)
 
 ## The flusher (PR 3)
 
@@ -264,7 +266,8 @@ outdated.
 
 **What goes on the wire.** From `Sticks N Boulders <messages@sticksnboulders.co.uk>`,
 Reply-To `CONTACT_EMAIL` (never a coach's or an athlete's address), the one-click
-headers on every email (the thank-you included, its target is `all`), no tracking. The address is resolved at
+headers on every email (the thank-you included, its target is `all`), no tracking
+[Fact: Joey, relayed by Manager 4, 2026-12-11: open and click tracking is off on the Resend account]. The address is resolved at
 send time by the content port, validated, never stored and never logged.
 
 **One flusher instance (runbook).** Exactly one flusher may run at a time. The
@@ -572,7 +575,9 @@ and once the athlete's sessions are erased the flusher finds it gone and skips i
   [Unverified] which plan this account is on and what retention it shows in the console.
 - **The recipient's mailbox.** A coach's or an athlete's mail provider holds its own copy. Only
   that person can delete it; the privacy page says so ("We cannot take an email back").
-- **Backups.** The same page says Resend's backups persist 7 days after deletion.
+- **Backups.** The privacy page does not state a figure for Resend's backups, and this runbook has
+  none. [Unverified] how long Resend keeps backups after a deletion; ask Resend support when you make
+  an erasure request.
 
 **How to ask Resend to delete a sent email early.** [Fact: resend.com/security/gdpr, read
 2026-12-11] There is no API endpoint and no dashboard setting to delete an individual sent
@@ -616,7 +621,7 @@ Resend's stored `List-Unsubscribe` header, so it goes with the Resend copy.
 
 Nothing here has been run. Each step is Joey's call.
 
-1. **Merge** PRs #171 and this one, deploy, and check `/unsubscribe` answers 503
+1. **Deploy** (every PR in the table at the top is merged to `dev`), and check `/unsubscribe` answers 503
    (no signing key yet) and the Email section saves.
 2. **Set the unsubscribe keys** on Vercel (the app signs nothing, but the page
    verifies) and in `/etc/snb/email.env`: `EMAIL_UNSUBSCRIBE_KEYS=1:<a random
@@ -664,8 +669,8 @@ repo:
 - **Address verification.** A recipient's address is not verified at signup, so a mistyped
   one would receive what its account's emails carry (Mackey F4). Needs Joey's recorded
   acceptance for a named alpha cohort, or verification before open signup.
-- **Resend facts and the coach paperwork:** processing region, the transfer route, Resend's
-  log retention on this plan, Coach Agreement Schedule 1.
+- **Resend's sending region and the coach paperwork:** the sending region chosen for
+  `messages@sticksnboulders.co.uk` (still the page's one `<Gap>`), and Coach Agreement Schedule 1.
 - **Installing the weekly timer.** The unit files are written and the DST edges tested
   (the last section).
 
@@ -674,26 +679,36 @@ repo:
 The Privacy Policy was already updated in PR #169 (version 2026-12-12) and now
 covers all four points the brief named. [Fact: `app/privacy/page.tsx`, section
 "Emails we send you" and the Resend entry under "Who handles it for us"]. Nothing
-in this PR edits `app/privacy/page.tsx` or `lib/legal/versions.ts`. What it says,
+in the email build edits `app/privacy/page.tsx` or `lib/legal/versions.ts`. What it says,
 and what is left open:
 
 - **Resend as a processor.** Covered: each email's address, name, subject and full
-  text go to Resend. **Open**, still a `<Gap>` on the page: where Resend processes
-  the data, the route that protects it when it leaves the UK, and how long Resend
-  keeps its record. [SME to confirm] Resend's DPA and transfer mechanism.
+  text go to Resend. [Fact: `app/privacy/page.tsx`, the Resend entry under "Who handles
+  it for us", read 2026-12-11] The page now says: Resend states it keeps content and logs
+  for 30 days; it stores its account data in the United States whatever sending region is
+  chosen; it states it participates in the EU-US Data Privacy Framework including the UK
+  Extension, and that its DPA incorporates standard contractual clauses with the UK
+  Addendum (the page says we have not checked those statements); we cannot recall a sent
+  email; Resend deletes specific sent emails early only to help answer an erasure request.
+  [Fact: Joey, relayed by Manager 4, 2026-12-11] Open and click tracking is off on the
+  Resend account. **Open**, the page's one remaining `<Gap>`: which sending region was
+  chosen for `messages@sticksnboulders.co.uk`. [SME to confirm] the transfer mechanism
+  (the page says it is unchecked).
 - **Comment text in emails.** Covered, with the 280-character, three-comment limit,
   the athlete-reply consent rule, "checked again at the moment of sending" and
   "we cannot take an email back". The flusher implements exactly that.
-- **The unsubscribe link and settings.** Covered: "Every email has an unsubscribe
-  link", Me then Email, switches re-checked at send time. **Settled in PR 4:** the
+- **The unsubscribe link and settings.** Covered: "Every notification email carries an
+  unsubscribe button in your mail app (one click) and a link to manage email notifications
+  in the app" (password resets and other account emails always send, and are not
+  notification emails), Me then Email, switches re-checked at send time. **Settled in PR 4:** the
   thank-you carries the footer's "Manage email notifications" link, the
   disclosure line and a one-click unsubscribe header whose target is `all`
   (`UNSUBSCRIBE_TARGET["athlete-welcome"]`), so the sentence is true without
   changing the page.
 - **The weekly summary.** Covered: on by default, Sunday evening, none for a week
   with no finished session.
-- **The 90-day outbox prune.** Covered by the page's retention line; this PR ships
-  the prune it describes.
+- **The 90-day outbox prune.** Covered by the page's retention line; the flusher
+  ships the prune it describes (live runs only).
 - **Decided by Mackey (email-wiring review F1, Blocker) and done in branch
   `consent-copy-email`:** the health agreement's own wording (`HEALTH_COPY`,
   `PRIVACY_COPY.healthHint`) now says that clip and reply notifications carry the data
@@ -832,7 +847,7 @@ Install steps, **not run, Joey's go required**: copy both files to
 `EMAIL_OUTBOX_PRODUCERS` is on, then `systemctl enable --now
 snb-email-weekly.timer`.
 
-### What the content port consumes from this PR
+### What the content port consumes from the producers PR (#175)
 
 | Export | File | Use |
 | :-- | :-- | :-- |
