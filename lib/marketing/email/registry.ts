@@ -1,11 +1,13 @@
 import type { AnyEmailTemplate } from "./kit";
 import { athleteWelcomeTemplate } from "./templates/athlete-welcome";
 import { autoReplyTemplate } from "./templates/auto-reply";
+import { clipsReadyTemplate } from "./templates/clips-ready";
 import { coachAthleteJoinedTemplate } from "./templates/coach-athlete-joined";
 import { kitGalleryTemplate } from "./templates/kit-gallery";
 import { notificationTemplate } from "./templates/notification";
 import { programUpdatedTemplate } from "./templates/program-updated";
 import { weeklySummaryTemplate } from "./templates/weekly-summary";
+import { workoutCompletedTemplate } from "./templates/workout-completed";
 
 /**
  * Every email template, in one list. The dashboard preview, the offline render
@@ -21,11 +23,13 @@ import { weeklySummaryTemplate } from "./templates/weekly-summary";
 export const EMAIL_TEMPLATES: readonly AnyEmailTemplate[] = [
   athleteWelcomeTemplate,
   autoReplyTemplate,
+  clipsReadyTemplate,
   coachAthleteJoinedTemplate,
   kitGalleryTemplate,
   notificationTemplate,
   programUpdatedTemplate,
   weeklySummaryTemplate,
+  workoutCompletedTemplate,
 ];
 
 export function findTemplate(id: string): AnyEmailTemplate | undefined {
