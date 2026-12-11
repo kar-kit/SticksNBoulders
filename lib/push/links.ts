@@ -46,7 +46,7 @@ export function coachThreadPath(_athleteId: string, setId: string): string {
 }
 
 /** Where the "send a test" notification goes: back to the settings it came from. */
-export const PUSH_SETTINGS_PATH = "/me";
+export const PUSH_SETTINGS_PATH = "/me/notifications";
 
 /**
  * Whether a payload's path is one the worker will open. Same-origin and

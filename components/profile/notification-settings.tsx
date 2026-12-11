@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { BellIcon, FeedbackIcon } from "@/components/ui/settings-icons";
+import { ContentRow, Group, SwitchRow } from "./settings-list";
 import { DEFAULT_PUSH_PREFS, type PushPrefs } from "@/appwrite/documents/push";
 import type { PushAvailability } from "@/lib/push/availability";
 import {
@@ -126,10 +128,7 @@ export function NotificationSettings({ userId }: { userId: string }) {
   };
 
   return (
-    <section className="flex flex-col gap-3" aria-labelledby="notifications-heading">
-      <h2 id="notifications-heading" className="m-0 text-ui font-semibold text-muted">
-        Notifications
-      </h2>
+    <Group label="Push notifications" id="push">
       <Body
         availability={availability}
         device={device}
@@ -141,11 +140,11 @@ export function NotificationSettings({ userId }: { userId: string }) {
         onTest={test}
       />
       {note ? (
-        <p role="status" className="m-0 text-ui text-muted">
+        <p role="status" className="m-0 px-3.5 py-3 text-ui text-muted">
           {note}
         </p>
       ) : null}
-    </section>
+    </Group>
   );
 }
 
@@ -170,10 +169,14 @@ function Body({
 }) {
   switch (availability.kind) {
     case "unconfigured":
-      return <p className="m-0 text-body text-muted">Notifications aren’t set up for this app yet.</p>;
+      return (
+        <ContentRow icon={<BellIcon />}>
+          <p className="m-0 text-body text-muted">Notifications aren’t set up for this app yet.</p>
+        </ContentRow>
+      );
     case "ios-install":
       return (
-        <div className="flex flex-col gap-2 rounded-card border border-border bg-surface p-4">
+        <ContentRow icon={<BellIcon />}>
           <p className="m-0 text-body">On iPhone, notifications only work from the Home Screen app.</p>
           <ol className="m-0 flex flex-col gap-1 pl-5 text-body text-muted">
             <li>Tap the Share button in Safari.</li>
@@ -181,21 +184,25 @@ function Body({
             <li>Open Sticks N Boulders from the new icon and come back here.</li>
           </ol>
           <p className="m-0 text-ui text-muted-2">Needs iOS 16.4 or later.</p>
-        </div>
+        </ContentRow>
       );
     case "unsupported":
       return (
-        <p className="m-0 text-body text-muted">
-          {availability.ios
-            ? "This iPhone can’t receive notifications from web apps. Update to iOS 16.4 or later."
-            : "This browser can’t receive notifications. Chrome, Edge, Firefox and Safari can."}
-        </p>
+        <ContentRow icon={<BellIcon />}>
+          <p className="m-0 text-body text-muted">
+            {availability.ios
+              ? "This iPhone can’t receive notifications from web apps. Update to iOS 16.4 or later."
+              : "This browser can’t receive notifications. Chrome, Edge, Firefox and Safari can."}
+          </p>
+        </ContentRow>
       );
     case "denied":
       return (
-        <p className="m-0 text-body text-muted">
-          Notifications are blocked for this site. Allow them in your browser or phone settings, then come back.
-        </p>
+        <ContentRow icon={<BellIcon />}>
+          <p className="m-0 text-body text-muted">
+            Notifications are blocked for this site. Allow them in your browser or phone settings, then come back.
+          </p>
+        </ContentRow>
       );
     case "ready":
       break;
@@ -203,7 +210,7 @@ function Body({
 
   if (device === "checking") {
     return (
-      <p className="m-0 text-body text-muted" aria-busy>
+      <p className="m-0 px-3.5 py-3 text-body text-muted" aria-busy>
         Checking this device…
       </p>
     );
@@ -211,44 +218,37 @@ function Body({
 
   if (device === "off") {
     return (
-      <div className="flex flex-col gap-2">
+      <ContentRow icon={<BellIcon />}>
         <p className="m-0 text-body text-muted">Get a notification when an athlete uploads a clip or replies to you.</p>
         <Button onClick={onOn} disabled={busy}>
           Turn on notifications
         </Button>
-      </div>
+      </ContentRow>
     );
   }
 
   return (
-    <div className="flex flex-col gap-2">
+    <>
       {TYPES.map((type) => (
-        <label
+        <SwitchRow
           key={type.key}
-          className="flex items-center justify-between gap-3 rounded-control border border-border px-3 py-2.5"
-        >
-          <span className="flex flex-col">
-            <span className="text-body">{type.label}</span>
-            <span className="text-ui text-muted-2">{type.hint}</span>
-          </span>
-          <input
-            type="checkbox"
-            role="switch"
-            aria-checked={prefs[type.key]}
-            checked={prefs[type.key]}
-            onChange={() => onToggle(type.key)}
-            className="h-5 w-5 shrink-0 accent-accent-fill"
-          />
-        </label>
+          icon={<FeedbackIcon />}
+          label={type.label}
+          hint={type.hint}
+          checked={prefs[type.key]}
+          onChange={() => onToggle(type.key)}
+        />
       ))}
-      <div className="flex gap-2">
-        <Button variant="secondary" block onClick={onTest} disabled={busy}>
-          Send a test
-        </Button>
-        <Button variant="ghost" block onClick={onOff} disabled={busy}>
-          Turn off on this device
-        </Button>
-      </div>
-    </div>
+      <ContentRow>
+        <div className="flex gap-2">
+          <Button variant="secondary" block onClick={onTest} disabled={busy}>
+            Send a test
+          </Button>
+          <Button variant="ghost" block onClick={onOff} disabled={busy}>
+            Turn off on this device
+          </Button>
+        </div>
+      </ContentRow>
+    </>
   );
 }

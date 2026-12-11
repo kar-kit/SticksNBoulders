@@ -38,7 +38,7 @@ type State =
   | { status: "unlinking"; coach: MyCoach }
   | { status: "refused"; message: string };
 
-export function CoachLink() {
+export function CoachLink({ labelled = true }: { labelled?: boolean } = {}) {
   const { state: session, refresh } = useSession();
   const [state, setState] = useState<State>({ status: "loading" });
   const [code, setCode] = useState("");
@@ -157,7 +157,7 @@ export function CoachLink() {
 
   return (
     <section aria-label="Coach" className="flex flex-col items-start gap-2">
-      <h2 className="m-0 text-caption font-semibold tracking-wide text-muted-2">COACH</h2>
+      {labelled ? <h2 className="m-0 text-caption font-semibold tracking-wide text-muted-2">COACH</h2> : null}
 
       {state.status === "linked" ? (
         <>

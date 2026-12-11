@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { readEmailPrefsClient, saveEmailPrefsClient } from "@/lib/email/prefs-client";
+import { Group, SwitchRow } from "./settings-list";
+import { MailIcon } from "@/components/ui/settings-icons";
 import { defaultEmailPrefs, visibleGroups, type EmailPrefs, type PrefKind } from "@/lib/email/prefs";
 
 /**
@@ -76,32 +78,38 @@ export function EmailSettings({ email, isCoach }: { email: string; isCoach: bool
   };
 
   return (
-    <section id="email" className="flex flex-col gap-3 scroll-mt-4" aria-labelledby="email-heading">
-      <h2 id="email-heading" className="m-0 text-ui font-semibold text-muted">
-        Email
-      </h2>
-      <p className="m-0 text-body text-muted">
-        Choose which emails Sticks N Boulders sends to {email}. Password resets and account messages always send.
-      </p>
-
+    // Group renders the <section id="email">: the footer link of every email
+    // lands here (/me/email redirects to /me/notifications#email), and the
+    // notifications screen scrolls this element into view.
+    <Group
+      id="email"
+      label="Email"
+      note={
+        <>
+          Choose which emails Sticks N Boulders sends to {email}. Password resets and account messages always
+          send.
+        </>
+      }
+    >
       {load === "loading" ? (
-        <p className="m-0 text-body text-muted" aria-busy>
+        <p className="m-0 px-3.5 py-3 text-body text-muted" aria-busy>
           Loading your email settings…
         </p>
       ) : load === "failed" ? (
-        <p role="alert" className="m-0 text-body text-muted">
+        <p role="alert" className="m-0 px-3.5 py-3 text-body text-muted">
           Couldn’t load your email settings. Reload the page to try again.
         </p>
       ) : (
-        <div className="flex flex-col gap-2">
-          <Switch
+        <>
+          <SwitchRow
+            icon={<MailIcon />}
             label="Email notifications"
             hint={prefs.on ? "Turn this off to stop every email below." : "Off. Nothing below is sent to you."}
             checked={prefs.on}
             onChange={toggleMaster}
           />
           {visibleGroups(isCoach).map((group) => (
-            <Switch
+            <SwitchRow
               key={group.kind}
               label={group.label}
               hint={group.hint}
@@ -110,48 +118,13 @@ export function EmailSettings({ email, isCoach }: { email: string; isCoach: bool
               onChange={() => toggleKind(group.kind)}
             />
           ))}
-        </div>
+        </>
       )}
-
       {note ? (
-        <p role="status" className="m-0 text-ui text-muted">
+        <p role="status" className="m-0 px-3.5 py-3 text-ui text-muted">
           {note}
         </p>
       ) : null}
-    </section>
-  );
-}
-
-function Switch({
-  label,
-  hint,
-  checked,
-  disabled,
-  onChange,
-}: {
-  label: string;
-  hint: string;
-  checked: boolean;
-  disabled?: boolean;
-  onChange: () => void;
-}) {
-  return (
-    <label
-      className={`flex items-center justify-between gap-3 rounded-control border border-border px-3 py-2.5 ${disabled ? "opacity-60" : ""}`}
-    >
-      <span className="flex flex-col">
-        <span className="text-body">{label}</span>
-        <span className="text-ui text-muted-2">{hint}</span>
-      </span>
-      <input
-        type="checkbox"
-        role="switch"
-        aria-checked={checked}
-        checked={checked}
-        disabled={disabled}
-        onChange={onChange}
-        className="h-5 w-5 shrink-0 accent-accent-fill"
-      />
-    </label>
+    </Group>
   );
 }

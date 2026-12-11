@@ -14,6 +14,9 @@ import {
 import { HEALTH_DELETE_COPY, HEALTH_SWITCH_COPY } from "@/lib/legal/health-gate-copy";
 import { replayParkedHealth } from "@/appwrite/documents/browser-writer";
 import { CURRENT_VERSIONS } from "@/lib/legal/versions";
+import { Button } from "@/components/ui/button";
+import { CheckCircleIcon, DocIcon, HeartIcon } from "@/components/ui/settings-icons";
+import { ContentRow, Group, SwitchRow, ValueRow } from "@/components/profile/settings-list";
 import { PRIVACY_COPY, consentDate } from "./copy";
 
 /**
@@ -103,103 +106,115 @@ export default function PrivacySettings({ userId }: { userId: string }) {
   const adult = state && holds(state, "age18") ? "Confirmed" : "Not confirmed";
 
   return (
-    <section className="flex flex-col gap-3" aria-labelledby={headingId}>
-      <h2 id={headingId} className="m-0 text-ui font-semibold text-muted">
-        {PRIVACY_COPY.heading}
-      </h2>
-
-      {!state ? (
-        <p className="m-0 text-ui text-muted" role={failedToLoad ? "status" : undefined} aria-busy={!failedToLoad}>
-          {failedToLoad ? PRIVACY_COPY.unavailable : " "}
-        </p>
-      ) : (
-        <>
-          <dl className="m-0 flex flex-col gap-1 rounded-control border border-border px-3 py-2.5">
-            <div className="flex items-center justify-between gap-3">
-              <dt className="text-body">
-                <Link href="/terms" className="underline underline-offset-2">
-                  Terms
-                </Link>{" "}
-                and{" "}
-                <Link href="/privacy" className="underline underline-offset-2">
-                  Privacy Policy
-                </Link>
-              </dt>
-              <dd className="m-0 text-ui text-muted">{documents}</dd>
-            </div>
-            <div className="flex items-center justify-between gap-3">
-              <dt className="text-body">{PRIVACY_COPY.age}</dt>
-              <dd className="m-0 text-ui text-muted">{adult}</dd>
-            </div>
-          </dl>
-
-          <label className="flex min-h-14 items-center justify-between gap-3 rounded-control border border-border px-3 py-2.5">
-            <span className="flex flex-col">
-              <span className="text-body">{PRIVACY_COPY.health}</span>
-              <span className="text-ui text-muted-2">{PRIVACY_COPY.healthHint}</span>
-            </span>
-            <input
-              type="checkbox"
-              role="switch"
-              aria-checked={on}
-              checked={on}
-              disabled={busy}
-              onChange={() => void toggle()}
-              className="h-6 w-6 shrink-0 accent-accent-fill"
+    <div className="flex flex-col gap-5">
+      <Group label={PRIVACY_COPY.heading}>
+        {!state ? (
+          <p
+            className="m-0 px-3.5 py-3 text-ui text-muted"
+            role={failedToLoad ? "status" : undefined}
+            aria-busy={!failedToLoad}
+          >
+            {failedToLoad ? PRIVACY_COPY.unavailable : " "}
+          </p>
+        ) : (
+          <>
+            <ValueRow
+              icon={<DocIcon />}
+              label={
+                <>
+                  <Link href="/terms" className="underline underline-offset-2">
+                    Terms
+                  </Link>{" "}
+                  and{" "}
+                  <Link href="/privacy" className="underline underline-offset-2">
+                    Privacy Policy
+                  </Link>
+                </>
+              }
+              value={documents}
             />
-          </label>
-          {status === "outdated" ? <p className="m-0 text-ui text-muted">{PRIVACY_COPY.outdated}</p> : null}
+            <ValueRow icon={<CheckCircleIcon />} label={PRIVACY_COPY.age} value={adult} />
+          </>
+        )}
+      </Group>
+
+      {state ? (
+        <Group label="Your consent">
+          {/* One tap each way, no confirm sheet: withdrawing is as easy as
+              agreeing (Art. 7(3)). The state is said in words as well as drawn. */}
+          <SwitchRow
+            icon={<HeartIcon />}
+            label={PRIVACY_COPY.health}
+            hint={PRIVACY_COPY.healthHint}
+            checked={on}
+            disabled={busy}
+            onChange={() => void toggle()}
+            status={on ? "On" : "Off"}
+          />
+          {status === "outdated" ? (
+            <ContentRow>
+              <p className="m-0 text-ui text-muted">{PRIVACY_COPY.outdated}</p>
+            </ContentRow>
+          ) : null}
           {!on && status !== "outdated" ? (
-            <p className="m-0 text-ui text-muted">{status === "withdrawn" ? HEALTH_SWITCH_COPY.offEffect : HEALTH_SWITCH_COPY.offEffectNever}</p>
+            <ContentRow>
+              <p className="m-0 text-ui text-muted">
+                {status === "withdrawn" ? HEALTH_SWITCH_COPY.offEffect : HEALTH_SWITCH_COPY.offEffectNever}
+              </p>
+            </ContentRow>
           ) : null}
           {!on ? (
             confirmingDelete ? (
-              <div role="alertdialog" aria-labelledby={`${headingId}-delete`} className="flex flex-col gap-2 rounded-control border border-border px-3 py-2.5">
-                <p id={`${headingId}-delete`} className="m-0 text-body font-semibold">
-                  {HEALTH_DELETE_COPY.confirmTitle}
-                </p>
-                <p className="m-0 text-ui text-muted">{HEALTH_DELETE_COPY.confirmBody}</p>
-                <div className="flex gap-2">
-                  <button type="button" disabled={busy} onClick={() => void deleteHeld()} className="min-h-11 flex-1 rounded-control border border-border px-3 text-body">
-                    {HEALTH_DELETE_COPY.confirm}
-                  </button>
-                  <button type="button" disabled={busy} onClick={() => setConfirmingDelete(false)} className="min-h-11 flex-1 rounded-control border border-border px-3 text-body">
-                    {HEALTH_DELETE_COPY.cancel}
-                  </button>
+              <ContentRow>
+                <div role="alertdialog" aria-labelledby={`${headingId}-delete`} className="flex flex-col gap-2">
+                  <p id={`${headingId}-delete`} className="m-0 text-body font-semibold">
+                    {HEALTH_DELETE_COPY.confirmTitle}
+                  </p>
+                  <p className="m-0 text-ui text-muted">{HEALTH_DELETE_COPY.confirmBody}</p>
+                  <div className="flex gap-2">
+                    <Button variant="danger" block disabled={busy} onClick={() => void deleteHeld()}>
+                      {HEALTH_DELETE_COPY.confirm}
+                    </Button>
+                    <Button variant="secondary" block disabled={busy} onClick={() => setConfirmingDelete(false)}>
+                      {HEALTH_DELETE_COPY.cancel}
+                    </Button>
+                  </div>
                 </div>
-              </div>
+              </ContentRow>
             ) : (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => {
-                  setDeleteResult(null);
-                  setConfirmingDelete(true);
-                }}
-                className="min-h-11 self-start rounded-control border border-border px-3 text-body"
-              >
-                {HEALTH_DELETE_COPY.button}
-              </button>
+              <ContentRow>
+                <Button
+                  variant="secondary"
+                  disabled={busy}
+                  className="self-start"
+                  onClick={() => {
+                    setDeleteResult(null);
+                    setConfirmingDelete(true);
+                  }}
+                >
+                  {HEALTH_DELETE_COPY.button}
+                </Button>
+              </ContentRow>
             )
           ) : null}
           {deleteResult ? (
-            <p role="status" className="m-0 text-ui text-muted">
+            <p role="status" className="m-0 px-3.5 py-3 text-ui text-muted">
               {deleteResult}
             </p>
           ) : null}
           {effect ? (
-            <p role="status" className="m-0 text-ui text-muted">
+            <p role="status" className="m-0 px-3.5 py-3 text-ui text-muted">
               {effect}
             </p>
           ) : null}
-        </>
-      )}
+        </Group>
+      ) : null}
 
       {error ? (
         <p role="alert" className="m-0 text-ui text-foreground">
           {error}
         </p>
       ) : null}
-    </section>
+    </div>
   );
 }

@@ -11,6 +11,8 @@ import { openSpells, sickNow } from "@/lib/sick/sick";
 import { sickRangeLabel } from "@/lib/sick/labels";
 import { useMySick } from "@/lib/sick/use-my-sick";
 import { isClosed, useHealthConsent } from "@/lib/legal/health-gate-client";
+import { CalendarOffIcon, ChevronIcon } from "@/components/ui/settings-icons";
+import { IconTile } from "@/components/profile/settings-list";
 import { HEALTH_GATE_COPY } from "@/lib/legal/health-gate-copy";
 
 /** The consent flow's flag, written out so the bundler folds it (docs/consent.md). */
@@ -35,7 +37,16 @@ const GATE_ON = process.env.NEXT_PUBLIC_CONSENT_FLOW === "on";
  * has not reached Appwrite yet (docs/offline.md).
  */
 
-export function CallInSick({ athleteId, hasCoach }: { athleteId: string | null; hasCoach: boolean | null }) {
+export function CallInSick({
+  athleteId,
+  hasCoach,
+  variant = "card",
+}: {
+  athleteId: string | null;
+  hasCoach: boolean | null;
+  /** "row" is Me's: an icon-led settings row. "card" is the original bordered 44px row. */
+  variant?: "card" | "row";
+}) {
   const sick = useMySick(athleteId);
   const [open, setOpen] = useState(false);
   const today = localDay();
@@ -79,14 +90,31 @@ export function CallInSick({ athleteId, hasCoach }: { athleteId: string | null; 
         </section>
       ) : null}
 
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        className="flex min-h-[44px] items-center justify-between rounded-control border border-border bg-surface px-[14px] text-left text-body active:bg-surface-2"
-      >
-        <span className="font-semibold">{now || next ? "Add days" : "Mark days as not training"}</span>
-        <span className="text-ui text-muted-2">{now || next ? "Not training again" : "Tell your coach"}</span>
-      </button>
+      {variant === "row" ? (
+        <div className="overflow-hidden rounded-control border border-border bg-surface">
+          <button
+            type="button"
+            onClick={() => setOpen(true)}
+            className="transition-control press-wide flex min-h-[52px] w-full items-center gap-3 px-3.5 py-2 text-left active:bg-surface-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-line [-webkit-tap-highlight-color:transparent]"
+          >
+            <IconTile>
+              <CalendarOffIcon />
+            </IconTile>
+            <span className="min-w-0 flex-1 text-body">{now || next ? "Add days" : "Mark days as not training"}</span>
+            <span className="text-ui text-muted">{now || next ? "Not training again" : "Tell your coach"}</span>
+            <ChevronIcon className="flex-none text-muted-2" />
+          </button>
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          className="flex min-h-[44px] items-center justify-between rounded-control border border-border bg-surface px-[14px] text-left text-body active:bg-surface-2"
+        >
+          <span className="font-semibold">{now || next ? "Add days" : "Mark days as not training"}</span>
+          <span className="text-ui text-muted-2">{now || next ? "Not training again" : "Tell your coach"}</span>
+        </button>
+      )}
 
       <ModalSheet label="Mark days as not training" onDismiss={() => setOpen(false)}>
         {open ? (

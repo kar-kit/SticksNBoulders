@@ -163,7 +163,7 @@ describe("POST /api/push/test", () => {
     expect(await response.json()).toMatchObject({ delivered: 1, removed: 1, devices: 2 });
     expect(sendNotification).toHaveBeenCalledTimes(2);
     const [, payload, options] = sendNotification.mock.calls[0];
-    expect(JSON.parse(payload)).toMatchObject({ kind: "test", url: "/me" });
+    expect(JSON.parse(payload)).toMatchObject({ kind: "test", url: "/me/notifications" });
     expect(options.vapidDetails).toEqual({ subject: "mailto:coach@example.com", publicKey: "public", privateKey: "private" });
     expect(rows().map((r) => r.endpoint).sort()).toEqual([ENDPOINT, `${ENDPOINT}-other`].sort());
   });

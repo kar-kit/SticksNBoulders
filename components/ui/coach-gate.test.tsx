@@ -1,7 +1,9 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Button, type ButtonVariant } from "./button";
+import { BackButton } from "./back-button";
 import { TextField } from "./input";
+import { Switch } from "./switch";
 import { ExerciseTypeahead } from "@/components/exercises/exercise-typeahead";
 
 /**
@@ -44,6 +46,17 @@ describe("shared components stay still outside their shell", () => {
     for (const variant of variants) {
       expect(screen.getByRole("button", { name: variant }).className).toContain("athlete:tap");
     }
+  });
+
+  it("BackButton and Switch", () => {
+    const { container } = render(
+      <>
+        <BackButton />
+        <Switch aria-label="On" checked onChange={() => {}} />
+        <Switch aria-label="Off" checked={false} onChange={() => {}} />
+      </>,
+    );
+    expect(bareMotion(container)).toEqual([]);
   });
 
   it("TextField", () => {

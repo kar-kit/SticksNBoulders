@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { StatsForm } from "@/components/onboarding/stats-form";
-import { Button } from "@/components/ui/button";
+import { BackButton } from "@/components/ui/back-button";
 import { STATS_COPY } from "@/lib/onboarding/stats";
 import { useSession } from "@/lib/auth/session-context";
 
@@ -21,9 +21,7 @@ export function StatsScreen() {
 
   return (
     <div className="pt-8 flex flex-1 flex-col gap-5 pb-6">
-      <Button variant="ghost" size="sm" className="self-start" onClick={() => router.push("/me")} aria-label="Back to Me">
-        ← Me
-      </Button>
+      <BackButton className="-mt-2" />
       {saved > 0 ? (
         <p role="status" className="m-0 text-ui text-muted motion-safe:animate-rise-in">
           {STATS_COPY.saved}
