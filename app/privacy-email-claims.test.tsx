@@ -4,11 +4,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 vi.stubEnv("NEXT_PUBLIC_PUBLIC_SITE", "on");
 
 import { CONTACT_EMAIL } from "@/lib/marketing/config";
+import { b2Rule, decide } from "@/lib/email/consent-policy";
 import { NOTIFICATION_FROM_ADDRESS, NOTIFICATION_REPLY_TO } from "@/lib/email/mail";
 import { RETENTION_MS, THREAD_WINDOW_MS } from "@/lib/email/outbox";
 import { CLIPS_QUIET_MS } from "@/lib/email/producers/produce";
 import { COMMENT_MAX } from "@/lib/marketing/email/templates/coach-commented";
 import { REPLY_MAX } from "@/lib/marketing/email/templates/athlete-replied";
+import { readFileSync } from "node:fs";
 import PrivacyPage from "./privacy/page";
 
 afterEach(cleanup);
@@ -27,7 +29,7 @@ const days = (ms: number) => ms / 86_400_000;
 describe("the privacy page's email claims match the code constants", () => {
   it("clips: one email per batch, a fixed window from the first clip, a later clip starts the next batch", () => {
     const page = text();
-    expect(page).toContain(`as one email per batch of clips, naming the exercises. A batch is the ${minutes(CLIPS_QUIET_MS)} minutes after the first clip; a clip added after that starts the next batch`);
+    expect(page).toContain(`as one email per batch of clips, naming the exercises and giving each clip's set with its load and reps. A batch is the ${minutes(CLIPS_QUIET_MS)} minutes after the first clip; a clip added after that starts the next batch`);
     expect(page).not.toMatch(/one email per workout/);
   });
 
@@ -60,7 +62,8 @@ describe("the privacy page's email claims match the code constants", () => {
       "the number of sets",
       "the total weight lifted",
       "whether it was the athlete's first session",
-      "the names of the exercises with a new personal record",
+      "the time it finished",
+      "each new personal record with its exercise, load and reps, marked “Estimated max”, “Heaviest yet” or “Rep record”",
       "The link in the email to the athlete's page contains the athlete's account id",
     ]) {
       expect(page).toContain(part);
@@ -94,9 +97,10 @@ describe("the privacy page's email claims match the code constants", () => {
   it("Resend: states only what the research found as fact, as Resend's statements, and leaves one Gap for the sending region", () => {
     const page = text();
     expect(page).toContain("Resend stores its account data in the United States, whatever sending region is chosen");
-    expect(page).toContain("Resend states that it is certified under the EU-US Data Privacy Framework, including the UK Extension");
+    expect(page).toContain("Resend states that it participates in the EU-US Data Privacy Framework, including the UK Extension");
     expect(page).toContain("incorporates standard contractual clauses with the UK Addendum; we have not checked those statements ourselves");
-    expect(page).toContain("ask Resend support to delete them");
+    expect(page).toContain("Resend will delete specific sent emails early only to help us answer an erasure request, and that does not recall mail already delivered");
+    expect(page).not.toMatch(/has no setting to delete one sent email/);
     expect(page).toContain("[To confirm: which sending region we chose for messages@sticksnboulders.co.uk]");
     // The three old Resend gaps are gone, and no other claim about Resend's retention is left unstated.
     expect(page).not.toMatch(/where Resend processes this data/);
@@ -105,5 +109,22 @@ describe("the privacy page's email claims match the code constants", () => {
 
   it("the Last updated date is the real change date, not the version string", () => {
     expect(text()).toContain("Last updated 11 December 2026");
+  });
+
+  it("pins the field lists to the templates: the labels the page names are the ones the code writes", () => {
+    const src = (f: string) => readFileSync(`lib/marketing/email/templates/${f}.ts`, "utf8");
+    const workout = src("workout-completed");
+    for (const label of ["Finished ", "Estimated max", "Heaviest yet", "Rep record"]) expect(workout).toContain(label);
+    const weekly = src("weekly-summary");
+    for (const part of ["of ${planned} planned", "on last week", "Tonnage by day", "Squat", "Bench", "Deadlift", "Next up"]) expect(weekly).toContain(part);
+    expect(readFileSync("lib/email/content/port.ts", "utf8")).toMatch(/`Set \$\{[^`]*\} x \$\{/);
+    const page = text();
+    expect(page).toContain("sets, total weight lifted, the weight lifted on each day, the change on last week, personal records, their heaviest squat, bench and deadlift set of the week, and what is next in their program");
+  });
+
+  it("a batch with both a comment and a reply follows the gated rule, as the page says", () => {
+    expect(b2Rule("thread", "coach-reply")).toBe("gated");
+    expect(decide(b2Rule("thread", "coach-reply"), "withheld")).toEqual({ action: "skip", reason: "no-consent" });
+    expect(text()).toContain("a batch that holds both a comment and a reply sends nothing");
   });
 });

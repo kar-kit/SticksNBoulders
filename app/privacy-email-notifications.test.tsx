@@ -48,7 +48,7 @@ describe("the privacy page describes the email notifications (Joey's approved wo
   it("gates an athlete's reply, and the clips-ready email, on the health agreement, checked again at sending (B2 rows 5 and 7a)", () => {
     const s = emailSection();
     expect(s).toMatch(/is emailed only while the athlete has agreed to share health data, and we check that again at the moment of sending/);
-    expect(s).toMatch(/If the athlete has not agreed, replies are not emailed at all\./);
+    expect(s).toMatch(/If the athlete has not agreed, replies are not emailed at all, and a batch that holds both a comment and a reply sends nothing\./);
     expect(s).toMatch(/this email is sent only if the athlete has agreed to share it\./);
     expect(s).toMatch(/No email carries your bodyweight or your notes\./);
   });

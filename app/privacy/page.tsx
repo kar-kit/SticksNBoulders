@@ -315,19 +315,21 @@ const SECTIONS: LegalSection[] = [
           </LI>
           <LI>
             <Strong>Workout completed.</Strong> To a coach, when a linked athlete finishes a session: the athlete&apos;s first
-            name, how long the session lasted, the number of sets, the total weight lifted, whether it was the
-            athlete&apos;s first session, and the names of the exercises with a new personal record. The link in the email to
+            name, the time it finished, how long the session lasted, the number of sets, the total weight lifted, whether it was the
+            athlete&apos;s first session, and each new personal record with its exercise, load and reps, marked &ldquo;Estimated
+            max&rdquo;, &ldquo;Heaviest yet&rdquo; or &ldquo;Rep record&rdquo;. The link in the email to
             the athlete&apos;s page contains the athlete&apos;s account id. If the athlete has agreed to share health
             information, it also says how many clips they recorded.
           </LI>
           <LI>
             <Strong>Weekly summary.</Strong> To an athlete on Sunday evening, for each week in which they finished a session:
             their sessions (with &ldquo;of N planned&rdquo;, the number of published program days that week, when we know it),
-            total weight lifted and personal records. A week with no finished session gets none.
+            sets, total weight lifted, the weight lifted on each day, the change on last week, personal records, their
+            heaviest squat, bench and deadlift set of the week, and what is next in their program. A week with no finished session gets none.
           </LI>
           <LI>
             <Strong>Clips ready.</Strong> To a coach, when a linked athlete has added clips to a workout, as one email per
-            batch of clips, naming the exercises. A batch is the 10 minutes after the first clip; a clip added after that
+            batch of clips, naming the exercises and giving each clip&apos;s set with its load and reps. A batch is the 10 minutes after the first clip; a clip added after that
             starts the next batch, so one workout can produce more than one email. That a clip exists is itself health information, so this email is sent only if the
             athlete has agreed to share it.
           </LI>
@@ -349,7 +351,7 @@ const SECTIONS: LegalSection[] = [
           from two coaches, it names neither. A reply in a thread, whether it is the coach&apos;s to the athlete or the
           athlete&apos;s to the coach, is emailed only while the athlete has agreed to share health data, and we check that
           again at the moment of sending, so taking the agreement back stops an email that has not gone yet. If the athlete
-          has not agreed, replies are not emailed at all. No email carries your bodyweight or your notes.
+          has not agreed, replies are not emailed at all, and a batch that holds both a comment and a reply sends nothing. No email carries your bodyweight or your notes.
         </P>
         <P>
           <Strong>We cannot take an email back.</Strong> Taking back your health agreement, or deleting what we hold, does
@@ -401,11 +403,11 @@ const SECTIONS: LegalSection[] = [
             states that it keeps the content and logs of what it sent for 30 days. We also email ourselves a copy of
             each request (the address, how many athletes you coach, the form and the time) so we know someone asked; Resend
             delivers that copy too, and it sits in our mailbox, hosted by Google (Gmail).{" "}
-            Resend stores its account data in the United States, whatever sending region is chosen. Resend states that it is
-            certified under the EU-US Data Privacy Framework, including the UK Extension, and that its data processing
+            Resend stores its account data in the United States, whatever sending region is chosen. Resend states that it
+            participates in the EU-US Data Privacy Framework, including the UK Extension, and that its data processing
             agreement incorporates standard contractual clauses with the UK Addendum; we have not checked those statements
-            ourselves. We cannot recall an email once it is sent, and Resend has no setting to delete one sent email: the only
-            way to have specific sent emails removed early is to ask Resend support to delete them.{" "}
+            ourselves. We cannot recall an email once it is sent. Resend will delete specific sent emails early only to help us
+            answer an erasure request, and that does not recall mail already delivered.{" "}
             <Gap>which sending region we chose for messages@sticksnboulders.co.uk</Gap>
           </LI>
           <LI>
