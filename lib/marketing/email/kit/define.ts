@@ -30,7 +30,7 @@ export interface BlockEmailSpec<D> {
   preheader(data: D): string;
   /** Why this person is getting it, one sentence, for the footer. */
   reason?(data: D): string;
-  /** Leave the manage line out even once the kit switch is on. It never renders while MANAGE_NOTIFICATIONS_LIVE is false (kit/layout.ts). */
+  /** Leave the manage line out of this one template. It never renders while MANAGE_NOTIFICATIONS_LIVE is false (kit/layout.ts). */
   manage?: boolean;
   blocks(data: D, ctx: EmailContext): Block[];
 }

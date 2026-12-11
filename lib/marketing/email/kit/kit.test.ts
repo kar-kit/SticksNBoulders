@@ -355,34 +355,30 @@ describe("layout", () => {
     expect(adaptive.text.replace(/\s+/g, " ")).toContain("71-75 Shelton Street");
   });
 
-  // The manage line promises a control (design E1 to E3) that is not built. These two tests are the
-  // gate: the first fails if the claim renders while the kit switch is off, the second documents what
-  // turning the switch on does, so whoever flips it sees the exact change and inverts the first test.
-  it("manage line GUARD: the kit switch is off, so no manage claim renders in the html, the text or the reason", () => {
-    expect(MANAGE_NOTIFICATIONS_LIVE).toBe(false);
+  // The manage line promises a control, so it only renders while the control exists. The kit switch is on
+  // now (Email in Me, /me/email, the signed one-click link). These two tests pin what it renders and that
+  // a template can still opt out, and the seam proves turning the switch off hides it from every email.
+  it("manage line: the kit switch is on, so the footer links the settings page in the html and the text", () => {
+    expect(MANAGE_NOTIFICATIONS_LIVE).toBe(true);
     for (const scheme of ["adaptive", "dark"] as const) {
-      for (const manage of [undefined, true, false]) {
-        const mail = renderEmail({ ...base, scheme, reason: "You joined.", manage });
-        for (const where of [visibleText(mail.html), mail.text.replace(/\s+/g, " ")]) {
-          expect(where).not.toMatch(MANAGE_CLAIM);
-        }
-        expect(mail.html).not.toContain(`${TEST_CTX.appUrl}${MANAGE_PATH}`);
-        expect(mail.text).not.toContain(`${TEST_CTX.appUrl}${MANAGE_PATH}`);
-      }
+      const mail = renderEmail({ ...base, scheme, reason: "You joined." });
+      expect(mail.html).toContain("You can change which emails you get in the app.");
+      expect(mail.html).toContain(`href="${TEST_CTX.appUrl}${MANAGE_PATH}"`);
+      expect(mail.html).toContain("Manage email notifications");
+      expect(mail.text).toContain(`Manage email notifications: ${TEST_CTX.appUrl}${MANAGE_PATH}`);
+      expect(mail.text).toContain("\n--\nYou joined.\nManage email notifications:");
     }
-    expect(adaptive.text).toContain("\n--\nYou joined.\nJoey Pang");
+    expect(MANAGE_PATH).toBe("/me/email");
   });
 
-  it("manage line WIRING GATE: turning the switch on (needs the preferences page first) renders the link, and a template can still opt out", () => {
-    const on = renderEmail({ ...base, scheme: "adaptive", reason: "You joined.", manageLive: true });
-    expect(on.html).toContain("You can change which notifications you get in the app.");
-    expect(on.html).toContain(`href="${TEST_CTX.appUrl}${MANAGE_PATH}"`);
-    expect(on.html).toContain("Manage notifications");
-    expect(on.text).toContain(`Manage notifications: ${TEST_CTX.appUrl}${MANAGE_PATH}`);
-    expect(on.text).toContain("\n--\nYou joined.\nManage notifications:");
-    const optedOut = renderEmail({ ...base, scheme: "adaptive", manage: false, manageLive: true });
-    expect(optedOut.html).not.toContain("Manage notifications");
-    expect(optedOut.text).not.toContain("Manage notifications");
+  it("manage line: a template can opt out, and the kit switch hides it from every email", () => {
+    for (const options of [{ manage: false }, { manageLive: false }] as const) {
+      const mail = renderEmail({ ...base, scheme: "adaptive", reason: "You joined.", ...options });
+      for (const where of [visibleText(mail.html), mail.text.replace(/\s+/g, " ")]) expect(where).not.toMatch(MANAGE_CLAIM);
+      expect(mail.html).not.toContain(`${TEST_CTX.appUrl}${MANAGE_PATH}`);
+      expect(mail.text).not.toContain(`${TEST_CTX.appUrl}${MANAGE_PATH}`);
+      expect(mail.text).toContain("\n--\nYou joined.\nJoey Pang");
+    }
   });
 
   it("plain text: blocks first, then a rule and the footer; no markup; wrapped for a terminal", () => {

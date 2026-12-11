@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { CONTACT_EMAIL } from "../../config";
-import { HOSTILE, MANAGE_CLAIM, TEST_CTX, urlsIn, visibleText, withoutBrandPictures } from "../kit/testing";
+import { MANAGE_PATH } from "../kit";
+import { HOSTILE, TEST_CTX, urlsIn, visibleText, withoutBrandPictures } from "../kit/testing";
 import { athleteWelcomeTemplate as template, type AthleteWelcomeData } from "./athlete-welcome";
 
 const DATA: AthleteWelcomeData = { athleteName: "Sam Example", coachName: "Rae Example", linkStatus: "linked" };
@@ -76,11 +77,26 @@ describe("athlete welcome", () => {
     expect(flat(mail.text)).toContain(`Email ${CONTACT_EMAIL} and I will reply.`);
   });
 
-  it("says why they got it, promises no notification control, and carries the controller details", () => {
+  it("says why they got it and carries the controller details", () => {
     expect(flat(mail.text)).toContain("You are getting this because you created a Sticks N Boulders account with an early-access code.");
-    expect(flat(mail.text)).not.toMatch(MANAGE_CLAIM);
-    expect(urlsIn(mail.html)).not.toContain(`${TEST_CTX.appUrl}/me`);
     expect(mail.text.replace(/\s+/g, " ")).toContain("Joey Pang, a sole trader trading as Sticks N Boulders");
+  });
+
+  // Design G5: the one place the app says which emails come and how to stop them. It must match what the
+  // flusher can actually send to an athlete, and name no kind that goes only to a coach.
+  it("discloses which emails come and how to switch them off, in both variants", () => {
+    const withCoach = flat(mail.text);
+    expect(withCoach).toContain("We will email you when Rae changes your program or comments on one of your clips, and a short summary on Sunday evenings if you trained that week.");
+    expect(withCoach).toContain("You can switch any of these off in the app, under Me, then Email, or with the link at the bottom of any of them.");
+    const alone = flat(render({ athleteName: "Sam", coachName: null, linkStatus: null }).text);
+    expect(alone).toContain("We will email you a short summary on Sunday evenings if you trained that week, and when someone replies in a clip thread.");
+    expect(alone).toContain("You can switch any of these off in the app");
+    expect(alone).not.toContain("changes your program");
+    for (const text of [withCoach, alone]) expect(text).not.toMatch(/athlete joins|finishes a session|clips are ready/i);
+  });
+
+  it("links the settings page once, in the footer, so the disclosure adds no second link", () => {
+    expect(urlsIn(mail.html).filter((u) => u === `${TEST_CTX.appUrl}${MANAGE_PATH}`)).toHaveLength(1);
   });
 
   it("loads no picture but the header logo: no app screenshot, no pixel, no background image", () => {
