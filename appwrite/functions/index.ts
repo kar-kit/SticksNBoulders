@@ -104,6 +104,23 @@ const notifyEvents = [
 ];
 
 /**
+ * Email producers, kinds 3 (workout completed), 5 (clips ready), 6 and 7
+ * (comments). Sets and comments are already in `notifyEvents`; the one new
+ * subscription is a session being UPDATED, which is how `finishSession`
+ * arrives (the athlete's browser writes it directly, so no server route sees
+ * it). Updates only: starting a session is not news. Both spellings, for the
+ * reason `rowEvents` has both.
+ *
+ * Present only when the deploying shell sets EMAIL_PRODUCERS=on. A session is
+ * updated a few times per athlete per day, and an execution per update to do
+ * nothing is waste while the email flusher is not live.
+ */
+const emailSessionEvents = [
+  `databases.${DATABASE_ID}.collections.sessions.documents.*.update`,
+  `databases.${DATABASE_ID}.tables.sessions.rows.*.update`,
+];
+
+/**
  * The Function specs for a deploy.
  *
  * B1 (docs/health-consent-gate.md): everything the health gate adds, namely
@@ -118,6 +135,13 @@ const notifyEvents = [
 export function buildFunctions(env: Record<string, string | undefined> = process.env): readonly FunctionSpec[] {
   const gate = env.HEALTH_CONSENT_GATE;
   const on = gate === "on";
+  // Email producers: off unless the deploying shell says `on`. With `off` the
+  // variable is written as "off", which is how they are switched off again
+  // after they were on (and the sessions subscription goes with them).
+  const emailProducers = env.EMAIL_PRODUCERS;
+  const emailsOn = emailProducers === "on";
+  const emailVariable: Record<string, string> =
+    emailProducers === "on" || emailProducers === "off" ? { EMAIL_PRODUCERS: emailProducers } : {};
   // With the gate named, the wording the app asks for travels with it, from
   // lib/legal/versions.ts, so a wording bump is one redeploy and the Functions
   // never read a valid new grant as "outdated" (round-2 L3). Unset, nothing
@@ -173,12 +197,16 @@ export function buildFunctions(env: Record<string, string | undefined> = process
       "calls in sick (F31). " +
       "Recipients are the coaches on an active link to the athlete, never the athlete themselves; " +
       "collapse per athlete happens in the service worker. Removes a device the push service says is gone " +
-      "(docs/push-notifications.md).",
+      "(docs/push-notifications.md). With EMAIL_PRODUCERS=on it also PLANS notification emails (a finished " +
+      "workout, clips ready, a coach's comment, an athlete's reply) as email_outbox rows, ids and timings only; " +
+      "it sends none and reads no address (docs/email-producers.md).",
     runtime: "node-22",
     dir: "notify",
-    events: notifyEvents,
+    events: [...notifyEvents, ...(emailsOn ? emailSessionEvents : [])],
     // Read the link, the profile, the exercise and the coach's devices; write
-    // only a device row (a timestamp, or its removal). files.read is for the
+    // a device row (a timestamp, or its removal) and, with EMAIL_PRODUCERS on,
+    // an email_outbox row. No users scope: the Function never reads an
+    // address, the flusher does. files.read is for the
     // clip's $createdAt, which is how an update that attached a clip is told
     // from one that edited reps.
     scopes: ["rows.read", "rows.write", "documents.read", "documents.write", "files.read"],
@@ -187,6 +215,7 @@ export function buildFunctions(env: Record<string, string | undefined> = process
       // "true" classifies and logs, sends and writes nothing.
       NOTIFY_DRY_RUN: "false",
       ...gateVariable,
+      ...emailVariable,
     },
     secrets: ["NEXT_PUBLIC_VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT"],
   },
