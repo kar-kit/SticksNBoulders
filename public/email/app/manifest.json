@@ -1,0 +1,513 @@
+{
+  "generatedBy": "scripts/email-assets/capture-app.mts",
+  "note": "Every screen is the real app rendered from invented fixture data (scripts/marketing-shots/fixtures.mjs). No real athlete, coach, clip or figure appears. Dynamic facts belong in the email as live text beside these images.",
+  "assets": [
+    {
+      "name": "app-clip-poster",
+      "file": "app-clip-poster.png",
+      "kind": "poster",
+      "density": 1,
+      "bytes": 15465,
+      "budgetBytes": 81920,
+      "width": 560,
+      "height": 315,
+      "displayWidth": 560,
+      "alt": "A video thumbnail with a play button.",
+      "emails": [
+        "clips-ready",
+        "comment"
+      ],
+      "source": "A poster frame for a clip: an abstract barbell on a rack and a play button. Drawn, no footage of anyone",
+      "showsFigures": false
+    },
+    {
+      "name": "app-clip-poster",
+      "file": "app-clip-poster@2x.png",
+      "kind": "poster",
+      "density": 2,
+      "bytes": 50845,
+      "budgetBytes": 81920,
+      "width": 1120,
+      "height": 630,
+      "displayWidth": 560,
+      "alt": "A video thumbnail with a play button.",
+      "emails": [
+        "clips-ready",
+        "comment"
+      ],
+      "source": "A poster frame for a clip: an abstract barbell on a rack and a play button. Drawn, no footage of anyone",
+      "showsFigures": false
+    },
+    {
+      "name": "app-clips-ready",
+      "file": "app-clips-ready.gif",
+      "kind": "animation",
+      "density": 1,
+      "bytes": 131404,
+      "budgetBytes": 409600,
+      "width": 600,
+      "height": 410,
+      "displayWidth": 600,
+      "alt": "The Review inbox: the coach types a short comment on a waiting clip, sends it and the next clip comes up.",
+      "emails": [
+        "clips-ready"
+      ],
+      "source": "Animation of the coach Review inbox: a comment typed on a waiting clip, sent, the queue moves to the next",
+      "showsFigures": true
+    },
+    {
+      "name": "app-coach-clip-thread",
+      "file": "app-coach-clip-thread.png",
+      "kind": "crop",
+      "density": 1,
+      "bytes": 22451,
+      "budgetBytes": 81920,
+      "width": 600,
+      "height": 451,
+      "displayWidth": 600,
+      "alt": "A clip open in the coach's dialog, with the athlete's note and the comment thread beside it.",
+      "emails": [
+        "comment",
+        "clips-ready"
+      ],
+      "source": "Coach clip dialog: the clip, the athlete's note and the comment thread",
+      "showsFigures": true
+    },
+    {
+      "name": "app-coach-clip-thread",
+      "file": "app-coach-clip-thread@2x.png",
+      "kind": "crop",
+      "density": 2,
+      "bytes": 52844,
+      "budgetBytes": 81920,
+      "width": 1200,
+      "height": 901,
+      "displayWidth": 600,
+      "alt": "A clip open in the coach's dialog, with the athlete's note and the comment thread beside it.",
+      "emails": [
+        "comment",
+        "clips-ready"
+      ],
+      "source": "Coach clip dialog: the clip, the athlete's note and the comment thread",
+      "showsFigures": true
+    },
+    {
+      "name": "app-coach-program",
+      "file": "app-coach-program.png",
+      "kind": "crop",
+      "density": 1,
+      "bytes": 25164,
+      "budgetBytes": 81920,
+      "width": 600,
+      "height": 375,
+      "displayWidth": 600,
+      "alt": "The program editor: a block's weeks down the left and one week's lifts, sets, reps and loads on the right.",
+      "emails": [
+        "program-updated",
+        "access-code-welcome"
+      ],
+      "source": "Coach program editor: the block's weeks on the left, one week's days and prescriptions on the right",
+      "showsFigures": true
+    },
+    {
+      "name": "app-coach-program",
+      "file": "app-coach-program@2x.png",
+      "kind": "crop",
+      "density": 2,
+      "bytes": 69833,
+      "budgetBytes": 81920,
+      "width": 1200,
+      "height": 750,
+      "displayWidth": 600,
+      "alt": "The program editor: a block's weeks down the left and one week's lifts, sets, reps and loads on the right.",
+      "emails": [
+        "program-updated",
+        "access-code-welcome"
+      ],
+      "source": "Coach program editor: the block's weeks on the left, one week's days and prescriptions on the right",
+      "showsFigures": true
+    },
+    {
+      "name": "app-coach-review-inbox",
+      "file": "app-coach-review-inbox.png",
+      "kind": "crop",
+      "density": 1,
+      "bytes": 15324,
+      "budgetBytes": 81920,
+      "width": 600,
+      "height": 208,
+      "displayWidth": 600,
+      "alt": "The coach's Review inbox: clips waiting grouped by athlete, with the selected set's load, reps and prescription beside it.",
+      "emails": [
+        "clips-ready"
+      ],
+      "source": "Coach Review inbox: athletes, clips waiting with thumbnails, the selected set's details",
+      "showsFigures": true
+    },
+    {
+      "name": "app-coach-review-inbox",
+      "file": "app-coach-review-inbox@2x.png",
+      "kind": "crop",
+      "density": 2,
+      "bytes": 38632,
+      "budgetBytes": 81920,
+      "width": 1200,
+      "height": 417,
+      "displayWidth": 600,
+      "alt": "The coach's Review inbox: clips waiting grouped by athlete, with the selected set's load, reps and prescription beside it.",
+      "emails": [
+        "clips-ready"
+      ],
+      "source": "Coach Review inbox: athletes, clips waiting with thumbnails, the selected set's details",
+      "showsFigures": true
+    },
+    {
+      "name": "app-coach-roster",
+      "file": "app-coach-roster.png",
+      "kind": "crop",
+      "density": 1,
+      "bytes": 19461,
+      "budgetBytes": 81920,
+      "width": 600,
+      "height": 413,
+      "displayWidth": 600,
+      "alt": "The coach's Roster: who needs attention first, then every athlete's sessions, sets, bodyweight and block week.",
+      "emails": [
+        "weekly-summary",
+        "access-code-welcome"
+      ],
+      "source": "Coach Roster: who needs attention, then every athlete's week",
+      "showsFigures": true
+    },
+    {
+      "name": "app-coach-roster",
+      "file": "app-coach-roster@2x.png",
+      "kind": "crop",
+      "density": 2,
+      "bytes": 53961,
+      "budgetBytes": 81920,
+      "width": 1200,
+      "height": 825,
+      "displayWidth": 600,
+      "alt": "The coach's Roster: who needs attention first, then every athlete's sessions, sets, bodyweight and block week.",
+      "emails": [
+        "weekly-summary",
+        "access-code-welcome"
+      ],
+      "source": "Coach Roster: who needs attention, then every athlete's week",
+      "showsFigures": true
+    },
+    {
+      "name": "app-coach-thread-card",
+      "file": "app-coach-thread-card.png",
+      "kind": "crop",
+      "density": 1,
+      "bytes": 17102,
+      "budgetBytes": 81920,
+      "width": 520,
+      "height": 364,
+      "displayWidth": 520,
+      "alt": "A comment thread on a squat clip: the coach's cue and the athlete's reply.",
+      "emails": [
+        "comment"
+      ],
+      "source": "The comment thread half of the coach clip dialog, cropped",
+      "showsFigures": true
+    },
+    {
+      "name": "app-coach-thread-card",
+      "file": "app-coach-thread-card@2x.png",
+      "kind": "crop",
+      "density": 2,
+      "bytes": 40122,
+      "budgetBytes": 81920,
+      "width": 1040,
+      "height": 728,
+      "displayWidth": 520,
+      "alt": "A comment thread on a squat clip: the coach's cue and the athlete's reply.",
+      "emails": [
+        "comment"
+      ],
+      "source": "The comment thread half of the coach clip dialog, cropped",
+      "showsFigures": true
+    },
+    {
+      "name": "app-feedback",
+      "file": "app-feedback.png",
+      "kind": "screen",
+      "density": 1,
+      "bytes": 18789,
+      "budgetBytes": 81920,
+      "width": 300,
+      "height": 585,
+      "displayWidth": 300,
+      "alt": "Coach feedback in the app: the coach's comment on a squat clip and the athlete's reply underneath.",
+      "emails": [
+        "comment"
+      ],
+      "source": "Athlete Coach feedback: a coach comment on a clip and the athlete's reply",
+      "showsFigures": true
+    },
+    {
+      "name": "app-feedback",
+      "file": "app-feedback@2x.png",
+      "kind": "screen",
+      "density": 2,
+      "bytes": 47625,
+      "budgetBytes": 81920,
+      "width": 600,
+      "height": 1169,
+      "displayWidth": 300,
+      "alt": "Coach feedback in the app: the coach's comment on a squat clip and the athlete's reply underneath.",
+      "emails": [
+        "comment"
+      ],
+      "source": "Athlete Coach feedback: a coach comment on a clip and the athlete's reply",
+      "showsFigures": true
+    },
+    {
+      "name": "app-log-midsession",
+      "file": "app-log-midsession.png",
+      "kind": "screen",
+      "density": 1,
+      "bytes": 19793,
+      "budgetBytes": 81920,
+      "width": 300,
+      "height": 649,
+      "displayWidth": 300,
+      "alt": "The Log screen mid-session: sets logged with a PR badge, the next set ready to confirm and the rest timer counting down.",
+      "emails": [
+        "access-code-welcome",
+        "workout-summary"
+      ],
+      "source": "Athlete Log screen mid-session: logged sets with a PR badge, the next set ready to confirm, the rest timer running",
+      "showsFigures": true
+    },
+    {
+      "name": "app-log-midsession",
+      "file": "app-log-midsession@2x.png",
+      "kind": "screen",
+      "density": 2,
+      "bytes": 46683,
+      "budgetBytes": 81920,
+      "width": 600,
+      "height": 1298,
+      "displayWidth": 300,
+      "alt": "The Log screen mid-session: sets logged with a PR badge, the next set ready to confirm and the rest timer counting down.",
+      "emails": [
+        "access-code-welcome",
+        "workout-summary"
+      ],
+      "source": "Athlete Log screen mid-session: logged sets with a PR badge, the next set ready to confirm, the rest timer running",
+      "showsFigures": true
+    },
+    {
+      "name": "app-my-program",
+      "file": "app-my-program.png",
+      "kind": "screen",
+      "density": 1,
+      "bytes": 11932,
+      "budgetBytes": 81920,
+      "width": 300,
+      "height": 585,
+      "displayWidth": 300,
+      "alt": "My program in Sticks N Boulders: the block laid out by week, with the current week open to show each day.",
+      "emails": [
+        "program-updated",
+        "access-code-welcome"
+      ],
+      "source": "Athlete My program: the block as weeks, the current week open with its days",
+      "showsFigures": true
+    },
+    {
+      "name": "app-my-program",
+      "file": "app-my-program@2x.png",
+      "kind": "screen",
+      "density": 2,
+      "bytes": 30034,
+      "budgetBytes": 81920,
+      "width": 600,
+      "height": 1169,
+      "displayWidth": 300,
+      "alt": "My program in Sticks N Boulders: the block laid out by week, with the current week open to show each day.",
+      "emails": [
+        "program-updated",
+        "access-code-welcome"
+      ],
+      "source": "Athlete My program: the block as weeks, the current week open with its days",
+      "showsFigures": true
+    },
+    {
+      "name": "app-pr-celebration",
+      "file": "app-pr-celebration.png",
+      "kind": "crop",
+      "density": 1,
+      "bytes": 10774,
+      "budgetBytes": 81920,
+      "width": 390,
+      "height": 312,
+      "displayWidth": 390,
+      "alt": "A personal record card in gold: the lift, the weight and the set it came from.",
+      "emails": [
+        "workout-summary"
+      ],
+      "source": "The PR card on the finish screen, cropped",
+      "showsFigures": true
+    },
+    {
+      "name": "app-pr-celebration",
+      "file": "app-pr-celebration@2x.png",
+      "kind": "crop",
+      "density": 2,
+      "bytes": 12647,
+      "budgetBytes": 81920,
+      "width": 780,
+      "height": 624,
+      "displayWidth": 390,
+      "alt": "A personal record card in gold: the lift, the weight and the set it came from.",
+      "emails": [
+        "workout-summary"
+      ],
+      "source": "The PR card on the finish screen, cropped",
+      "showsFigures": true
+    },
+    {
+      "name": "app-session-summary",
+      "file": "app-session-summary.png",
+      "kind": "screen",
+      "density": 1,
+      "bytes": 11613,
+      "budgetBytes": 81920,
+      "width": 300,
+      "height": 369,
+      "displayWidth": 300,
+      "alt": "The Session done screen: new personal records at the top, then sets, tonnage, exercises and warm-ups.",
+      "emails": [
+        "workout-summary"
+      ],
+      "source": "Athlete finish screen: new PRs lead, then sets, tonnage, exercises and warm-ups",
+      "showsFigures": true
+    },
+    {
+      "name": "app-session-summary",
+      "file": "app-session-summary@2x.png",
+      "kind": "screen",
+      "density": 2,
+      "bytes": 27058,
+      "budgetBytes": 81920,
+      "width": 600,
+      "height": 738,
+      "displayWidth": 300,
+      "alt": "The Session done screen: new personal records at the top, then sets, tonnage, exercises and warm-ups.",
+      "emails": [
+        "workout-summary"
+      ],
+      "source": "Athlete finish screen: new PRs lead, then sets, tonnage, exercises and warm-ups",
+      "showsFigures": true
+    },
+    {
+      "name": "app-today",
+      "file": "app-today.png",
+      "kind": "screen",
+      "density": 1,
+      "bytes": 15469,
+      "budgetBytes": 81920,
+      "width": 300,
+      "height": 585,
+      "displayWidth": 300,
+      "alt": "The Today screen in Sticks N Boulders: today's lifts, a note from the coach and a Start today's session button.",
+      "emails": [
+        "access-code-welcome",
+        "program-updated"
+      ],
+      "source": "Athlete Today screen: the day's lifts, the coach's note, Start today's session (real app, fixture data)",
+      "showsFigures": true
+    },
+    {
+      "name": "app-today",
+      "file": "app-today@2x.png",
+      "kind": "screen",
+      "density": 2,
+      "bytes": 35843,
+      "budgetBytes": 81920,
+      "width": 600,
+      "height": 1169,
+      "displayWidth": 300,
+      "alt": "The Today screen in Sticks N Boulders: today's lifts, a note from the coach and a Start today's session button.",
+      "emails": [
+        "access-code-welcome",
+        "program-updated"
+      ],
+      "source": "Athlete Today screen: the day's lifts, the coach's note, Start today's session (real app, fixture data)",
+      "showsFigures": true
+    },
+    {
+      "name": "app-week-card",
+      "file": "app-week-card.png",
+      "kind": "crop",
+      "density": 1,
+      "bytes": 3037,
+      "budgetBytes": 81920,
+      "width": 390,
+      "height": 104,
+      "displayWidth": 390,
+      "alt": "The This week card: sessions, sets and tonnage so far.",
+      "emails": [
+        "weekly-summary"
+      ],
+      "source": "The This week card on the Log landing (sessions, sets, tonnage), cropped",
+      "showsFigures": true
+    },
+    {
+      "name": "app-week-card",
+      "file": "app-week-card@2x.png",
+      "kind": "crop",
+      "density": 2,
+      "bytes": 3717,
+      "budgetBytes": 81920,
+      "width": 780,
+      "height": 208,
+      "displayWidth": 390,
+      "alt": "The This week card: sessions, sets and tonnage so far.",
+      "emails": [
+        "weekly-summary"
+      ],
+      "source": "The This week card on the Log landing (sessions, sets, tonnage), cropped",
+      "showsFigures": true
+    },
+    {
+      "name": "app-week",
+      "file": "app-week.png",
+      "kind": "screen",
+      "density": 1,
+      "bytes": 10277,
+      "budgetBytes": 81920,
+      "width": 300,
+      "height": 323,
+      "displayWidth": 300,
+      "alt": "The Log screen with the This week card above a Start a session button.",
+      "emails": [
+        "weekly-summary"
+      ],
+      "source": "Athlete Log landing: the This week card above Start a session",
+      "showsFigures": true
+    },
+    {
+      "name": "app-week",
+      "file": "app-week@2x.png",
+      "kind": "screen",
+      "density": 2,
+      "bytes": 25519,
+      "budgetBytes": 81920,
+      "width": 600,
+      "height": 646,
+      "displayWidth": 300,
+      "alt": "The Log screen with the This week card above a Start a session button.",
+      "emails": [
+        "weekly-summary"
+      ],
+      "source": "Athlete Log landing: the This week card above Start a session",
+      "showsFigures": true
+    }
+  ]
+}

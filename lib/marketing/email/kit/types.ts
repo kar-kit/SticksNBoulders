@@ -20,6 +20,12 @@ export interface EmailContext {
   assetDir: string;
   /** The app origin that buttons (and, once it is switched on, the manage-notifications link) point at, no trailing slash. */
   appUrl: string;
+  /**
+   * Draw the real-app pictures (`appScreenshot`). On unless false. Set it false for a
+   * send where `${assetDir}/app/` is not deployed yet: every email then renders
+   * without its picture, and nothing else changes (the plain-text part never carries one).
+   */
+  appImages?: boolean;
 }
 
 /** Colours for one scheme. Every value is a six-digit hex, because email has no custom properties. */

@@ -92,8 +92,8 @@ layouts, so those files only register them.
 | `subject(data)`, `preheader(data)` | See "Subjects and preheaders" |
 | `render(data, ctx)` | Returns `{ subject, html, text }`. `defineBlockEmail` builds it from `blocks` |
 
-`ctx` is `{ assetDir, appUrl }`: where fonts and shared images are served from,
-and the app origin for buttons. Both come from configuration, never from a
+`ctx` is `{ assetDir, appUrl, appImages? }`: where fonts and shared images are served from,
+the app origin for buttons, and an optional switch that leaves the app pictures out. Both come from configuration, never from a
 person. In the preview `assetDir` is `/emails/assets` (served by the dashboard)
 and `appUrl` is the site.
 
@@ -118,6 +118,7 @@ escaped by the block; no block takes HTML.
 | comment bubble | `commentBubble({ author, text, when?, maxLength? })`. Clipped at 400 characters by default | `Author, when:` then quoted lines |
 | week chart | `weekChart({ title?, days: [{ label, value, display?, highlight? }], image? })`, two to seven days. Bars are table cells; `image` swaps in a rendered picture | `Mon 5.4t, Tue 0, ...` |
 | image | `image({ src, alt, width, height })`. `alt` is required | `[alt]` |
+| app picture | `appScreenshot({ name, href? })`. A real-app capture from `public/email/app` by its manifest name (`"app-today"`). Alt, size and the 2x file come from the manifest; a picture with fixture figures always gets the fixed example caption; `ctx.appImages === false` leaves it out | nothing |
 | divider, spacer | `divider()`, `spacer(px?)` | nothing |
 
 An `ImageRef` is `{ asset: "path/under/assetDir.png" }` or `{ url: "https://..." }`.
@@ -179,6 +180,19 @@ These are the early-access emails' principles (header of `auto-reply.ts`), kept.
 - **Images are slots with alt text.** A clip poster is decoration (the title
   carries the meaning) and must be a stable, public address with no token. With
   none, the tile still shows.
+- **App pictures** (`appScreenshot`, from `public/email/app`, see
+  `docs/email-media.md`): the real UI over invented data, never a real athlete,
+  coach or clip frame. One large picture an email, counting a poster-backed clip
+  card. The picture is declared by its manifest name only: the alt text, the size
+  and the 2x file are read from `manifest.json` (`kit/app-images.ts`), so a template
+  cannot mistype them. Any picture with `showsFigures` gets the fixed caption
+  "Example from the app, with invented data." that no template can change, because a
+  fixture figure beside live text must never read as the recipient's own result. The
+  address is `${ctx.assetDir}/app/<file>`: https, the same for everyone, no query or
+  token. The picture is an optional slot: set `ctx.appImages` to false (a send before
+  the files are deployed) and every email renders without it, with an identical
+  plain-text part, which never carries a picture. `media.test.ts` runs these checks
+  on every template and sample.
 - **Escape everything a person typed.** The blocks do. A name in a subject or
   preheader goes through `firstName` and `subjectLine`.
 - **Words.** British spelling, plain direct voice, no em or en dashes anywhere
