@@ -131,6 +131,11 @@ scale) so a variant's `active:` fill fades back with the scale. It sets
 otherwise sit on top of the fill change. The scale is `prefers-reduced-motion:
 no-preference` only, while the colour still answers under reduced motion.
 
+`tap-tint` is `tap` for a control with no fill of its own (a tab, a chip, a
+row): the press takes `quick` (120 ms) and the surface tints to `surface-2`
+while it is down. Tab bar tabs and the Coach mode chip use it; use it
+bare inside athlete screens and as `athlete:tap-tint` in shared components.
+
 `Button` (`components/ui/button.tsx`) carries `athlete:tap` on every variant,
 so every athlete-shell button presses this way now. The coach's
 `coach:transition-control coach:press` is unchanged.

@@ -522,6 +522,32 @@
 }
 
 /*
+ * `tap` plus a tint, for a control with no fill of its own to deepen: a tab, a
+ * chip, a row. Same scale (0.97, motion-safe only) but the press takes
+ * `quick` (120ms) rather than `press`, so on a bare surface the change is
+ * long enough to be seen, and the surface tints to `surface-2` as it goes
+ * down. The tint is colour, so it answers under reduced motion too, which is
+ * what keeps the press from being a motion-only signal. Use it as
+ * `athlete:tap-tint` in a shared component, bare inside the athlete screens.
+ */
+@utility tap-tint {
+  -webkit-tap-highlight-color: transparent;
+  transition-property: color, background-color, border-color, opacity, scale;
+  transition-duration: var(--transition-duration-spring);
+  transition-timing-function: var(--ease-spring);
+  &:active:not(:disabled, [aria-disabled="true"]) {
+    background-color: var(--color-surface-2);
+    transition-duration: var(--transition-duration-quick);
+    transition-timing-function: var(--ease-out);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    &:active:not(:disabled, [aria-disabled="true"]) {
+      scale: 0.97;
+    }
+  }
+}
+
+/*
  * F22, the finish screen's records (components/logging/pr-celebration.tsx).
  *
  * `pr-card-in` is `row-in`, delayed by the card's place in the list:

@@ -19,8 +19,8 @@ import { cn } from "@/lib/cn";
  *
  * Keep it off /log and the other mid-set screens.
  *
- * 44px tall: the athlete's thumb target floor. `athlete:tap` gives the press
- * (docs/athlete-motion.md); the tint is the colour answer under reduced motion.
+ * 44px tall: the athlete's thumb target floor. `athlete:tap-tint` gives the press (scale and tint)
+ * (docs/athlete-motion.md).
  */
 export function CoachModeChip({ className }: { className?: string }) {
   const { state } = useSession();
@@ -29,7 +29,7 @@ export function CoachModeChip({ className }: { className?: string }) {
     <Link
       href={COACH_HOME}
       className={cn(
-        "athlete:tap flex h-11 flex-none items-center gap-2 rounded-chip border border-border px-3 text-ui text-muted active:bg-surface",
+        "athlete:tap-tint flex h-11 flex-none items-center gap-2 rounded-chip border border-border px-3 text-ui text-muted",
         className,
       )}
     >
