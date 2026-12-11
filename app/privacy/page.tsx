@@ -78,6 +78,12 @@ export const viewport = publicViewport;
  * HEALTH_CONSENT_VERSION did not move in that change; Mackey (email wiring review F1) then decided the health
  * agreement itself must say so, and it moved to 2026-12-12 with the consent copy (branch consent-copy-email).
  *
+ * 2026-12-11 (privacy-email-consent-rules, after #176): the comment emails follow the health agreement. A coach's
+ * comment (6) carries its text only while the athlete has agreed, else a text-free "A new comment from <first name>,
+ * open the app" with no count, naming neither of two coaches; any reply in a thread (7a, 7b) is emailed only while the
+ * athlete has agreed (lib/email/consent-policy.ts b2Rule). PRIVACY_VERSION stays 2026-12-12: same-day bumps are not
+ * allowed and nobody holds consent on this text yet, because #177 has not been deployed to prod.
+ *
  * 2026-12-11 (same branch, Wendy's fact-check and Mackey F5/F6, Joey's go): the Emails we send you section now
  * matches the code: clips are one email per 10-minute batch, thread emails batch for 15 minutes from the first item,
  * workout completed lists duration, first session and PR exercise names and says the link holds the athlete's id,
@@ -204,7 +210,8 @@ const SECTIONS: LegalSection[] = [
           health information. You can only use them once you have agreed to that separately, and you can take your
           agreement back at any time on Me, under Privacy. The fact that you marked days as not training, with their dates, and your
           coach&apos;s own comments are not covered by that agreement: they carry on reaching you and your coach after you
-          take it back.
+          take it back. The one change is email: the text of a coach&apos;s comment is left out of the email about it unless
+          you have agreed (see Emails we send you); the comment itself stays in the app.
         </P>
       </>
     ),
@@ -326,20 +333,23 @@ const SECTIONS: LegalSection[] = [
           </LI>
           <LI>
             <Strong>A comment on a clip, and replies in its thread.</Strong> When a coach comments on an athlete&apos;s clip,
-            the athlete gets an email. When either of them replies in that thread, the other gets one. Comments and replies
-            are gathered for 15 minutes after the first one and go in one email; the next one after that starts a new batch.
+            the athlete gets an email, with the comment text in it only while the athlete has agreed to share health data.
+            When either of them replies in that thread, the other gets an email only while the athlete has agreed to share
+            health data. Comments and replies are gathered for 15 minutes after the first one and go in one email; the next one after that starts a new batch.
           </LI>
         </UL>
         <P>
-          <Strong>The comment emails carry the words themselves.</Strong> The email shows the latest three comments or replies,
-          each cut to 280 characters, and says how many more there are in the app. The subject and the preview line never
-          carry the text; they carry the other person&apos;s first name and a count. Because the text goes in the email, it
-          also goes to Resend, and it can be health information if you or your coach write it. A coach&apos;s comment to an
-          athlete is the coach&apos;s own words and is emailed whether or not the athlete has agreed to share health
-          information. An athlete&apos;s reply to their coach is emailed only while you have agreed to share health data, and we
-          check that again at the moment of sending, so taking the agreement back stops an email that has not gone yet.
-          If you have not agreed, your replies are not emailed to your coach at all. No email carries your
-          bodyweight or your notes.
+          <Strong>The comment emails carry the words themselves, while you have agreed.</Strong> When an email shows text,
+          it shows the latest three comments or replies, each cut to 280 characters, and says how many more there are in
+          the app. The subject and the preview line never carry the text; they carry the other person&apos;s first name and,
+          when the email shows text, a count. Because the text goes in the email, it also goes to Resend, and it can be
+          health information if you or your coach write it. A coach&apos;s comment to an athlete includes its text only while
+          the athlete has agreed to share health data. Otherwise the athlete gets an email that says only &ldquo;A new comment
+          from&rdquo; the coach&apos;s first name and &ldquo;open the app&rdquo;, with no text and no count; if the batch holds comments
+          from two coaches, it names neither. A reply in a thread, whether it is the coach&apos;s to the athlete or the
+          athlete&apos;s to the coach, is emailed only while the athlete has agreed to share health data, and we check that
+          again at the moment of sending, so taking the agreement back stops an email that has not gone yet. If the athlete
+          has not agreed, replies are not emailed at all. No email carries your bodyweight or your notes.
         </P>
         <P>
           <Strong>We cannot take an email back.</Strong> Taking back your health agreement, or deleting what we hold, does
@@ -387,7 +397,7 @@ const SECTIONS: LegalSection[] = [
             <Strong>Resend</Strong> sends our emails: account emails, such as password resets, the two waiting-list emails
             described above, and the notification emails under Emails we send you. For each email, your email address, your
             name as it appears in the email, its subject and its full text go to Resend so it can deliver it. For the
-            comment and reply emails that text includes the comment or reply itself, which can be health information. Resend
+            comment and reply emails, while the athlete has agreed to share health data, that text includes the comment or reply itself, which can be health information. Resend
             states that it keeps the content and logs of what it sent for 30 days. We also email ourselves a copy of
             each request (the address, how many athletes you coach, the form and the time) so we know someone asked; Resend
             delivers that copy too, and it sits in our mailbox, hosted by Google (Gmail).{" "}

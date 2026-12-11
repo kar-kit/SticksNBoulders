@@ -88,7 +88,7 @@ describe("the privacy page's email claims match the code constants", () => {
   });
 
   it("athlete-reply rule uses the agreed wording", () => {
-    expect(text()).toContain("emailed only while you have agreed to share health data");
+    expect(text()).toContain("is emailed only while the athlete has agreed to share health data, and we check that again at the moment of sending");
   });
 
   it("Resend: states only what the research found as fact, as Resend's statements, and leaves one Gap for the sending region", () => {
