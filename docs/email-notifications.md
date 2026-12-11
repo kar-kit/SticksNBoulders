@@ -345,8 +345,9 @@ altogether, `systemctl disable --now snb-email-flush.timer`.
 
 ## What is not built yet
 
-- **Producers.** Nothing writes `email_outbox` rows: the notify Function's new
-  events, `POST /api/signup`, `POST /api/program` via `after()`, the weekly
+- **Producers.** The notify Function's producers (workout completed, clips ready,
+  comments and replies) are built, off by default, in `docs/email-producers.md`.
+  Still to do: `POST /api/signup`, `POST /api/program` via `after()`, the weekly
   summary job (design C3, D1 to D5). One small PR each.
 - **Matching the producers to the content port's row conventions** (table above).
 - **The weekly timer.** `OnCalendar=Sun *-*-* 18:00:00 Europe/London`, with the
