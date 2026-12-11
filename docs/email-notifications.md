@@ -318,7 +318,10 @@ resend.com/docs/knowledge-base/account-quotas-and-limits, read 2026-12-11] The d
 plan** (100 emails a day), is a **UTC calendar day** that resets at 00:00 UTC (not a rolling 24 hours),
 counts **received** mail as well as sent, and counts every To, CC and BCC. Over it, the API answers
 **429 `daily_quota_exceeded`** and does not queue or retry the email. Paid plans have a monthly quota
-only. [Unverified] which plan this account is on; read it on Resend's Usage page.
+only. [Fact: Joey, relayed by Manager 4, 2026-12-11] This account is on the **Free plan**: 100 emails a day,
+3,000 a month, 10 requests a second. Moving to Pro lifts the daily cap, so raise `EMAIL_DAILY_BUDGET` in the
+unit's environment and restart; no code change. [Unverified] the 3,000 a month figure against Resend's
+current page (the monthly cap is not tracked by the flusher; 90 a day is at most 2,790 in a 31-day month).
 
 **`EMAIL_DAILY_BUDGET`** is the most this flusher sends in one UTC day. Set it **below** the provider's
 quota: the quota is shared with every other email the team sends (password resets and the waiting-list
