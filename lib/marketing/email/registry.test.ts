@@ -133,7 +133,8 @@ describe.each(cases)("$name", ({ t, s, scheme }) => {
   it("has a real plain-text part: no markup, wrapped, and the footer links match the page", () => {
     expect(mail.text.length).toBeGreaterThan(20);
     expect(mail.text).not.toMatch(/<[a-z/][^>]*>/i);
-    for (const line of mail.text.split("\n")) expect(line.length, line).toBeLessThanOrEqual(72);
+    // wrap() keeps a word longer than the width whole, so a long address on its own line is allowed to pass 72.
+    for (const line of mail.text.split("\n")) if (line.includes(" ")) expect(line.length, line).toBeLessThanOrEqual(72);
   });
 
   // No control for email notifications exists (design E1 to E3, not built), so nothing may promise one:
