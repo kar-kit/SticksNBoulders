@@ -6,7 +6,9 @@
 export { defineBlockEmail, type BlockEmailSpec } from "./define";
 export { defineEmail, AUDIENCES, type AnyEmailTemplate, type Audience, type Block, type EmailContext, type EmailTemplate, type RenderedEmail, type Sample, type Scheme } from "./types";
 export { renderEmail, controllerLine, MANAGE_NOTIFICATIONS_LIVE, MANAGE_PATH, type LayoutOptions, type LayoutScheme } from "./layout";
+export { APP_IMAGE_CAPTION, appImage } from "./app-images";
 export {
+  appScreenshot,
   button,
   clip,
   clipCard,

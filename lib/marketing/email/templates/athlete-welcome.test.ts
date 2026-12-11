@@ -65,8 +65,11 @@ describe("athlete welcome", () => {
     expect(mail.text.replace(/\s+/g, " ")).toContain("Joey Pang, a sole trader trading as Sticks N Boulders");
   });
 
-  it("loads no image at all: nothing to track, nothing to block", () => {
-    expect(mail.html).not.toMatch(/<img\b/i);
+  it("loads at most the one app picture, from our own asset directory: no pixel, no background image", () => {
+    const imgs = mail.html.match(/<img\b[^>]*>/gi) ?? [];
+    expect(imgs).toHaveLength(1);
+    expect(imgs[0]).toContain(`src="${TEST_CTX.assetDir}/app/`);
+    expect(template.render(DATA, { ...TEST_CTX, appImages: false }).html).not.toMatch(/<img\b/i);
     expect(mail.html).not.toMatch(/background(?:-image)?[:=]/i);
   });
 
@@ -97,5 +100,42 @@ describe("athlete welcome", () => {
 
   it("promises nothing about price, caps, dates or scarcity", () => {
     expect(mail.text).not.toMatch(/[£$€]|\bfree\b|\bprice\b|\bcap\b|\blimited\b|\bhurry\b|\b20\d\d\b/i);
+  });
+});
+
+describe("athlete welcome: the app picture", () => {
+  const NO_PICTURES = { ...TEST_CTX, appImages: false };
+  const pictureOf = (html: string) => html.match(/<img src="([^"]*\/email\/app\/[^"]*)"[^>]*alt="([^"]*)"/);
+  const caption = "Example from the app, with invented data.";
+
+  it("shows Today when a coach who can see the athlete is linked, and the mid-session Log screen otherwise", () => {
+    const withCoach = pictureOf(render(DATA).html);
+    expect(withCoach?.[1]).toBe(`${TEST_CTX.assetDir}/app/app-today.png`);
+    expect(withCoach?.[2]).toBe("The Today screen in Sticks N Boulders: today&#39;s lifts, a note from the coach and a Start today&#39;s session button.");
+    expect(pictureOf(render({ ...DATA, linkStatus: "already-linked" }).html)?.[1]).toBe(`${TEST_CTX.assetDir}/app/app-today.png`);
+    for (const data of [
+      { athleteName: "Sam Example", coachName: null, linkStatus: null },
+      { athleteName: "Sam Example", coachName: "Rae Example", linkStatus: "linked-not-visible" },
+    ] satisfies AthleteWelcomeData[]) {
+      expect(pictureOf(render(data).html)?.[1], JSON.stringify(data)).toBe(`${TEST_CTX.assetDir}/app/app-log-midsession.png`);
+    }
+  });
+
+  it("captions it as an example, once, and links it to Today like the button", () => {
+    const html = render(DATA).html;
+    expect(visibleText(html)).toContain(caption);
+    expect(html.split(caption)).toHaveLength(2);
+    expect(urlsIn(html).filter((u) => u === `${TEST_CTX.appUrl}/today`).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("is whole without the picture: same words, same plain text, no picture", () => {
+    for (const data of [DATA, { athleteName: "Sam Example", coachName: null, linkStatus: null } satisfies AthleteWelcomeData]) {
+      const full = render(data);
+      const bare = template.render(data, NO_PICTURES);
+      expect(bare.html).not.toContain("/email/app/");
+      expect(bare.text).toBe(full.text);
+      expect(flat(visibleText(bare.html))).toBe(flat(visibleText(full.html).replace(caption, "")));
+      expect(full.text).not.toContain(caption);
+    }
   });
 });
