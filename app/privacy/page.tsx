@@ -62,6 +62,10 @@ export const viewport = publicViewport;
  * the four protected whole-server archives (January 2025, May 2025, 20 and 25
  * September 2026) predate every account and are not backups of anyone's
  * account (docs/backups.md). The version moved to 2026-12-08, and to 2026-12-09 (db6ae98) after the later wording changes.
+ * 2026-12-11 (Mackey review of PR #168, Joey's go): the Health information paragraph now calls only bodyweight
+ * (with notes, comments and video) health information, and says sex and training figures are ordinary data the coach
+ * sees once linked; the Training bullet adds self-reported maxes. PRIVACY_VERSION and HEALTH_CONSENT_VERSION moved to
+ * 2026-12-11 together, because this narrows what the health agreement covers.
  *
  * [SME to confirm] the health wording as a whole: that explicit consent is the
  * right basis for bodyweight, notes and video; that holding withdrawn data for
@@ -138,8 +142,8 @@ const SECTIONS: LegalSection[] = [
             units, and a profile photo if you add one.
           </LI>
           <LI>
-            <Strong>Training.</Strong> Sessions and sets with load, reps, RPE and flags, notes you write, estimated and
-            recorded maxes, custom exercises, bodyweight entries, and days you mark as not training, with an optional note.
+            <Strong>Training.</Strong> Sessions and sets with load, reps, RPE and flags, notes you write, estimated,
+            recorded and self-reported maxes, custom exercises, bodyweight entries, and days you mark as not training, with an optional note.
           </LI>
           <LI>
             <Strong>Video.</Strong> Clips you attach to a set. They show whoever is in the shot and can include your voice.
@@ -163,9 +167,11 @@ const SECTIONS: LegalSection[] = [
           we do, a payment provider will handle card details and we will update this policy first.
         </P>
         <P>
-          <Strong>Health information.</Strong> Bodyweight, sex and training load are information about your body. Notes,
-          comments and video can reveal injury, illness or pain if you choose to write or show it. We show all of this only to
-          the people listed in section 4 and never use it for advertising.
+          <Strong>Health information.</Strong> Your bodyweight is information about your body. Notes, comments and video
+          can reveal injury, illness or pain if you choose to write or show it. We show all of this only to the people
+          listed in section 4 and never use it for advertising. Your sex, which we use to work out DOTS, and your training
+          figures (load, reps, RPE and your maxes) are ordinary profile and training data. We do not treat them as health
+          information, so they are not part of the separate health agreement, and your coach can see them once you link.
         </P>
         <P>
           We treat your bodyweight, your notes on sets, sessions and days you mark as not training, your replies on clips, and your video as

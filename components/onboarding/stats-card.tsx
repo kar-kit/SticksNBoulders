@@ -18,10 +18,13 @@ import { fetchReferenceMaxes } from "@/lib/strength/reference-max-store";
  * "Add your best lifts, sex and bodyweight" (docs/onboarding.md).
  *
  * Not a dialog and never in the way: it sits above the Start button, takes no
- * focus, and navigation never waits on it. "Not now" dismisses it for good, as
- * an account pref (the same mechanism as the landing mode), and it never shows
- * again after that, after the /welcome step was finished or skipped, or once
- * there is nothing left to give it.
+ * focus, and navigation never waits on it. It shows ONCE (Joey, 11 Dec 2026,
+ * after Mr. Mackey's note that a repeating prompt for optional data is excessive):
+ * the first time it renders it records the account pref (the same mechanism as
+ * the landing mode, `snb_stats_prompt`), stays on screen for that visit, and
+ * never shows again. "Not now" just hides it sooner. After that the Me row,
+ * Best lifts, is the only way back. It also never shows after the /welcome step
+ * was finished or skipped, or once there is nothing left to give it.
  *
  * It never shows to a coach (anyone with athletes linked, or who has ever
  * chosen coach mode), never offline, and renders nothing until its reads have
@@ -64,6 +67,9 @@ export function StatsCard({ userId, exercises }: { userId: string; exercises: re
         });
         const visible = showStatsCard({ isCoach: false, promptDone: false, gaps });
         setShow(visible);
+        // Seen: record it now, not on dismissal, so this visit is the only one.
+        // The card stays up for the rest of this mount (see the render guard).
+        if (visible) void recordStatsPromptDone();
         // Complete, and the library gave us all three lifts to be sure: record
         // it, so a later change (the health consent being given, say) cannot
         // bring the card back.
@@ -77,7 +83,9 @@ export function StatsCard({ userId, exercises }: { userId: string; exercises: re
     };
   }, [wanted, userId, exercises, recordStatsPromptDone]);
 
-  if (!wanted || !show) return null;
+  // Not `wanted`: recording the pref flips that false while the card is still
+  // the one showing this visit. `show` is only ever set from a pass that was wanted.
+  if (!show) return null;
 
   return (
     <section

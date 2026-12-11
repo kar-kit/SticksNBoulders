@@ -120,6 +120,43 @@ describe("who sees it", () => {
   });
 });
 
+describe("showing once (Joey, 11 Dec 2026)", () => {
+  it("records the pref as soon as it is shown, and stays on screen for that visit", async () => {
+    mount();
+    expect(await screen.findByRole("region", { name: "Add your numbers" })).toBeVisible();
+    await waitFor(() => expect(server.prefs).toMatchObject({ snb_mode: "athlete", snb_stats_prompt: "done" }));
+    await settle();
+    // The pref flipping must not take the card away mid-visit.
+    expect(card()).not.toBeNull();
+    expect(screen.getByRole("link", { name: "Add them" })).toHaveAttribute("href", "/me/stats");
+  });
+
+  it("does not come back on the next visit, whether or not it was dismissed", async () => {
+    const first = mount();
+    expect(await screen.findByRole("region", { name: "Add your numbers" })).toBeVisible();
+    await waitFor(() => expect(server.prefs).toHaveProperty("snb_stats_prompt", "done"));
+    first.unmount();
+    mount();
+    await settle();
+    expect(card()).toBeNull();
+  });
+
+  it("is not recorded for a coach, who is never shown it", async () => {
+    server.prefs = { snb_mode: "athlete", snb_chose_coach: true };
+    mount();
+    await settle();
+    expect(server.prefs).not.toHaveProperty("snb_stats_prompt");
+  });
+
+  it("is not recorded when a read fails, because nothing was shown", async () => {
+    server.failReads.add("reference_maxes");
+    mount();
+    await settle();
+    expect(card()).toBeNull();
+    expect(server.prefs).not.toHaveProperty("snb_stats_prompt");
+  });
+});
+
 describe("dismissing", () => {
   it("Not now hides it and stores the pref, merged into the others", async () => {
     mount();

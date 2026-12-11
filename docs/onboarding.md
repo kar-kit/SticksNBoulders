@@ -154,14 +154,20 @@ toggle here does not change the profile's saved unit.
 percentage, never count as a PR or record, and never enter DOTS. The mechanics
 are in `docs/reference-maxes.md`.
 
-**Existing athletes: one card.** Today shows a single dismissible card, "Add your
+**Existing athletes: one card, shown once.** Today shows a single card, "Add your
 best lifts, sex and bodyweight", above the Start button (`StatsCard`). "Add them"
-opens Me, Best lifts (`/me/stats`, the same form, variant `me`); "Not now"
-dismisses it for good as the `snb_stats_prompt` account pref, the same
-mechanism as `snb_mode`. The card:
+opens Me, Best lifts (`/me/stats`, the same form, variant `me`). Joey, 11 Dec
+2026 (after Mr. Mackey's note that a repeating prompt for optional data is
+excessive): **the first render is the showing.** The moment the card is shown it
+records the `snb_stats_prompt` account pref (the same mechanism as `snb_mode`),
+stays on screen for that visit, and never shows again; "Not now" only hides it
+sooner. The Me row, Best lifts, which is always there, is the only way back. The
+card:
 
 - never shows to a coach (links, or `snb_chose_coach`), offline, or after
   `snb_stats_prompt` is set;
+- records nothing when it is not shown (a coach, a failed read, nothing to add
+  beyond what it already records as complete);
 - renders nothing until its reads land, and nothing if a read fails (a card that
   guesses is worse than none);
 - hides, and records `snb_stats_prompt`, once all three maxes, a sex and (only if
