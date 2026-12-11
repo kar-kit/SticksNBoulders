@@ -188,6 +188,29 @@ describe("it never gets in the way of the write", () => {
     expect(outboxWrites()).toEqual([]);
   });
 
+  it("a planning failure after the write (classifier or outbox client throws) is logged and never a 500", async () => {
+    const { weekId } = await seed(COACH, ATHLETE);
+    const events = await import("@/lib/email/producers/program-events");
+    vi.spyOn(events, "classifyProgramOp").mockImplementation(() => {
+      throw new Error("classifier blew up");
+    });
+    const result = await call(COACH, { op: "publishWeek", weekId });
+    expect(result.status).toBe(200);
+    expect(appwrite.tables.program_weeks.find((w) => w.$id === weekId)?.status).toBe("published");
+    expect(rows()).toEqual([]);
+    expect(console.error).toHaveBeenCalledWith("[program] email not planned", expect.any(Error));
+  });
+
+  it("an unreadable state before the write plans no email and does not fail the write", async () => {
+    const { weekId } = await seed(COACH, ATHLETE);
+    const events = await import("@/lib/email/producers/program-events");
+    vi.spyOn(events, "readProgramFacts").mockRejectedValue(new Error("facts unreadable"));
+    const result = await call(COACH, { op: "publishWeek", weekId });
+    expect(result.status).toBe(200);
+    expect(appwrite.tables.program_weeks.find((w) => w.$id === weekId)?.status).toBe("published");
+    expect(rows()).toEqual([]);
+  });
+
   it("stores no name, no address and no program text in the row", async () => {
     const { weekId } = await seed(COACH, ATHLETE);
     await ok(COACH, { op: "publishWeek", weekId });

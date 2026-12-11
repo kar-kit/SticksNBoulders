@@ -197,8 +197,10 @@ describe("a real run with the switch on refuses to start unless everything is de
   });
 });
 
+const LIVE_ENV = { EMAIL_NOTIFICATIONS_LIVE: "on", EMAIL_UNSUBSCRIBE_KEYS: `1:${"u".repeat(40)}`, RESEND_API_KEY: "r".repeat(30), HEALTH_CONSENT_GATE: "on" };
+
 describe("a content port that throws", () => {
-  it("leaves the row pending rather than sent or burned", async () => {
+  it("is never sent or burned: the row goes back five minutes with its attempts untouched, and the run exits 1", async () => {
     const p = ports([due()]);
     p.real.content = {
       async facts() {
@@ -208,9 +210,94 @@ describe("a content port that throws", () => {
         throw new Error("boom");
       },
     };
-    const { logs } = await run([], { EMAIL_NOTIFICATIONS_LIVE: "on", EMAIL_UNSUBSCRIBE_KEYS: `1:${"u".repeat(40)}`, RESEND_API_KEY: "r".repeat(30), HEALTH_CONSENT_GATE: "on" }, p);
+    const finishes: unknown[] = [];
+    p.real.store.finish = async (_row, outcome) => {
+      p.calls.push("finish");
+      finishes.push(outcome);
+    };
+    const { code, logs } = await run([], LIVE_ENV, p);
+    expect(code).toBe(1);
     expect(p.calls).not.toContain("claim");
-    expect(p.calls).not.toContain("finish");
+    expect(finishes).toEqual([expect.objectContaining({ to: "retry", attempts: 0 })]);
     expect(logs.join("\n")).toContain("errors=1");
+    expect(logs.join("\n")).not.toContain("boom");
+  });
+});
+
+describe("exit code", () => {
+  it("is 0 for a clean live run and for a dry run", async () => {
+    expect((await run([], LIVE_ENV)).code).toBe(0);
+    expect((await run([], {})).code).toBe(0);
+  });
+
+  it("is 1 when a send is unconfirmed (the provider answered 409 invalid_idempotent_request), and the row is never retried", async () => {
+    const p = ports([due()]);
+    p.real.makeMailer = () => async () => ({ ok: false, error: "http-409", detail: "invalid_idempotent_request" });
+    const finishes: unknown[] = [];
+    p.real.store.finish = async (_row, outcome) => {
+      finishes.push(outcome);
+    };
+    const { code, logs } = await run([], LIVE_ENV, p);
+    expect(code).toBe(1);
+    expect(finishes).toEqual([expect.objectContaining({ to: "skipped", reason: "sent-unconfirmed" })]);
+    expect(logs.join("\n")).toContain("unconfirmed=1");
+  });
+
+  it("is 1 when a row fails for good (the fifth definitive refusal)", async () => {
+    const row = { ...due(), attempts: 4 };
+    const p = ports([row]);
+    p.real.makeMailer = () => async () => ({ ok: false, error: "http-422" });
+    const { code, logs } = await run([], LIVE_ENV, p);
+    expect(code).toBe(1);
+    expect(logs.join("\n")).toContain("failed=1");
+  });
+
+  it("is 0 for a retry that will heal itself: an ambiguous failure is not an alert on its own", async () => {
+    const p = ports([due()]);
+    p.real.makeMailer = () => async () => ({ ok: false, error: "timeout" });
+    const { code, logs } = await run([], LIVE_ENV, p);
+    expect(code).toBe(0);
+    expect(logs.join("\n")).toContain("retried=1");
+  });
+});
+
+describe("--heartbeat", () => {
+  const dueAgo = (minutes: number) => ({ ...due(), due_at: new Date(NOW.getTime() - minutes * 60_000).toISOString() });
+
+  it("does nothing and exits 0 while the live switch is off", async () => {
+    const p = ports([dueAgo(120)]);
+    const { code } = await run(["--heartbeat"], {}, p);
+    expect(code).toBe(0);
+    expect(p.calls).toEqual([]);
+  });
+
+  it("exits 0 when nothing is due", async () => {
+    const { code, logs } = await run(["--heartbeat"], LIVE_ENV, ports([]));
+    expect(code).toBe(0);
+    expect(logs.join("\n")).toContain("nothing due");
+  });
+
+  it("exits 0 for a row that has waited less than fifteen minutes", async () => {
+    const { code } = await run(["--heartbeat"], LIVE_ENV, ports([dueAgo(14)]));
+    expect(code).toBe(0);
+  });
+
+  it("exits 1 for a row that has waited more than fifteen minutes", async () => {
+    const { code, logs } = await run(["--heartbeat"], LIVE_ENV, ports([dueAgo(16)]));
+    expect(code).toBe(1);
+    expect(logs.join("\n")).toContain("STALE");
+  });
+
+  it("is read-only: it claims, sends and writes nothing, builds no mailer and logs no address or id", async () => {
+    const p = ports([dueAgo(60)]);
+    const { logs } = await run(["--heartbeat"], LIVE_ENV, p);
+    expect(p.calls).toEqual(["listDue"]);
+    expect(p.mailers).toEqual([]);
+    const text = logs.join("\n");
+    for (const secret of ["sam@example.com", "athlete_sam", "r".repeat(30), "u".repeat(40)]) expect(text).not.toContain(secret);
+  });
+
+  it("refuses an unknown argument next to it", async () => {
+    expect((await run(["--heartbeat", "--nope"], LIVE_ENV)).code).toBe(2);
   });
 });

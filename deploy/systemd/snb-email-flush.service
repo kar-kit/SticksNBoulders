@@ -23,6 +23,9 @@
 [Unit]
 Description=SNB email flusher (a dry run until it is switched on in /etc/snb/email.env)
 Wants=network-online.target
+# A non-zero exit (a failed run, or for the flusher a row that errored, failed for good or is unconfirmed) tells Joey on Telegram,
+# once per 30 minutes per unit (snb-email-alert@.service). Exit 75 is a success and alerts nobody.
+OnFailure=snb-email-alert@%n.service
 After=network-online.target docker.service
 
 [Service]

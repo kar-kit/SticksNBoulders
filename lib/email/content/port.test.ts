@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { decide, type Cleared, type B2Rule } from "../consent-policy";
+import { ownerProof } from "@/appwrite/documents/provenance";
 import { flushOnce, type BuiltForSend, type ContentPort, type Finish, type OutboxRow, type OutboxStore } from "../flusher";
 import { OUTBOX_KINDS } from "../outbox";
 import { UNSUBSCRIBE_TARGET } from "@/lib/marketing/email/kit/headers";
@@ -30,6 +31,7 @@ const row = (over: Partial<OutboxRow> & Pick<OutboxRow, "kind" | "recipientId" |
   cutoff: null,
   attempts: 0,
   claimedAt: null,
+  createdAt: null,
   ...over,
 });
 
@@ -51,12 +53,22 @@ const st = (id: string, session: string, index: number, load: number, reps: numb
   ...over,
 });
 
+/** The user-writable tables carry the stamp their own author's write helper would give them; a forged row does not. */
+const STAMPED = ["profiles", "sessions", "sets", "set_comments"] as const;
+function stamped(tables: Record<string, Row[]>): Record<string, Row[]> {
+  const out = { ...tables };
+  for (const table of STAMPED) {
+    out[table] = (tables[table] ?? []).map((r) => ("$permissions" in r ? r : { ...r, $permissions: ownerProof(table, r) ?? [] }));
+  }
+  return out;
+}
+
 function world(over: { tables?: Record<string, Row[]>; emails?: Record<string, string | null> } = {}): FakeReader {
   const reader = fakeReader(
-    {
+    stamped({
       profiles: [
-        { $id: "p1", user_id: "coach1", display_name: "Casey Coach" },
-        { $id: "p2", user_id: "ath1", display_name: "Alex Athlete" },
+        { $id: "coach1", user_id: "coach1", display_name: "Casey Coach" },
+        { $id: "ath1", user_id: "ath1", display_name: "Alex Athlete" },
       ],
       coach_athlete_links: [{ $id: "l1", coach_id: "coach1", athlete_id: "ath1", status: "active", linked_at: "2026-12-05T10:00:00.000Z" }],
       exercises: [ex("squat", "Squat", "squat"), ex("bench", "Bench Press", "bench press")],
@@ -82,7 +94,7 @@ function world(over: { tables?: Record<string, Row[]>; emails?: Record<string, s
         { $id: "cm2", set_id: "set-a", athlete_id: "ath1", author_id: "ath1", body: "Thanks coach, it felt quick", parent_id: "cm1", created_at: "2026-12-13T17:55:00.000Z" },
       ],
       ...over.tables,
-    },
+    }),
     { coach1: ADDR.coach, ath1: ADDR.athlete, ...over.emails },
   );
   reader.files.set("set_videos/vid1", "2026-12-13T17:50:00.000Z");
@@ -115,10 +127,10 @@ const ROWS = {
 };
 
 /** Runs facts then build, as the engine does, with the right B2 proof. */
-async function built(port: ContentPort, r: OutboxRow): Promise<BuiltForSend> {
+async function built(port: ContentPort, r: OutboxRow, cutoff?: Date): Promise<BuiltForSend> {
   const facts = await port.facts(r);
   if ("skip" in facts) throw new Error(`skipped: ${facts.skip}`);
-  const made = await port.build(r, cleared(facts.b2));
+  const made = await port.build(r, cleared(facts.b2), cutoff);
   if ("skip" in made) throw new Error(`skipped: ${made.skip}`);
   return made;
 }
@@ -262,9 +274,9 @@ describe("the facts the engine decides on", () => {
     expect(await facts(ROWS.program_updated)).toEqual({ prefKind: "program_updated", b2: "always", consentAthleteId: null });
     expect(await facts(ROWS.workout_completed)).toEqual({ prefKind: "workout_completed", b2: "degrade", consentAthleteId: "ath1" });
     expect(await facts(ROWS.weekly_summary)).toEqual({ prefKind: "weekly_summary", b2: "always", consentAthleteId: null });
-    expect(await facts(ROWS.clips_ready)).toEqual({ prefKind: "clips_ready", b2: "gated", consentAthleteId: "ath1" });
-    expect(await facts(ROWS.comment)).toEqual({ prefKind: "comment", b2: "always", consentAthleteId: "ath1" });
-    expect(await facts(ROWS.athleteReply)).toEqual({ prefKind: "thread_reply", b2: "gated", consentAthleteId: "ath1" });
+    expect(await facts(ROWS.clips_ready)).toEqual({ prefKind: "clips_ready", b2: "gated", consentAthleteId: "ath1", windowed: true });
+    expect(await facts(ROWS.comment)).toEqual({ prefKind: "comment", b2: "always", consentAthleteId: "ath1", windowed: true });
+    expect(await facts(ROWS.athleteReply)).toEqual({ prefKind: "thread_reply", b2: "gated", consentAthleteId: "ath1", windowed: true });
   });
 
   it("a coach reply to a thread is the always-sent thread_reply, and an athlete reply is gated", async () => {
@@ -277,7 +289,7 @@ describe("the facts the engine decides on", () => {
       },
     });
     const facts = await portFor(reader).facts(ROWS.comment);
-    expect(facts).toEqual({ prefKind: "thread_reply", b2: "always", consentAthleteId: "ath1" });
+    expect(facts).toEqual({ prefKind: "thread_reply", b2: "always", consentAthleteId: "ath1", windowed: true });
     const email = await built(portFor(reader), ROWS.comment);
     expect(email.unsubscribe).toBe("thread_reply");
     expect(visibleText(email.html)).toContain("Yes, good depth");
@@ -371,8 +383,8 @@ describe("hostile text", () => {
     const reader = world({
       tables: {
         profiles: [
-          { $id: "p1", user_id: "coach1", display_name: HOSTILE },
-          { $id: "p2", user_id: "ath1", display_name: HOSTILE },
+          { $id: "coach1", user_id: "coach1", display_name: HOSTILE },
+          { $id: "ath1", user_id: "ath1", display_name: HOSTILE },
         ],
         exercises: [ex("squat", HOSTILE, "squat")],
         programs: [{ $id: "prog1", coach_id: "coach1", athlete_id: "ath1", name: HOSTILE, status: "published" }],
@@ -420,13 +432,72 @@ describe("hostile text", () => {
   });
 });
 
+describe("a stranger cannot put words in a thread email or displace the real one", () => {
+  const STRANGER_TEXT = "STRANGER-PHISHING-TEXT click here";
+  const comment = (id: string, author: string, body: string, at: string, over: Row = {}): Row => ({ $id: id, set_id: "set-a", athlete_id: "ath1", author_id: author, body, parent_id: null, created_at: at, ...over });
+  const coachWords = comment("cm1", "coach1", "Great bar speed", "2026-12-13T17:50:00.000Z");
+  const athleteWords = comment("cm2", "ath1", "Thanks coach, it felt quick", "2026-12-13T17:55:00.000Z", { parent_id: "cm1" });
+  const strangerWords = comment("cm9", "stranger", STRANGER_TEXT, "2026-12-13T17:52:00.000Z");
+
+  it("to the athlete: only a linked coach's words are quoted, and the real email is still sent", async () => {
+    const reader = world({ tables: { set_comments: [coachWords, strangerWords, athleteWords] } });
+    const email = await built(portFor(reader), ROWS.comment);
+    expect(visibleText(email.html)).toContain("Great bar speed");
+    expect(email.html + email.text + email.subject).not.toContain("STRANGER-PHISHING");
+  });
+
+  it("to the athlete: a stranger's comment alone is not an email (unlinked), and a revoked coach's words are not quoted", async () => {
+    const onlyStranger = world({ tables: { set_comments: [strangerWords] } });
+    expect(await portFor(onlyStranger).facts(ROWS.comment)).toEqual({ skip: "unlinked" });
+    const revoked = world({
+      tables: { set_comments: [coachWords, athleteWords], coach_athlete_links: [{ $id: "l1", coach_id: "coach1", athlete_id: "ath1", status: "revoked" }] },
+    });
+    expect(await portFor(revoked).facts(ROWS.comment)).toEqual({ skip: "unlinked" });
+  });
+
+  it("to the coach: only the athlete's replies are quoted, never a stranger's", async () => {
+    const reader = world({ tables: { set_comments: [coachWords, athleteWords, strangerWords] } });
+    const email = await built(portFor(reader), ROWS.athleteReply);
+    expect(visibleText(email.html)).toContain("Thanks coach, it felt quick");
+    expect(email.html + email.text).not.toContain("STRANGER-PHISHING");
+    expect(email.html + email.text).not.toContain("Great bar speed");
+  });
+
+  it("a forged comment (an author_id its writer cannot vouch for) is dropped, so a coach's name cannot be borrowed", async () => {
+    const forged = comment("cm8", "coach1", "FORGED-IN-THE-COACHS-NAME", "2026-12-13T17:51:00.000Z", { $permissions: ownerProof("set_comments", { author_id: "stranger" }) });
+    const email = await built(portFor(world({ tables: { set_comments: [coachWords, forged] } })), ROWS.comment);
+    expect(email.html + email.text).not.toContain("FORGED-IN-THE-COACHS-NAME");
+    expect(visibleText(email.html)).toContain("Great bar speed");
+    // And alone, it is nothing: not even a reason to look at the row again.
+    expect(await portFor(world({ tables: { set_comments: [forged] } })).facts(ROWS.comment)).toEqual({ skip: "no-content" });
+  });
+
+  it("a comment that names the athlete but sits on another set is not read", async () => {
+    const elsewhere = comment("cm7", "coach1", "ON-ANOTHER-SET", "2026-12-13T17:51:00.000Z", { set_id: "set-zzz" });
+    const email = await built(portFor(world({ tables: { set_comments: [coachWords, elsewhere] } })), ROWS.comment);
+    expect(email.html + email.text).not.toContain("ON-ANOTHER-SET");
+  });
+
+  it("a forged set, session or profile is not trusted: nothing is built from it", async () => {
+    const forgedSet = st("set-a", "s1", 0, 200, 1, "2026-12-08T17:30:00.000Z", { $permissions: ownerProof("sets", { athlete_id: "stranger" }) });
+    expect(await portFor(world({ tables: { sets: [forgedSet], set_comments: [coachWords] } })).facts(ROWS.comment)).toEqual({ skip: "no-content" });
+    const forgedSession = { $id: "s1", athlete_id: "ath1", started_at: "2026-12-08T17:00:00.000Z", finished_at: "2026-12-08T18:10:00.000Z", $permissions: ownerProof("sessions", { athlete_id: "stranger" }) };
+    expect(await portFor(world({ tables: { sessions: [forgedSession] } })).facts(ROWS.workout_completed)).toEqual({ skip: "empty" });
+    // A squatted profile is not a name: the squatter's row does not use the athlete's id.
+    const squat = world({ tables: { profiles: [{ $id: "stranger", user_id: "ath1", display_name: "SQUATTER", $permissions: ownerProof("profiles", { user_id: "stranger" }) }] } });
+    expect(visibleText((await built(portFor(squat), ROWS.access_redeemed)).html)).not.toContain("SQUATTER");
+  });
+});
+
 describe("thread windows", () => {
-  it("returns the upper bound as the cutoff to record: the row's own, else now", async () => {
+  it("builds up to the cutoff the claim fixed, else up to the row's own, else now: a later comment is the next window's", async () => {
     const port = portFor(world());
-    expect((await built(port, ROWS.comment)).cutoff).toEqual(NOW);
-    const bounded = row({ ...ROWS.comment, id: "r-bounded", cutoff: new Date("2026-12-13T17:52:00.000Z") });
-    const email = await built(port, bounded);
-    expect(email.cutoff).toEqual(new Date("2026-12-13T17:52:00.000Z"));
+    // The claim fixed 17:52 (the athlete's reply at 17:55 and anything later is not in this window, and is not the coach's anyway).
+    const early = await built(port, ROWS.comment, new Date("2026-12-13T17:52:00.000Z"));
+    expect(visibleText(early.html)).toContain("Great bar speed");
+    await expect(built(portFor(world()), row({ ...ROWS.comment, id: "r-too-early" }), new Date("2026-12-13T17:49:00.000Z"))).rejects.toThrow("no-content");
+    const own = row({ ...ROWS.comment, id: "r-bounded", cutoff: new Date("2026-12-13T17:52:00.000Z") });
+    expect(visibleText((await built(portFor(world()), own)).html)).toContain("Great bar speed");
   });
 
   it("with no `since`, looks back fifteen minutes from the due time", async () => {
@@ -442,15 +513,15 @@ describe("thread windows", () => {
     expect(visibleText((await built(port, at("2026-12-13T17:49:59.999Z"))).html)).toContain("Great bar speed");
     // Only the athlete's own 17:55 comment is left in that window, and the athlete is the recipient.
     await expect(built(portFor(world()), at("2026-12-13T17:50:00.000Z"))).rejects.toThrow("empty");
-    const bounded = await built(portFor(world()), at("2026-12-13T17:40:00.000Z", { cutoff: new Date("2026-12-13T17:50:00.000Z") }));
+    const bounded = await built(portFor(world()), at("2026-12-13T17:40:00.000Z"), new Date("2026-12-13T17:50:00.000Z"));
     expect(visibleText(bounded.html)).toContain("Great bar speed");
   });
 
   it("a clip batch reads the same window over upload times, and a clip after the cutoff waits for the next one", async () => {
     const port = portFor(world());
-    expect((await built(port, ROWS.clips_ready)).cutoff).toEqual(NOW);
-    const early = row({ ...ROWS.clips_ready, id: "r-early", cutoff: new Date("2026-12-13T17:45:00.000Z") });
-    await expect(built(portFor(world()), early)).rejects.toThrow("empty");
+    expect(visibleText((await built(port, ROWS.clips_ready)).html)).toMatch(/Squat/);
+    const early = row({ ...ROWS.clips_ready, id: "r-early" });
+    await expect(built(portFor(world()), early, new Date("2026-12-13T17:45:00.000Z"))).rejects.toThrow("empty");
     const edge = row({ ...ROWS.clips_ready, id: "r-edge", since: new Date("2026-12-13T17:50:00.000Z") });
     await expect(built(portFor(world()), edge)).rejects.toThrow("empty");
     // Without a file record the set's own last change places it.

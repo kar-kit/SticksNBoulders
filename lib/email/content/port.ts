@@ -1,5 +1,6 @@
 import type { BuiltForSend, ContentPort, Facts, OutboxRow, Skip } from "../flusher";
 import { b2Rule, type Cleared, type ThreadVariant } from "../consent-policy";
+import { authenticRows, isAuthentic } from "@/appwrite/documents/provenance";
 import type { PrefKind } from "../prefs";
 import { sessionStats } from "../session-input";
 import type { WeeklySetRow } from "../weekly-input";
@@ -71,11 +72,11 @@ export const clean = (text: string | null | undefined, max: number): string => {
 const skip = (reason: Skip["skip"]): Skip => ({ skip: reason });
 const isSkip = (value: unknown): value is Skip => typeof value === "object" && value !== null && "skip" in value;
 
-type Rendered = { template: string; data: unknown; unsubscribe: BuiltForSend["unsubscribe"]; cutoff?: Date };
+type Rendered = { template: string; data: unknown; unsubscribe: BuiltForSend["unsubscribe"] };
 
 interface Plan {
   facts: Facts;
-  build(cleared: Cleared): Promise<Rendered | Skip>;
+  build(cleared: Cleared, cutoff?: Date): Promise<Rendered | Skip>;
 }
 
 export interface ContentPortDeps {
@@ -101,12 +102,20 @@ export function createContentPort(deps: ContentPortDeps): ContentPort {
     return made;
   };
   const getRow = (table: string, id: string) => once(`${table}:${id}`, () => reader.getRow(table, id));
+  /**
+   * A row written by whoever its owner fields say, or null (`isAuthentic`, as every other admin-key reader does). The user-writable
+   * tables are the ones a stranger can forge a row in: a session or set with a victim's athlete_id, a comment with a coach's author_id.
+   */
+  const authRow = async (table: string, id: string): Promise<Row | null> => {
+    const row = await getRow(table, id);
+    return row && isAuthentic(table, row) ? row : null;
+  };
 
   const nameOf = (userId: string | null): Promise<string> =>
     userId === null
       ? Promise.resolve("")
       : once(`name:${userId}`, async () => {
-          const rows = await reader.listRows("profiles", { user_id: userId }, { limit: 1 });
+          const rows = authenticRows("profiles", await reader.listRows("profiles", { user_id: userId }, { limit: 5 }));
           return clean(str(rows[0], "display_name"), NAME_MAX);
         });
 
@@ -144,7 +153,7 @@ export function createContentPort(deps: ContentPortDeps): ContentPort {
   const athleteSets = (athleteId: string) =>
     once(`sets:${athleteId}`, async () => {
       const { rows, complete } = await listAll(reader, "sets", { athlete_id: athleteId }, { max: SET_HISTORY_MAX, orderAsc: "logged_at" });
-      return { sets: rows.map(setRowOf).filter((s): s is WeeklySetRow => s !== null), complete };
+      return { sets: authenticRows("sets", rows).map(setRowOf).filter((s): s is WeeklySetRow => s !== null), complete };
     });
 
   const exerciseNames = async (ids: Iterable<string>): Promise<Map<string, string>> => {
@@ -260,7 +269,7 @@ export function createContentPort(deps: ContentPortDeps): ContentPort {
 
   /** The session, its athlete, and whether the coach may still see them. */
   async function sessionOf(row: OutboxRow): Promise<{ session: Row; athleteId: string } | Skip> {
-    const session = await getRow("sessions", row.subjectId);
+    const session = await authRow("sessions", row.subjectId);
     const athleteId = str(session, "athlete_id");
     if (!session || athleteId === null) return skip("empty");
     if (!(await linked(row.recipientId, athleteId))) return skip("unlinked");
@@ -280,7 +289,7 @@ export function createContentPort(deps: ContentPortDeps): ContentPort {
         const history = await athleteSets(athleteId);
         const mine = history.sets.filter((s) => s.sessionId === row.subjectId);
         if (mine.length === 0) return skip("empty");
-        const sessions = (await reader.listRows("sessions", { athlete_id: athleteId }, { limit: 200, orderAsc: "started_at" })).filter((s) => str(s, "$id") !== row.subjectId);
+        const sessions = authenticRows("sessions", await reader.listRows("sessions", { athlete_id: athleteId }, { limit: 200, orderAsc: "started_at" })).filter((s) => str(s, "$id") !== row.subjectId);
         const firstSession = !sessions.some((s) => when(s, "finished_at") !== null && (when(s, "started_at")?.getTime() ?? Infinity) < startedAt.getTime());
         const stats = sessionStats({
           sessionId: row.subjectId,
@@ -293,7 +302,7 @@ export function createContentPort(deps: ContentPortDeps): ContentPort {
         });
         let clipCount: number | null = null;
         if (cleared.clips) {
-          const clips = (await listAll(reader, "sets", { session_id: row.subjectId }, { max: 500, orderAsc: "set_index" })).rows.filter((s) => str(s, "video_file_id") !== null).length;
+          const clips = authenticRows("sets", (await listAll(reader, "sets", { session_id: row.subjectId }, { max: 500, orderAsc: "set_index" })).rows).filter((s) => str(s, "video_file_id") !== null && str(s, "athlete_id") === athleteId).length;
           clipCount = clips > 0 ? clips : null;
         }
         return {
@@ -316,8 +325,10 @@ export function createContentPort(deps: ContentPortDeps): ContentPort {
   }
 
   /** The clips on a session that uploaded inside the window `(lo, hi]`, in set order. */
-  async function clipsIn(sessionId: string, lo: Date, hi: Date): Promise<Row[]> {
-    const sets = (await listAll(reader, "sets", { session_id: sessionId }, { max: 500, orderAsc: "set_index" })).rows.filter((s) => str(s, "video_file_id") !== null);
+  async function clipsIn(sessionId: string, athleteId: string, lo: Date, hi: Date): Promise<Row[]> {
+    const sets = authenticRows("sets", (await listAll(reader, "sets", { session_id: sessionId }, { max: 500, orderAsc: "set_index" })).rows).filter(
+      (s) => str(s, "video_file_id") !== null && str(s, "athlete_id") === athleteId,
+    );
     const inside: Row[] = [];
     for (const set of sets) {
       // The producer places a clip by its file's creation time (the upload finishing), else by the set's last change.
@@ -332,12 +343,12 @@ export function createContentPort(deps: ContentPortDeps): ContentPort {
     if (isSkip(found)) return found;
     const { session, athleteId } = found;
     return {
-      facts: { prefKind: "clips_ready", b2: b2Rule("clips_ready"), consentAthleteId: athleteId },
-      async build() {
+      facts: { prefKind: "clips_ready", b2: b2Rule("clips_ready"), consentAthleteId: athleteId, windowed: true },
+      async build(_cleared, cutoff) {
         // A batch window, read as (since, cutoff] like a thread (docs/email-producers.md). Clips after the cutoff are the next window's.
-        const hi = row.cutoff ?? now();
+        const hi = cutoff ?? row.cutoff ?? now();
         const lo = row.since ?? new Date(row.dueAt.getTime() - CLIP_WINDOW_FALLBACK_MS);
-        const sets = await clipsIn(row.subjectId, lo, hi);
+        const sets = await clipsIn(row.subjectId, athleteId, lo, hi);
         if (sets.length === 0) return skip("empty");
         const shown = sets.slice(0, MAX_CLIPS);
         const clips = [];
@@ -354,7 +365,6 @@ export function createContentPort(deps: ContentPortDeps): ContentPort {
           template: "clips-ready",
           data: { athleteName: await nameOf(athleteId), athleteId, finishedAt: at.toISOString(), clipCount: sets.length, clips },
           unsubscribe: "clips_ready",
-          cutoff: hi,
         };
       },
     };
@@ -380,41 +390,58 @@ export function createContentPort(deps: ContentPortDeps): ContentPort {
 
   // ---- 6, 7a, 7b: a clip thread ------------------------------------------------------------------
 
+  /** The coaches an athlete has an ACTIVE link to right now: the only people whose comments an athlete is emailed about. */
+  const linkedCoaches = (athleteId: string): Promise<Set<string>> =>
+    once(`coaches:${athleteId}`, async () => {
+      const links = await reader.listRows("coach_athlete_links", { athlete_id: athleteId, status: "active" }, { limit: 25 });
+      return new Set(links.filter((l) => str(l, "status") === "active" && str(l, "athlete_id") === athleteId).flatMap((l) => str(l, "coach_id") ?? []));
+    });
+
   async function thread(row: OutboxRow): Promise<Plan | Skip> {
-    const set = await getRow("sets", row.subjectId);
+    const set = await authRow("sets", row.subjectId);
     const athleteId = str(set, "athlete_id");
     if (!set || athleteId === null) return skip("no-content");
 
-    const hi = row.cutoff ?? now();
-    const lo = row.since ?? new Date(row.dueAt.getTime() - THREAD_WINDOW_FALLBACK_MS);
-    const all = (await listAll(reader, "set_comments", { set_id: row.subjectId }, { max: THREAD_MAX, orderAsc: "created_at" })).rows.filter((c) => {
-      const at = when(c, "created_at");
-      // (since, cutoff]: exclusive below, as the producer writes it (its opener sits one millisecond after `since`).
-      return at !== null && at.getTime() > lo.getTime() && at.getTime() <= hi.getTime();
-    });
-
     const toAthlete = row.recipientId === athleteId;
-    // The comments the recipient should hear about: the other party's. A coach hears the athlete; an athlete hears a coach.
-    const theirs = all.filter((c) => (toAthlete ? str(c, "author_id") !== athleteId : str(c, "author_id") === athleteId));
+    // Whose words may go in this email, and nobody else's. To the athlete: the coaches linked to them NOW (6 and 7b). To a coach: the
+    // athlete (7a), and only for a coach who is linked. Any other signed-in user can write a comment on this set, and none of it is quoted.
+    if (!toAthlete && !(await linked(row.recipientId, athleteId))) return skip("unlinked");
+    const speakers = toAthlete ? await linkedCoaches(athleteId) : new Set([athleteId]);
+
+    const lo = row.since ?? new Date(row.dueAt.getTime() - THREAD_WINDOW_FALLBACK_MS);
+    // (since, cutoff]: exclusive below, as the producer writes it (its opener sits one millisecond after `since`).
+    const inWindow = async (hi: Date) => {
+      const rows = authenticRows("set_comments", (await listAll(reader, "set_comments", { set_id: row.subjectId }, { max: THREAD_MAX, orderAsc: "created_at" })).rows);
+      return rows.filter((c) => {
+        const at = when(c, "created_at");
+        return at !== null && at.getTime() > lo.getTime() && at.getTime() <= hi.getTime() && str(c, "athlete_id") === athleteId;
+      });
+    };
+    const theirsOf = (all: Row[]) => all.filter((c) => str(c, "author_id") !== row.recipientId && speakers.has(str(c, "author_id") ?? ""));
+
+    const first = await inWindow(row.cutoff ?? now());
+    const theirs = theirsOf(first);
     if (theirs.length === 0) {
-      // Comments in the window, all the recipient's own: nothing for them. None at all: they were deleted.
-      return skip(all.some((c) => str(c, "author_id") === row.recipientId) ? "empty" : "no-content");
+      // Comments by people who may not speak here (a revoked coach, a stranger): not quoted, and no reason to withhold anyone's email;
+      // when nothing else is left the row is `unlinked`. Only the recipient's own words: `empty`. Nothing at all: deleted.
+      if (first.some((c) => str(c, "author_id") !== row.recipientId)) return skip("unlinked");
+      return skip(first.length > 0 ? "empty" : "no-content");
     }
 
     const variant: ThreadVariant = toAthlete ? (theirs.some((c) => str(c, "parent_id") === null) ? "comment" : "coach-reply") : "athlete-reply";
-    const coachId = toAthlete ? str(theirs[0], "author_id") : row.recipientId;
-    if (coachId === null) return skip("no-content");
-    if (!(await linked(coachId, athleteId))) return skip("unlinked");
     const prefKind: PrefKind = variant === "comment" ? "comment" : "thread_reply";
 
     return {
-      facts: { prefKind, b2: b2Rule("thread", variant), consentAthleteId: athleteId },
-      async build() {
-        // The text is read only here, after B2: it is the athlete's health data on the athlete-reply path.
-        const bodies = theirs.map((c) => clean(str(c, "body"), COMMENT_MAX)).filter((t) => t !== "");
+      facts: { prefKind, b2: b2Rule("thread", variant), consentAthleteId: athleteId, windowed: true },
+      async build(_cleared, cutoff) {
+        // The text is read only here, after B2: it is the athlete's health data on the athlete-reply path. Read up to the cutoff the
+        // claim fixed, so a comment after it is the next window's.
+        const kept = theirsOf(await inWindow(cutoff ?? row.cutoff ?? now()));
+        const bodies = kept.map((c) => clean(str(c, "body"), COMMENT_MAX)).filter((t) => t !== "");
         if (bodies.length === 0) return skip("no-content");
         const exerciseId = str(set, "exercise_id");
-        const session = str(set, "session_id") ? await getRow("sessions", str(set, "session_id") as string) : null;
+        const sessionId = str(set, "session_id");
+        const session = sessionId ? await authRow("sessions", sessionId) : null;
         const common = {
           exercise: exerciseId ? clean(str(await exerciseOf(exerciseId), "name"), NAME_MAX) || "Exercise" : "Exercise",
           setLabel: setLabel(set),
@@ -422,13 +449,12 @@ export function createContentPort(deps: ContentPortDeps): ContentPort {
           setId: row.subjectId,
         };
         if (variant === "athlete-reply") {
-          return { template: "athlete-replied", data: { athleteName: await nameOf(athleteId), ...common, replies: bodies }, unsubscribe: "thread_reply", cutoff: hi };
+          return { template: "athlete-replied", data: { athleteName: await nameOf(athleteId), ...common, replies: bodies }, unsubscribe: "thread_reply" };
         }
         return {
           template: "coach-commented",
-          data: { coachName: await nameOf(coachId), ...common, comments: bodies, kind: variant === "comment" ? "comment" : "reply" },
+          data: { coachName: await nameOf(str(kept[0], "author_id")), ...common, comments: bodies, kind: variant === "comment" ? "comment" : "reply" },
           unsubscribe: variant === "comment" ? "comment" : "thread_reply",
-          cutoff: hi,
         };
       },
     };
@@ -469,10 +495,10 @@ export function createContentPort(deps: ContentPortDeps): ContentPort {
       const plan = await planOf(row);
       return isSkip(plan) ? plan : plan.facts;
     },
-    async build(row, cleared) {
+    async build(row, cleared, cutoff) {
       const plan = await planOf(row);
       if (isSkip(plan)) return plan;
-      const made = await plan.build(cleared);
+      const made = await plan.build(cleared, cutoff);
       if (isSkip(made)) return made;
       const template = findTemplate(made.template);
       if (!template) throw new Error(`email content: no template ${made.template}`);
@@ -480,7 +506,7 @@ export function createContentPort(deps: ContentPortDeps): ContentPort {
       const to = await address(row.recipientId);
       if (to === null) return skip("no-address");
       const rendered = template.render(made.data, ctx);
-      return { to, subject: rendered.subject, html: rendered.html, text: rendered.text, unsubscribe: made.unsubscribe, ...(made.cutoff ? { cutoff: made.cutoff } : {}) };
+      return { to, subject: rendered.subject, html: rendered.html, text: rendered.text, unsubscribe: made.unsubscribe };
     },
   };
 }

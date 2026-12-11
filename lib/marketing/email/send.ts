@@ -27,11 +27,15 @@ export interface OutgoingEmail {
   replyTo?: string;
   /** Extra headers. Names and values are checked here. */
   headers?: Record<string, string>;
-  /** Stable for one attempt, different for the next, so a retry is not mistaken for a duplicate. */
+  /** Stable for one email: the same key is reused after an ambiguous failure, so a send that did land is answered with the first result, and changed only after a definitive refusal. */
   idempotencyKey: string;
 }
 
-export type SendResult = { ok: true; id: string | null } | { ok: false; error: string };
+/**
+ * `detail` is the provider's error NAME for an HTTP failure (for example `invalid_idempotent_request`), a short
+ * lowercase identifier and nothing else: never the message, which can quote an address.
+ */
+export type SendResult = { ok: true; id: string | null } | { ok: false; error: string; detail?: string };
 
 export type Mailer = (email: OutgoingEmail) => Promise<SendResult>;
 
@@ -77,7 +81,16 @@ export function createResendMailer({ apiKey, fetchImpl = fetch, timeoutMs = SEND
         redirect: "error",
         cache: "no-store",
       });
-      if (!response.ok) return { ok: false, error: `http-${response.status}` };
+      if (!response.ok) {
+        let detail: string | undefined;
+        try {
+          const name = ((await response.json()) as { name?: unknown }).name;
+          if (typeof name === "string" && /^[a-z_]{1,60}$/.test(name)) detail = name;
+        } catch {
+          // No readable body: the status alone is the answer.
+        }
+        return { ok: false, error: `http-${response.status}`, ...(detail ? { detail } : {}) };
+      }
       let id: string | null = null;
       try {
         const body = (await response.json()) as { id?: unknown };
