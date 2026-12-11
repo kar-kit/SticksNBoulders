@@ -42,6 +42,38 @@ describe("the registry", () => {
   });
 });
 
+/** Every ISO instant (with a time of day) anywhere in the data of a sample. */
+function instantsIn(value: unknown, into: Set<string> = new Set()): Set<string> {
+  if (typeof value === "string") {
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value)) into.add(value);
+  } else if (Array.isArray(value)) {
+    for (const v of value) instantsIn(v, into);
+  } else if (value !== null && typeof value === "object") {
+    for (const v of Object.values(value)) instantsIn(v, into);
+  }
+  return into;
+}
+
+// Two templates that claim the same instant for the same fixture person read as one fact when the
+// dashboard samples are looked at side by side, and they can contradict (3 clips here, 1 there).
+// The comment pair is one thread by design: a coach comment and the athlete reply on the same set.
+const SHARED_THREAD = new Set(["athlete-replied", "coach-commented"]);
+
+describe("sample timestamps", () => {
+  it("no two templates share an instant, apart from the two halves of one comment thread", () => {
+    const owners = new Map<string, Set<string>>();
+    for (const t of EMAIL_TEMPLATES) {
+      for (const sample of t.samples) {
+        for (const instant of instantsIn(sample.data)) owners.set(instant, (owners.get(instant) ?? new Set()).add(t.id));
+      }
+    }
+    for (const [instant, ids] of owners) {
+      if (ids.size > 1 && [...ids].every((id) => SHARED_THREAD.has(id))) continue;
+      expect(ids.size, `${instant} is claimed by ${[...ids].join(", ")}`).toBe(1);
+    }
+  });
+});
+
 describe.each(cases)("$name", ({ t, s, scheme }) => {
   const mail = t.render(s.data, TEST_CTX);
   const visible = visibleText(mail.html);
