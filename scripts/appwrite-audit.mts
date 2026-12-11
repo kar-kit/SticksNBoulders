@@ -32,7 +32,7 @@
  * forged rows it writes are stamped so that no reader shows them, and are
  * removed on the way out whether or not the validator got there first.
  */
-import { createHealthHold } from "../appwrite/documents/health-write";
+import { createHealthHold, healthHoldRowId } from "../appwrite/documents/health-write";
 import { Client, Functions, ID, Query, Storage, TablesDB, Teams, Users, type Models } from "node-appwrite";
 import { createServerClient } from "../appwrite/server-client";
 import { serverAppwriteConfig } from "../appwrite/env";
@@ -56,6 +56,7 @@ import { PROXY_BUCKET, proxyIdFor } from "../appwrite/documents/proxy";
 import { AVATAR_BUCKET, newAvatarFileId } from "../appwrite/documents/avatar";
 import { authenticRows, isAuthentic, ownerProof } from "../appwrite/documents/provenance";
 import { pageAll, pageQueries } from "./dsar/paging";
+import { validateRowGateState } from "./function-gate";
 import { toReaction } from "../lib/review/reactions";
 import { FUNCTIONS } from "../appwrite/functions";
 import type { RowWriter } from "../appwrite/documents/row-writer";
@@ -788,10 +789,61 @@ try {
   // v30: a note held back from A's coach. Written the way the withdrawal sync
   // writes it, with the API key, so the cells below prove nobody but the
   // server can create, change or delete one and that the coach cannot read it.
+  //
+  // The audit does not own the set's first hold id (the set's own id). A's
+  // clip was attached above while A holds no health consent, so with
+  // HEALTH_CONSENT_GATE=on the validate-row Function has already held the
+  // video fields at that id, and a create at it answers 409. This hold takes
+  // the id a second hold gets, derived from the row and its values, which is
+  // free whether the gate is on (the Function's hold is at the first id) or
+  // off (there is no hold). The Function's hold, if it made one, is removed
+  // at teardown with the rest.
+  createdRows.push({ table: "health_holds", id: healthHoldRowId(targets.sets) });
+  const auditHoldValues = { notes: "Audit held note" };
   targets.health_holds = (
-    await createHealthHold(adminDeps, { athleteId: A.id, sourceTable: "sets", sourceId: targets.sets, values: { notes: "Audit held note" } })
+    await createHealthHold(adminDeps, {
+      athleteId: A.id,
+      sourceTable: "sets",
+      sourceId: targets.sets,
+      values: auditHoldValues,
+      holdId: healthHoldRowId(targets.sets, auditHoldValues),
+    })
   ).$id;
   createdRows.push({ table: "health_holds", id: targets.health_holds });
+
+  // The Function's own hold, end to end. A attached a clip and poster to the
+  // set without the health consent; with the gate on, validate-row holds those
+  // pointers at the set's own id. Only asserted when the gate is readable and
+  // on: with it off, or unreadable, no hold is expected and absence proves
+  // nothing, so the run says so and moves on.
+  const gateState = await validateRowGateState(functions);
+  if (!validatorLive || gateState !== "on") {
+    console.log(
+      `  SKIP  validate-row holds A's clip pointers at the set's own id: ${
+        !validatorLive ? "validate-row is not live" : `HEALTH_CONSENT_GATE is ${gateState === "unknown" ? "unreadable with this key" : gateState === "off" ? "off" : "unset"}, so no hold is expected`
+      }`,
+    );
+  } else {
+    const holdDeadline = Date.now() + VALIDATOR_WAIT_MS;
+    let functionHold: Record<string, unknown> | null = null;
+    while (functionHold === null && Date.now() < holdDeadline) {
+      functionHold = (await adminDb
+        .getRow({ databaseId: D, tableId: "health_holds", rowId: healthHoldRowId(targets.sets) })
+        .catch(() => null)) as Record<string, unknown> | null;
+      if (functionHold === null) await new Promise((r) => setTimeout(r, 2000));
+    }
+    check(
+      "gate on: validate-row held A's clip pointers at the set's own id (A has no health consent)",
+      functionHold !== null &&
+        functionHold.athlete_id === A.id &&
+        functionHold.source_table === "sets" &&
+        functionHold.source_id === targets.sets &&
+        functionHold.video_file_id === targets.set_videos,
+      functionHold === null
+        ? `no health_holds row ${healthHoldRowId(targets.sets)} within ${VALIDATOR_WAIT_MS / 1000}s`
+        : `athlete ${String(functionHold.athlete_id)}, source ${String(functionHold.source_table)}/${String(functionHold.source_id)}, video_file_id ${JSON.stringify(functionHold.video_file_id)}`,
+    );
+  }
 
   // Order 19: a program for A, written by A's coach through /api/program. One
   // route, one op per row; the route reads program, coach and athlete from
