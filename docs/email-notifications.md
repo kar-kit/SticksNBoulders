@@ -297,10 +297,13 @@ and what is left open:
   with no finished session.
 - **The 90-day outbox prune.** Covered by the page's retention line; this PR ships
   the prune it describes.
-- **Open for Mackey** (already noted in `docs/health-consent-gate.md`): whether
-  emailing an athlete's reply to their coach needs the health agreement's own
-  wording (`HEALTH_COPY`) to say so. If yes, that bumps `HEALTH_CONSENT_VERSION` and
-  re-asks every grant.
+- **Decided by Mackey (email-wiring review F1, Blocker) and done in branch
+  `consent-copy-email`:** the health agreement's own wording (`HEALTH_COPY`,
+  `PRIVACY_COPY.healthHint`) now says that clip and reply notifications carry the data
+  to the coach by email through the email provider, and that a sent email cannot be
+  taken back. `HEALTH_CONSENT_VERSION` is 2026-12-12, which re-asks every grant. Set
+  the same string in the Functions variables and in `/etc/snb/email.env` in the same
+  window as the app deploy (`docs/health-consent-gate.md`, "Wording bumps").
 
 ## Producers and the weekly summary (route producers PR)
 

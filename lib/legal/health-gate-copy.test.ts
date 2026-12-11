@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { HEALTH_COPY, PRIVACY_COPY } from "@/components/consent/copy";
+import { HEALTH_CONSENT_VERSION, PRIVACY_VERSION, TERMS_VERSION } from "./versions";
 import { BACKUPS_GONE_SENTENCE, BACKUP_WINDOW_SHORT } from "./backup-window";
 import { HEALTH_DELETE_COPY, HEALTH_GATE_COPY, HEALTH_SWITCH_COPY } from "./health-gate-copy";
 
@@ -51,6 +52,19 @@ describe("health switch copy", () => {
   it("says plainly that notes on not-training days and the athlete's replies are part of the switch, and the days marked as not training and a coach's comments are not", () => {
     expect(PRIVACY_COPY.healthHint).toMatch(/notes on sets, sessions and days you mark as not training, your replies on clips/);
     expect(PRIVACY_COPY.healthHint).toMatch(/marked days as not training, and your coach's own comments, are not part of this switch/);
+  });
+
+  it("says on the consent screen and on Me that clip and reply notifications reach the coach by email, and that a sent email cannot be taken back (Mackey F1, Art. 9(2)(a) scope)", () => {
+    const sentence = /Notifications about your clips and replies reach your coach by email through our email provider, and an email already sent cannot be taken back\./;
+    expect(HEALTH_COPY.body).toMatch(sentence);
+    expect(PRIVACY_COPY.healthHint).toMatch(sentence);
+    expect(HEALTH_COPY.agree).toMatch(/including by email/);
+    // The sentence does not claim more than the privacy page: bodyweight and notes are never in an email.
+    expect(HEALTH_COPY.body).not.toMatch(/bodyweight[^.]*email|notes[^.]*email/i);
+    // The old wording is not the one on record: the version moved the day the sentence was added.
+    expect(HEALTH_CONSENT_VERSION).toBe("2026-12-12");
+    expect(PRIVACY_VERSION).toBe("2026-12-12");
+    expect(TERMS_VERSION).toBe("2026-12-09");
   });
 
   it("says nothing is auto-deleted for someone who never agreed or is outdated, and 90 days only after a withdrawal", () => {

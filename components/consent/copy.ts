@@ -24,8 +24,8 @@ export const TERMS_COPY = {
 
 export const HEALTH_COPY = {
   heading: "Health information",
-  body: "Bodyweight, training notes (including on days you mark as not training), your replies on clips, injury or pain you write, and video can reveal health information.",
-  agree: "I agree to SNB storing and showing it to my linked coach",
+  body: "Bodyweight, training notes (including on days you mark as not training), your replies on clips, injury or pain you write, and video can reveal health information. Notifications about your clips and replies reach your coach by email through our email provider, and an email already sent cannot be taken back.",
+  agree: "I agree to SNB storing and showing it to my linked coach, including by email",
   optional:
     "Optional. You can change this any time on Me. If you skip it, bodyweight, notes (including on days you mark as not training), replies and video stay off, and nothing of yours is deleted yet. If you never agree, or do not agree to a new version, we plan to delete what is hidden 12 months after we first hid it, and we will email you 30 days before. If you turn it off later, your coach stops seeing them (they may still have what they saw before) and we hold them for 90 days, then delete them.",
   submit: "Continue",
@@ -44,7 +44,7 @@ export const PRIVACY_COPY = {
   age: "18 or over",
   health: "Health information",
   healthHint:
-    "Bodyweight, notes on sets, sessions and days you mark as not training, your replies on clips, and video. Your coach sees these only while this is on. The fact that you marked days as not training, and your coach's own comments, are not part of this switch.",
+    "Bodyweight, notes on sets, sessions and days you mark as not training, your replies on clips, and video. Your coach sees these only while this is on. Notifications about your clips and replies reach your coach by email through our email provider, and an email already sent cannot be taken back. The fact that you marked days as not training, and your coach's own comments, are not part of this switch.",
   outdated: "The wording changed since you agreed. Turn it on again to agree to the new version.",
   unavailable: "Couldn’t load your privacy choices. Check your connection.",
   failed: "Couldn’t save that. Check your connection and try again.",
