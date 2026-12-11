@@ -67,6 +67,17 @@ export const viewport = publicViewport;
  * sees once linked; the Training bullet adds self-reported maxes. PRIVACY_VERSION and HEALTH_CONSENT_VERSION moved to
  * 2026-12-11 together, because this narrows what the health agreement covers.
  *
+ * 2026-12-11 (W28, Joey approved the wording): email notifications. Written in the present tense for the day they go
+ * live: this text deploys together with EMAIL_NOTIFICATIONS_LIVE, which stays off until Joey flips it. Source of
+ * every rule: Email Notifications Design.md sections A to E (kept outside the repo, in RubbleOS) and
+ * docs/health-consent-gate.md. One statement about Resend (the processors list); the rest points to it. Comment
+ * text goes through Resend (design G1, Joey 2026-12-11). Replies from an athlete go only where health agreement is
+ * held (design B2, email 7a); the sender re-checks at send time. The outbox holds ids and timings, no address, name
+ * or text, and is pruned after 90 days (design D0, proposal: confirm the prune ships with the flusher). PRIVACY_VERSION
+ * moved to 2026-12-12 because 2026-12-11 is already live on prod (cb0d3ec): one string cannot name two texts.
+ * HEALTH_CONSENT_VERSION did not move (components/consent/copy.ts is unchanged): Mackey to decide whether
+ * emailing an athlete's replies to the coach needs the health agreement itself to say so.
+ *
  * [SME to confirm] the health wording as a whole: that explicit consent is the
  * right basis for bodyweight, notes and video; that holding withdrawn data for
  * 90 days (rather than deleting it at once) has a lawful basis once consent is
@@ -154,9 +165,15 @@ const SECTIONS: LegalSection[] = [
           </LI>
           <LI>
             {/* docs/push-notifications.md: coach only; athletes get no notifications. */}
-            <Strong>Notifications.</Strong> Coaches only. If you are a coach and turn them on, the address your browser gives
+            <Strong>Push notifications.</Strong> Coaches only. If you are a coach and turn them on, the address your browser gives
             us for push messages and your notification choices.{" "}
             <Gap>whether a label for the device (such as &ldquo;iPhone&rdquo;) is also stored</Gap>
+          </LI>
+          <LI>
+            {/* Design D0 and E1: email_outbox holds ids and timings only; email_prefs holds the switches. */}
+            <Strong>Email notifications.</Strong> Your email switches, and a short record of each email we plan to send you:
+            its kind, your account id, and when it was planned, sent or skipped. The record holds no email address, no
+            name and no text from the email.
           </LI>
           <LI>
             <Strong>Messages.</Strong> Anything you send to us by email.
@@ -198,6 +215,11 @@ const SECTIONS: LegalSection[] = [
             to confirm we have it, and once more when founding places open. We use the address for nothing else, apart from emailing ourselves a copy so we know someone asked, and we will
             reply if you write to us. Basis: your consent, which asking for access gives. You can withdraw it at any time by
             replying to any email we send you about this, or by emailing {mail}, and we will delete your request.
+          </LI>
+          <LI>
+            <Strong>To email you about your coaching</Strong>, as listed under Emails we send you. Basis: contract, because these
+            are messages about an account you opened. They carry no promotion.{" "}
+            <Gap>solicitor to confirm the basis for these emails and that they are service messages, not direct marketing</Gap>
           </LI>
           <LI>
             <Strong>To keep the service secure and working</Strong>: rate limits, checks that reject forged or malformed data,
@@ -260,6 +282,72 @@ const SECTIONS: LegalSection[] = [
     ),
   },
   {
+    id: "email",
+    title: "Emails we send you",
+    body: (
+      <>
+        {/* Rules: Email Notifications Design.md sections A1, B2, D1, E1 to E3 (RubbleOS, SticksNBoulders HQ Resources).
+            Present tense on purpose: this text deploys with EMAIL_NOTIFICATIONS_LIVE, which Joey flips. */}
+        <P>Besides the account emails and the waiting-list emails described above, we send these. All come through Resend, who is named under Who handles it for us.</P>
+        <UL>
+          <LI>
+            <Strong>Sign-up with an access code.</Strong> You get a welcome email. The coach whose code you used gets a short
+            note that you joined.
+          </LI>
+          <LI>
+            <Strong>Program updated.</Strong> To an athlete, when their coach publishes or changes their program.
+          </LI>
+          <LI>
+            <Strong>Workout completed.</Strong> To a coach, when a linked athlete finishes a session: the athlete&apos;s first
+            name, the number of sets, the total weight lifted and any personal records. If the athlete has agreed to share
+            health information, it also says how many clips they recorded.
+          </LI>
+          <LI>
+            <Strong>Weekly summary.</Strong> To an athlete on Sunday evening, for each week in which they finished a session:
+            their sessions, total weight lifted and personal records. A week with no finished session gets none.
+          </LI>
+          <LI>
+            <Strong>Clips ready.</Strong> To a coach, when a linked athlete has added clips to a workout, as one email per
+            workout naming the exercises. That a clip exists is itself health information, so this email is sent only if the
+            athlete has agreed to share it.
+          </LI>
+          <LI>
+            <Strong>A comment on a clip, and replies in its thread.</Strong> When a coach comments on an athlete&apos;s clip,
+            the athlete gets an email. When either of them replies in that thread, the other gets one. Comments and replies
+            sent within 15 minutes of each other go in one email.
+          </LI>
+        </UL>
+        <P>
+          <Strong>The comment emails carry the words themselves.</Strong> The email shows the latest three comments or replies,
+          each cut to 280 characters, and says how many more there are in the app. The subject and the preview line never
+          carry the text; they carry the other person&apos;s first name and a count. Because the text goes in the email, it
+          also goes to Resend, and it can be health information if you or your coach write it. A coach&apos;s comment to an
+          athlete is the coach&apos;s own words and is emailed whether or not the athlete has agreed to share health
+          information. An athlete&apos;s reply to their coach is emailed only while the athlete has agreed to share health
+          information, and we check that again at the moment of sending, so taking the agreement back stops an email that has
+          not gone yet. If you have not agreed, your replies are not emailed to your coach at all. No email carries your
+          bodyweight or your notes.
+        </P>
+        <P>
+          <Strong>We cannot take an email back.</Strong> Taking back your health agreement, or deleting what we hold, does
+          not reach an email already sent, the copy in the recipient&apos;s mailbox, or Resend&apos;s own record of it.
+        </P>
+        <P>
+          <Strong>Who it comes from.</Strong> The sender is messages@sticksnboulders.co.uk. If you reply to an email, your
+          reply goes to {mail}, not to your coach or your athlete, and we never put one person&apos;s email address in a
+          message to the other. To write to them, use the app.
+        </P>
+        <P>
+          <Strong>Turning them off.</Strong> Every email has an unsubscribe link. On Me, under Email, you can switch each
+          kind off, or all of them. Every kind is on by default, the weekly summary included. We do not send a kind you have
+          switched off, and we check your switches again at the moment we send, so a switch also stops an email that is
+          still waiting. The welcome email has no switch, because it is sent once, before you can reach the settings.
+          Password resets and other account emails always send.
+        </P>
+      </>
+    ),
+  },
+  {
     id: "processors",
     title: "Who handles it for us",
     body: (
@@ -281,9 +369,11 @@ const SECTIONS: LegalSection[] = [
             traffic in transit.
           </LI>
           <LI>
-            <Strong>Resend</Strong> sends account emails, such as password resets, and the two waiting-list emails described
-            above. When you ask for access, your email address and the text of those emails go to Resend so it can deliver
-            them. Resend keeps its own record of what it sent, for its own stated period. We also email ourselves a copy of
+            <Strong>Resend</Strong> sends our emails: account emails, such as password resets, the two waiting-list emails
+            described above, and the notification emails under Emails we send you. For each email, your email address, your
+            name as it appears in the email, its subject and its full text go to Resend so it can deliver it. For the
+            comment and reply emails that text includes the comment or reply itself, which can be health information. Resend
+            keeps its own record of what it sent, for its own stated period. We also email ourselves a copy of
             each request (the address, how many athletes you coach, the form and the time) so we know someone asked; Resend
             delivers that copy too, and it sits in our mailbox, hosted by Google (Gmail).{" "}
             <Gap>where Resend processes this data, the route that protects it when it leaves the UK, and how long Resend keeps its record of sends</Gap>
@@ -293,7 +383,7 @@ const SECTIONS: LegalSection[] = [
             <Strong>Google</Strong> (sign-in with Google, and Gmail, which hosts the mailbox that holds our copy of each
             waiting-list request and the emails you send us), and the browser push services
             of <Strong>Google, Apple, Mozilla and Microsoft</Strong>, which deliver notifications. Sign in with Apple is not
-            switched on yet; we will update this policy before it is. Notifications go only to
+            switched on yet; we will update this policy before it is. Push notifications go only to
             coaches. One can carry an athlete&apos;s display name and either up to 140 characters of their reply or the dates
             of days they marked as not training, and it shows on the coach&apos;s lock screen.
           </LI>
@@ -326,6 +416,13 @@ const SECTIONS: LegalSection[] = [
           <LI>
             <Strong>Video</Strong> for 90 days after you upload a clip, then we delete it.{" "}
             <Gap>automatic clip deletion ships after the alpha; until then clips are kept</Gap>
+          </LI>
+          <LI>
+            {/* Design D0 (proposal, Inference): the flusher deletes sent, skipped and failed outbox rows older than 90 days. */}
+            <Strong>Email records and switches.</Strong> The record of each email we plan to send you (its kind, your account id
+            and the times, with no address, name or text) is deleted 90 days after the email is sent, skipped or fails. Your
+            switches stay while you have an account. Resend keeps its own record of each email, including its text, for its
+            own stated period. We do not send an email of a kind you have switched off.
           </LI>
           <LI>
             <Strong>Audit logs</Strong> in our database for about two weeks. Vercel and Cloudflare keep their own logs under
@@ -387,10 +484,11 @@ const SECTIONS: LegalSection[] = [
           <Gap>solicitor to confirm the basis for keeping health information that is hidden from the coach but not deleted when someone never agreed</Gap>
         </P>
         <P>
-          Two things deletion does not reach. Backups of your account taken before the deletion still hold the data until
+          Three things deletion does not reach. Backups of your account taken before the deletion still hold the data until
           they expire, which is {BACKUP_WINDOW_SHORT} (see below), so held data that you leave alone after taking your consent
           back is gone from the live service after 90 days and from backups of your account {BACKUP_WINDOW_SHORT} after that.
-          And we cannot
+          Emails we have already sent: a reply of yours that went to your coach by email sits in their mailbox and in
+          Resend&apos;s record, and taking your consent back does not recall it. And we cannot
           delete what your coach has already seen and kept, such as a screenshot or a note of their own.
         </P>
         {/* docs/backups.md sections 2, 3 and 3a: the nightly dump on the server, its replica on another virtual disk of
