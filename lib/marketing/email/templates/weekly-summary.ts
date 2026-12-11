@@ -43,10 +43,9 @@ export interface WeeklySummaryData {
   /**
    * Sessions the program planned for the week. Null when unknown (no program, or no plan for that week).
    *
-   * [Unverified source] Nothing defines where "planned" comes from yet. The tiles show "of N planned"
-   * and the summary line says "You did 1 of 3 planned sessions", so a wrong N is a wrong claim to the
-   * athlete. The wiring PR must define it (for example the training days in that week's published
-   * program, `docs/programs.md`) and check the program was published, or pass null so neither line appears.
+   * The program's own count, defined in lib/email/weekly/source.ts (`buildWeeklySummary`): the published training days
+   * dated in that week. Null when there are none, or when the athlete did more sessions than were planned, because the
+   * tiles and the summary line ("You did 1 of 3 planned sessions") would otherwise claim what the data does not support.
    */
   sessionsPlanned: number | null;
   /** Working sets, warm-ups excluded, the way the rollups count them. */
@@ -140,7 +139,7 @@ export const weeklySummaryTemplate = defineBlockEmail<WeeklySummaryData>({
   title: "Your week",
   audience: "athlete",
   sentTo: "An athlete, every Sunday at 18:00 UK time, when they finished at least one session that week.",
-  note: "Sessions, sets, tonnage by day, personal records and the heaviest set per lift, for a Monday to Sunday week in London time. A week with zero sessions sends nothing, so it has no sample: the generator skips it (lib/email/weekly-input.ts returns null). No notes, bodyweight, comment text or clip data, and no promotion, so it stays a service message. Subject and preheader are fixed words and a first name. The planned count (of N planned) has no defined source yet [Unverified]. The three samples are three different athletes, so their figures never contradict each other.",
+  note: "Sessions, sets, tonnage by day, personal records and the heaviest set per lift, for a Monday to Sunday week in London time. A week with zero sessions sends nothing, so it has no sample: the generator skips it (lib/email/weekly-input.ts returns null). No notes, bodyweight, comment text or clip data, and no promotion, so it stays a service message. Subject and preheader are fixed words and a first name. The planned count (of N planned) is the program's own: the published training days dated in that week (lib/email/weekly/source.ts), dropped when there are none or when the athlete did more sessions than planned. The three samples are three different athletes, so their figures never contradict each other.",
   samples: [
     {
       id: "strong-week",
