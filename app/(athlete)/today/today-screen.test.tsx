@@ -48,6 +48,9 @@ vi.mock("@/lib/programming/use-prescribed", () => ({
   usePrescribedToday: () => prescribed.value,
 }));
 
+// The best-lifts card is tested on its own (components/onboarding/stats-card.test.tsx).
+vi.mock("@/components/onboarding/stats-card", () => ({ StatsCard: () => null }));
+
 // F31. The call-in row is tested on its own (components/sick/call-in-sick.test.tsx);
 // here it is only a hook that answers "nothing".
 vi.mock("@/lib/sick/use-my-sick", () => ({

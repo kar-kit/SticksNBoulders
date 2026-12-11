@@ -255,6 +255,9 @@ it("keeps a name somebody already chose when the field was left as it was", asyn
   await waitFor(() => expect(screen.getByLabelText("Your name")).toHaveValue("Coach Ruairi"));
   await userEvent.click(screen.getByRole("radio", { name: /Athlete/ }));
   await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+  // An athlete is asked for their best lifts, sex and bodyweight first
+  // (onboarding-stats.flow.test.tsx); skipping it loses nothing.
+  await userEvent.click(await screen.findByRole("button", { name: "Skip this step" }));
   await userEvent.click(await screen.findByRole("button", { name: "Skip for now" }));
   await waitFor(() => expect(replace).toHaveBeenCalledWith("/today"));
   expect(table("profiles").get("u1")?.display_name).toBe("Coach Ruairi");
@@ -280,6 +283,9 @@ it("keeps that name even when the screen could not read it and guessed from the 
   expect(await screen.findByLabelText("Your name")).toHaveValue("Ruairi");
   await userEvent.click(screen.getByRole("radio", { name: /Athlete/ }));
   await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+  // An athlete is asked for their best lifts, sex and bodyweight first
+  // (onboarding-stats.flow.test.tsx); skipping it loses nothing.
+  await userEvent.click(await screen.findByRole("button", { name: "Skip this step" }));
   await userEvent.click(await screen.findByRole("button", { name: "Skip for now" }));
   await waitFor(() => expect(replace).toHaveBeenCalledWith("/today"));
   expect(table("profiles").get("u1")?.display_name).toBe("Coach Ruairi");

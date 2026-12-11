@@ -1,4 +1,6 @@
 import { Client, Query, TablesDB } from "node-appwrite";
+import { COMPETITION_LIFTS } from "@/lib/strength/dots";
+import { MAX_PLAUSIBLE_MAX_KG } from "@/lib/strength/reference-max";
 import { createReferenceMax, deleteReferenceMax, type WriteDeps } from "./write";
 import type { RowWriter } from "./row-writer";
 
@@ -81,21 +83,31 @@ export interface SetMaxInput {
   exerciseId: string;
   kind: "tested" | "training";
   valueKg: number;
-  /** Omitted means "from now". */
+  /** Omitted means "from now". Ignored for a self-reported row, which is always from now. */
   effectiveFrom?: string;
+  /**
+   * v33: the athlete's own unproven word at onboarding. Allowed only for the
+   * athlete themselves, only as a `tested` row, only on one of the three
+   * competition lifts, and only while the athlete has no row at all on that
+   * lift from anyone. See `setReferenceMax`.
+   */
+  source?: "self_reported";
 }
 
 export type SetMaxResult =
   | { status: "not-allowed" }
   | { status: "invalid"; reason: string }
+  /** A self-reported row was refused because the lift already has a max row. Nothing was written. */
+  | { status: "exists" }
   | { status: "created"; rowId: string };
 
 /**
  * A plate-loaded bar tops out well below this; a typo does not. The ceiling is
  * a sanity bound, not a rule about what anyone can lift -- the all-time raw
- * squat record is under 500kg.
+ * squat record is under 500kg. Shared with the onboarding form
+ * (lib/strength/reference-max.ts) so the two cannot disagree.
  */
-const MAX_PLAUSIBLE_KG = 600;
+const MAX_PLAUSIBLE_KG = MAX_PLAUSIBLE_MAX_KG;
 
 export async function setReferenceMax(
   tables: ReferenceMaxTables,
@@ -118,8 +130,13 @@ export async function setReferenceMax(
     return { status: "invalid", reason: "A max belongs to an exercise." };
   }
 
+  if (input.source === "self_reported") {
+    const refused = await checkSelfReported(tables, databaseId, callerId, input);
+    if (refused) return refused;
+  }
+
   let effectiveFrom: Date | undefined;
-  if (input.effectiveFrom) {
+  if (input.effectiveFrom && input.source !== "self_reported") {
     effectiveFrom = new Date(input.effectiveFrom);
     if (Number.isNaN(effectiveFrom.getTime())) {
       return { status: "invalid", reason: "That date could not be read." };
@@ -138,10 +155,56 @@ export async function setReferenceMax(
       kind: input.kind,
       valueKg: input.valueKg,
       effectiveFrom,
+      ...(input.source ? { source: input.source } : {}),
     },
   );
 
   return { status: "created", rowId: row.$id };
+}
+
+/**
+ * The rules that make a self-reported row safe to store, enforced here because
+ * a browser is not a boundary (the same reasoning as `mayWriteFor`).
+ *
+ *  - Only the athlete, about themselves. A coach typing "reported" on somebody's
+ *    behalf would put words in the athlete's mouth.
+ *  - Only a `tested` row, and only on a global competition lift. The marker
+ *    means "the athlete's best ever one rep max", which has no meaning on a
+ *    training max or a variation.
+ *  - Never over an existing row. The table is append-only and a newer row wins,
+ *    so an athlete's word must not land on a lift a coach has already priced;
+ *    the onboarding screen reads first, and this is the check that holds when
+ *    it raced or was skipped. Any row of any kind counts: Joey, 11 Dec 2026.
+ */
+async function checkSelfReported(
+  tables: ReferenceMaxTables,
+  databaseId: string,
+  callerId: string,
+  input: SetMaxInput,
+): Promise<SetMaxResult | null> {
+  if (input.kind !== "tested") {
+    return { status: "invalid", reason: "Only a tested max can be self-reported." };
+  }
+  if (callerId !== input.athleteId) return { status: "not-allowed" };
+
+  const exercise = await tables
+    .getRow({ databaseId, tableId: "exercises", rowId: input.exerciseId })
+    .catch(() => null);
+  const lift = typeof exercise?.normalised_name === "string" ? exercise.normalised_name : "";
+  if (!exercise || exercise.is_global !== true || !(COMPETITION_LIFTS as readonly string[]).includes(lift)) {
+    return { status: "invalid", reason: "A reported max is for squat, bench press or deadlift." };
+  }
+
+  const existing = await tables.listRows({
+    databaseId,
+    tableId: "reference_maxes",
+    queries: [
+      Query.equal("athlete_id", input.athleteId),
+      Query.equal("exercise_id", input.exerciseId),
+      Query.limit(1),
+    ],
+  });
+  return existing.rows.length > 0 ? { status: "exists" } : null;
 }
 
 export type RemoveMaxResult = { status: "not-allowed" } | { status: "gone" } | { status: "removed" };

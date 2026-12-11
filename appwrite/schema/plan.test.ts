@@ -1,3 +1,4 @@
+import { schema } from "./index";
 import { isExecutable, planSchema, type CurrentState } from "./plan";
 import type { DatabaseSpec } from "./types";
 
@@ -240,5 +241,61 @@ describe("planSchema refuses to destroy data", () => {
     const plan = planSchema(current, tiny);
     expect(plan.map((a) => a.kind).sort()).toEqual(["orphan-column", "orphan-index", "orphan-table"]);
     expect(plan.some(isExecutable)).toBe(false);
+  });
+});
+
+/**
+ * What Appwrite reports for a spec that has been applied: the other half of
+ * the round trip `planSchema` diffs against.
+ */
+function applied(spec: DatabaseSpec): CurrentState {
+  const reported = { string: "string", enum: "string", boolean: "boolean", integer: "integer", float: "double", datetime: "datetime" } as const;
+  return {
+    databaseExists: true,
+    buckets: [],
+    tables: spec.tables.map((t) => ({
+      id: t.id,
+      permissions: [...t.permissions],
+      rowSecurity: t.rowSecurity,
+      columns: t.columns.map((c) => ({
+        key: c.key,
+        type: reported[c.type],
+        required: c.required,
+        ...(c.type === "string" ? { size: c.size } : {}),
+        ...(c.type === "enum" ? { elements: [...c.elements] } : {}),
+      })),
+      indexes: t.indexes.map((i) => ({
+        key: i.key,
+        type: i.type,
+        columns: [...i.columns],
+        orders: i.orders ? [...i.orders] : [],
+      })),
+    })),
+  };
+}
+
+describe("planSchema and schema v33 (self-reported maxes)", () => {
+  const real = { ...schema, buckets: [] };
+  const withoutSource: DatabaseSpec = {
+    ...real,
+    tables: real.tables.map((t) =>
+      t.id === "reference_maxes" ? { ...t, columns: t.columns.filter((c) => c.key !== "source") } : t,
+    ),
+  };
+
+  it("plans nothing against a server that already has it", () => {
+    expect(planSchema(applied(real), real)).toEqual([]);
+  });
+
+  it("plans exactly one thing against a v32 server: the new column, and it is auto-applicable", () => {
+    const plan = planSchema(applied(withoutSource), real);
+    expect(plan).toHaveLength(1);
+    expect(plan[0]).toMatchObject({
+      kind: "create-column",
+      tableId: "reference_maxes",
+      column: { key: "source", type: "enum", required: false },
+    });
+    // Nothing a human has to decide, and nothing that touches a stored row.
+    expect(isExecutable(plan[0])).toBe(true);
   });
 });

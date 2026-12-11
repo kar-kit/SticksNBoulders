@@ -80,6 +80,26 @@ export async function fetchBodyweight(athleteId: string): Promise<BodyweightEntr
   return entries;
 }
 
+/**
+ * Whether this athlete has logged a weight at all, and the latest one. One row
+ * read, for the onboarding step and its card, which only need to know whether
+ * to ask; the chart and DOTS use `fetchBodyweight`.
+ */
+export async function fetchLatestBodyweight(athleteId: string): Promise<BodyweightEntry | null> {
+  if (!athleteId) return null;
+  const { tables, databaseId } = browserAppwrite();
+  const page = await tables.listRows({
+    databaseId,
+    tableId: "bodyweight_entries",
+    queries: [Query.equal("athlete_id", athleteId), Query.orderDesc("measured_on"), Query.limit(1)],
+  });
+  for (const row of authenticRows("bodyweight_entries", page.rows)) {
+    const entry = toEntry(row as unknown as Record<string, unknown> & { $id: string });
+    if (entry) return entry;
+  }
+  return null;
+}
+
 export type LogOutcome =
   | { ok: true; entry: BodyweightEntry }
   | WeightRejection

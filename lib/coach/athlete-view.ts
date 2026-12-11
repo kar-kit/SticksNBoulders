@@ -18,6 +18,7 @@ import type { WeekPoint } from "@/lib/strength/lift";
 import type { Comment } from "@/lib/review/comments";
 import type { ClipSet } from "@/lib/review/queue";
 import {
+  isSelfReported,
   preferredMax,
   resolveMaxes,
   type EstimatedInput,
@@ -188,6 +189,13 @@ export interface MaxGridRow {
   training: ResolvedMax | null;
   estimated: ResolvedMax | null;
   /**
+   * The athlete's own word for their best, not proven in the app. Shown beside
+   * the three with a "self-reported" badge and never one of them: it is not a
+   * candidate for `usedForPercent`, and it is why the number in `tested` may
+   * be empty while this one is not.
+   */
+  reported: ResolvedMax | null;
+  /**
    * Which of the three a percentage with no kind named would use. Shown, so a
    * coach can see which number his programming is actually resolving against.
    */
@@ -207,7 +215,7 @@ function nextUpcoming(
   asOf: Date,
 ): ReferenceMaxEntry | null {
   const future = entries
-    .filter((entry) => entry.kind === kind)
+    .filter((entry) => entry.kind === kind && !isSelfReported(entry))
     .filter((entry) => new Date(entry.effectiveFrom).getTime() > asOf.getTime())
     .sort((a, b) => new Date(a.effectiveFrom).getTime() - new Date(b.effectiveFrom).getTime());
   return future[0] ?? null;

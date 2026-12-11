@@ -29,7 +29,7 @@ export const DATABASE_ID = "sticksnboulders";
 export const schema: DatabaseSpec = {
   id: DATABASE_ID,
   name: "SticksNBoulders",
-  version: 32,
+  version: 33,
   tables: [
     {
       id: "profiles",
@@ -459,7 +459,7 @@ export const schema: DatabaseSpec = {
       id: "reference_maxes",
       name: "Reference maxes",
       purpose:
-        "What a percentage is a percentage OF. Append-only with effective dates, not a number on a profile, so a block written in August still explains itself in October. Only tested and training live here -- estimated is the best e1RM in stats_rollups and is never stored twice.",
+        "What a percentage is a percentage OF. Append-only with effective dates, not a number on a profile, so a block written in August still explains itself in October. Only tested and training live here -- estimated is the best e1RM in stats_rollups and is never stored twice. A tested row may carry source self_reported (v33): the athlete's own unproven word from onboarding, which no percentage, record or DOTS score ever reads.",
       rowSecurity: true,
       // No table-level create, like invite_codes: Appwrite can police who
       // reads a row but not what the row claims, so a client that could create
@@ -487,6 +487,18 @@ export const schema: DatabaseSpec = {
         // first question asked when a percentage looks wrong.
         { key: "recorded_by", type: "string", size: 36, required: true },
         { key: "created_at", type: "datetime", required: true },
+        // v33: the athlete's own unproven word for a lift, written at
+        // onboarding (docs/onboarding.md). Null on every row written before
+        // and on every row a coach or a test writes, so applying it rewrites
+        // nothing and a coach's write never carries it. Not a new `kind`: an
+        // enum's elements cannot change without a manual column change, and
+        // the reader drops a self-reported row from every proven number
+        // (lib/strength/reference-max.ts), so a marker fails safe where a new
+        // kind that old code skipped would only fail quietly. Two elements
+        // because Appwrite will not take an enum of one; "recorded" is the
+        // spelled-out other side of the marker and is never written today,
+        // null meaning exactly the same thing.
+        { key: "source", type: "enum", elements: ["self_reported", "recorded"], required: false },
       ],
       indexes: [
         {

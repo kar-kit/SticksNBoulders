@@ -29,6 +29,7 @@ type Body = {
   kind?: unknown;
   valueKg?: unknown;
   effectiveFrom?: unknown;
+  source?: unknown;
 };
 
 const str = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
@@ -69,6 +70,13 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "bad-request" }, { status: 400 });
   }
 
+  // The one marker there is. Anything else is refused rather than ignored: a
+  // client that says "reported" and means something else should find out.
+  const source = body.source === undefined || body.source === null ? undefined : str(body.source);
+  if (source !== undefined && source !== "self_reported") {
+    return NextResponse.json({ error: "bad-request" }, { status: 400 });
+  }
+
   const config = serverAppwriteConfig();
   try {
     const result = await setReferenceMax(
@@ -81,6 +89,7 @@ export async function POST(request: Request) {
         kind,
         valueKg: typeof body.valueKg === "number" ? body.valueKg : Number.NaN,
         effectiveFrom: str(body.effectiveFrom) || undefined,
+        ...(source ? { source } : {}),
       },
       { newId: () => ID.unique(), now: () => new Date() },
     );
@@ -90,6 +99,9 @@ export async function POST(request: Request) {
     }
     if (result.status === "invalid") {
       return NextResponse.json({ error: "invalid", reason: result.reason }, { status: 400 });
+    }
+    if (result.status === "exists") {
+      return NextResponse.json({ error: "exists" }, { status: 409 });
     }
     return NextResponse.json(result, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {

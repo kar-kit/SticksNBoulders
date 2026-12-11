@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { StatsCard } from "@/components/onboarding/stats-card";
 import { InstallHint } from "@/components/pwa/install-hint";
 import { CallInSick } from "@/components/sick/call-in-sick";
 import { useSession } from "@/lib/auth/session-context";
@@ -29,6 +30,7 @@ export function TodayScreen() {
   const router = useRouter();
   const { state: auth } = useSession();
   const athleteId = auth.status === "signed-in" ? auth.user.id : null;
+  const { state: library } = useExerciseLibrary();
   const { state, active, lastFinished, start } = useTrainingSessions();
   const prescribed = usePrescribedToday(athleteId);
   const [starting, setStarting] = useState(false);
@@ -113,6 +115,10 @@ export function TodayScreen() {
 
       {/* Renders nothing on most visits. See lib/pwa/install.ts for when it does. */}
       <InstallHint />
+
+      {/* One dismissible card for an athlete who predates the best-lifts step;
+          renders nothing for a coach, after "Not now", or once complete. */}
+      {athleteId ? <StatsCard userId={athleteId} exercises={library.exercises} /> : null}
 
       {/* Primary action in the thumb zone, per 00 Conventions. */}
       <div className="mt-auto flex flex-col gap-3">

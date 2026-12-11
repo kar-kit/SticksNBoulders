@@ -24,6 +24,7 @@ Two keys in **Appwrite account prefs**, read and written in `lib/auth/mode.ts`:
 | --- | --- |
 | `snb_mode` | `"coach"` or `"athlete"`: the side they last used |
 | `snb_chose_coach` | `true` once they have chosen or used coach mode |
+| `snb_stats_prompt` | `"done"` once the best-lifts step has been finished, skipped or dismissed (see below) |
 
 **It is a landing preference and grants nothing.** Access still comes from
 `coach_athlete_links` and the circle teams, unchanged. Nothing in
@@ -95,14 +96,74 @@ a name pre-filled from the profile if one exists, else from the account
 question is asked again. An existing profile is renamed only if the field was
 edited.
 
-Sex is not asked here. It stays on Me, where its reason is stated (see
-`docs/profile.md`).
+An athlete (never a coach) is then asked for their numbers, the step below.
 
 Once both are saved, the screen offers a photo (docs/avatars.md), with "Skip
 for now" beside it. It comes after the save on purpose: a declined camera or a
 failed upload can never stand between someone and the app. The session learns
 the saved mode only when they leave the step, so the "already answered"
 redirect cannot fire halfway through it.
+
+## Best lifts, sex and bodyweight (11 Dec 2026)
+
+Joey, 11 Dec 2026: ask a new athlete for their highest-ever 1RM on squat, bench
+and deadlift, their sex and their bodyweight, so a DOTS score and a starting
+picture exist from day one. Everything optional and skippable; the maxes are
+the athlete's word and are **never treated as proven**.
+
+**Where.** A step in `/welcome` after the coach-or-athlete save and before the
+photo step, athlete side only (`components/onboarding/stats-form.tsx`, variant
+`welcome`). A coach goes straight to the photo. "Save and continue" with every
+field blank is the same as "Skip this step"; neither writes a row. Both set
+`snb_stats_prompt` so the card below never shows to someone who has just seen
+the step. A failed read of what is already stored shows "Couldn’t load this just
+now" and moves on; it never blocks.
+
+**Each field.**
+
+| Field | Asked when | Writes |
+| --- | --- | --- |
+| Squat, bench, deadlift max | the lift has **no `reference_maxes` row at all** (any kind, any date, anyone). A lift with a row is shown read-only, beside its marker if it is the athlete's own word | one `tested` row per lift with `source: "self_reported"`, through `POST /api/reference-max` |
+| Sex (male, female) | the profile has none. One line: "Used for your DOTS score only." | `profiles.sex`, through `saveProfile` |
+| Bodyweight | health consent is **granted** (or the consent flow is off) | one weigh-in through the existing `logBodyweight`, kg, 20 to 400 |
+
+Maxes and sex are not health-gated (`docs/health-consent-gate.md`). Without
+health consent the bodyweight field is replaced by "Bodyweight stays off because
+you have not agreed to share health data. You can change this in Me." and sex
+and maxes are still asked. A consent that cannot be read shows "Bodyweight is
+off for now", never a field the gate would refuse. Nothing here writes a weigh-in
+without consent: the write path refuses it independently.
+
+**Units and cap.** The kg/lb toggle and parsing are `lib/units.ts`
+(`loadFromInput`, `checkWeight`); a typed value is converted to kg before it is
+stored. A max over 600 kg is rejected in the form and again by the server
+(`MAX_PLAUSIBLE_MAX_KG`, the same rule as the coach's max editor). The unit
+toggle here does not change the profile's saved unit.
+
+**Self-reported maxes are not proven.** Stored with `source: "self_reported"`
+(schema v33), worded "Reported by you, not yet proven in the app", shown with a
+"self-reported" badge to the athlete and to the coach. They never set a
+percentage, never count as a PR or record, and never enter DOTS. The mechanics
+are in `docs/reference-maxes.md`.
+
+**Existing athletes: one card.** Today shows a single dismissible card, "Add your
+best lifts, sex and bodyweight", above the Start button (`StatsCard`). "Add them"
+opens Me, Best lifts (`/me/stats`, the same form, variant `me`); "Not now"
+dismisses it for good as the `snb_stats_prompt` account pref, the same
+mechanism as `snb_mode`. The card:
+
+- never shows to a coach (links, or `snb_chose_coach`), offline, or after
+  `snb_stats_prompt` is set;
+- renders nothing until its reads land, and nothing if a read fails (a card that
+  guesses is worse than none);
+- hides, and records `snb_stats_prompt`, once all three maxes, a sex and (only if
+  bodyweight is askable) a bodyweight exist, so a later consent grant cannot
+  bring it back;
+- is not a dialog, takes no focus and never blocks navigation.
+
+`snb_stats_prompt` is a landing-style preference and grants nothing, like
+`snb_mode`. It is merged into the prefs object, never written over it, and
+`recordMode` now carries it through (it used to rebuild prefs without it).
 
 ## Consent first, behind a flag (28 Nov 2026)
 
@@ -139,5 +200,8 @@ the account, so signing back in, on any device, restores it.
 | `lib/auth/mode-store.ts` | `saveMode`: read, merge, write |
 | `lib/auth/welcome.ts`, `welcome-store.ts` | Reading the form; what submitting writes |
 | `lib/auth/session-context.tsx` | Mode on the session, `recordMode`, `useRecordMode` |
-| `app/welcome/` | The screen, and the flow test that crosses it |
+| `app/welcome/` | The screen, and the flow tests that cross it (`first-run`, `onboarding-stats`) |
+| `lib/onboarding/stats.ts`, `stats-store.ts` | The best-lifts step: pure reader and validators; what loading and saving touch |
+| `components/onboarding/` | `StatsForm`, `StatsCard`, `SelfReportedBadge`, and `test-kit.ts` (the Appwrite fake the flow tests share) |
+| `app/(athlete)/me/stats/` | Me, Best lifts: the same form after the fact |
 | `components/consent/welcome-consent.tsx` | The consent steps in front of it, flag on only (docs/consent.md) |

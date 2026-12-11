@@ -69,12 +69,24 @@ reason attached, and `dotsScore` takes a non-nullable `Sex`, so a missing
 answer cannot reach a coefficient set. DOTS renders a prompt back to this
 screen rather than picking one of the two formulas — see `docs/dots.md`.
 
-**[SME to confirm]** — the blueprint wants this asked during onboarding, not on
-the settings screen. The first-run screen (`/welcome`, docs/onboarding.md) now
-exists and asks coach-or-athlete and a name, and deliberately not sex: it is
-the one question with a stated reason, and that reason lives on Me. So an
-athlete who never opens Profile & Settings still has no DOTS and is not told
-why. Worth deciding before the beta whether it moves into the welcome screen.
+**Decided, 11 Dec 2026 (Joey): sex moves into onboarding.** The blueprint
+wanted it asked during onboarding, and the first-run screen had left it on Me,
+so an athlete who never opened Profile & Settings had no DOTS and was never told
+why. An athlete is now asked at `/welcome`, in the best-lifts step
+(docs/onboarding.md), with the one-line reason "Used for your DOTS score only."
+Still optional: skipping leaves the column null, `needsSex` still drives the
+prompt on Me, and an existing athlete gets one dismissible card on Today. The
+Me row is unchanged, and the step does not ask again for a sex already stored.
+
+The enum is untouched: `male` or `female`, the two the DOTS coefficient sets
+exist for. This is not a statement about anyone's identity, and the copy says
+what it is for.
+
+**[SME to confirm]** — whether collecting sex at onboarding changes how the
+Privacy Policy should describe it. The policy page currently groups sex with
+"health information", while the code treats `profiles.sex` as `NOT_GATED`
+(docs/health-consent-gate.md). The wording was deliberately left alone in this
+change and is on the Mr. Mackey review list.
 
 ## The rest of the screen
 

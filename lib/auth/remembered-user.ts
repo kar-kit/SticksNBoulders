@@ -1,5 +1,5 @@
 import { readLocal, removeLocal, writeLocal } from "@/lib/local-store";
-import { CHOSE_COACH_PREF_KEY, MODE_PREF_KEY, readModePrefs, type ModePrefs } from "./mode";
+import { CHOSE_COACH_PREF_KEY, MODE_PREF_KEY, STATS_PROMPT_PREF_KEY, readModePrefs, type ModePrefs } from "./mode";
 import type { CoachStatus } from "./role";
 import type { SessionUser } from "./session-context";
 
@@ -50,6 +50,10 @@ export function recallUser(): Stored | null {
 /** Back to the wire shape, so the one parser in mode.ts reads it. */
 function toPrefs(prefs: unknown): Record<string, unknown> | null {
   if (typeof prefs !== "object" || prefs === null) return null;
-  const { mode, choseCoach } = prefs as Partial<ModePrefs>;
-  return { [MODE_PREF_KEY]: mode, [CHOSE_COACH_PREF_KEY]: choseCoach };
+  const { mode, choseCoach, statsPromptDone } = prefs as Partial<ModePrefs>;
+  return {
+    [MODE_PREF_KEY]: mode,
+    [CHOSE_COACH_PREF_KEY]: choseCoach,
+    ...(statsPromptDone === true ? { [STATS_PROMPT_PREF_KEY]: "done" } : {}),
+  };
 }

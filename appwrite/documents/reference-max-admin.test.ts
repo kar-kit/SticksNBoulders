@@ -24,15 +24,16 @@ const activeLink = (coachId: string, athleteId: string): Row => ({
 });
 
 /** Enough of Appwrite to exercise every branch, failures included. */
-function harness(options: { links?: Row[]; maxes?: Row[] } = {}) {
+function harness(options: { links?: Row[]; maxes?: Row[]; exercises?: Row[] } = {}) {
   const links: Row[] = [...(options.links ?? [activeLink(COACH, ATHLETE)])];
   const maxes: Row[] = [...(options.maxes ?? [])];
+  const exercises: Row[] = [...(options.exercises ?? [])];
   const writes: Array<{ op: string; data: Record<string, unknown>; permissions?: string[] }> = [];
   let nextId = 0;
 
   const tables: ReferenceMaxTables = {
     async listRows({ tableId, queries }) {
-      if (tableId !== "coach_athlete_links") return { rows: [] };
+      if (tableId !== "coach_athlete_links" && tableId !== "reference_maxes") return { rows: [] };
       // The double reads the queries rather than ignoring them, so a missing
       // status filter in the module under test shows up as a test failure
       // rather than as a permissive stub.
@@ -42,14 +43,16 @@ function harness(options: { links?: Row[]; maxes?: Row[] } = {}) {
           .filter((q) => q.method === "equal" && q.attribute)
           .map((q) => [q.attribute as string, q.values?.[0]]),
       );
+      const source = tableId === "reference_maxes" ? maxes : links;
       return {
-        rows: links.filter((row) =>
+        rows: source.filter((row) =>
           Object.entries(wanted).every(([key, value]) => row[key] === value),
         ),
       };
     },
     async getRow({ tableId, rowId }) {
-      const row = tableId === "reference_maxes" ? maxes.find((m) => m.$id === rowId) : null;
+      const pool = tableId === "reference_maxes" ? maxes : tableId === "exercises" ? exercises : [];
+      const row = pool.find((m) => m.$id === rowId);
       if (!row) throw Object.assign(new Error("not found"), { code: 404 });
       return row;
     },
@@ -231,5 +234,124 @@ describe("removing a max", () => {
   it("says a missing row is gone rather than failing", async () => {
     const { tables } = harness();
     expect(await removeReferenceMax(tables, DB, COACH, "nope")).toEqual({ status: "gone" });
+  });
+});
+
+/** v33: the athlete's own unproven word, written at onboarding. */
+describe("a self-reported max", () => {
+  const squat = (over: Record<string, unknown> = {}): Row =>
+    ({
+      name: "Squat",
+      normalised_name: "squat",
+      is_global: true,
+      ...over,
+      $id: EXERCISE,
+    }) as Row;
+  const report = (over: Record<string, unknown> = {}) =>
+    input({ kind: "tested", source: "self_reported", valueKg: 220, ...over });
+
+  it("is written as a tested row carrying the marker, by the athlete, from now", async () => {
+    const { tables, writes, deps } = harness({ exercises: [squat()] });
+    const result = await setReferenceMax(tables, DB, ATHLETE, report(), deps);
+
+    expect(result).toMatchObject({ status: "created" });
+    expect(writes[0].data).toMatchObject({
+      athlete_id: ATHLETE,
+      exercise_id: EXERCISE,
+      kind: "tested",
+      value_kg: 220,
+      source: "self_reported",
+      recorded_by: ATHLETE,
+      effective_from: "2026-09-15T10:00:00.000Z",
+    });
+  });
+
+  it("is stamped like any max: the athlete and their circle read it, so the coach sees it", async () => {
+    const { tables, writes, deps } = harness({ exercises: [squat()] });
+    await setReferenceMax(tables, DB, ATHLETE, report(), deps);
+    const permissions = (writes[0].permissions ?? []).join(" ");
+    expect(permissions).toContain(`team:${circleTeamId(ATHLETE)}`);
+    expect(permissions).toContain(`user:${ATHLETE}`);
+  });
+
+  it("ignores a date: it is always from now, never backdated or held for later", async () => {
+    const { tables, writes, deps } = harness({ exercises: [squat()] });
+    await setReferenceMax(tables, DB, ATHLETE, report({ effectiveFrom: "2030-01-01T00:00:00.000Z" }), deps);
+    expect(writes[0].data.effective_from).toBe("2026-09-15T10:00:00.000Z");
+  });
+
+  it("is never written for somebody else, a coach included", async () => {
+    const { tables, writes, deps } = harness({ exercises: [squat()] });
+    expect(await setReferenceMax(tables, DB, COACH, report(), deps)).toEqual({ status: "not-allowed" });
+    expect(await setReferenceMax(tables, DB, STRANGER, report(), deps)).toEqual({ status: "not-allowed" });
+    expect(writes).toHaveLength(0);
+  });
+
+  it("is only a tested max", async () => {
+    const { tables, writes, deps } = harness({ exercises: [squat()] });
+    expect(await setReferenceMax(tables, DB, ATHLETE, report({ kind: "training" }), deps)).toMatchObject({
+      status: "invalid",
+    });
+    expect(writes).toHaveLength(0);
+  });
+
+  it("is only for a global competition lift: not a variation, not a hand-typed lift, not a missing one", async () => {
+    for (const exercise of [
+      squat({ name: "Pause Squat", normalised_name: "pause squat" }),
+      squat({ is_global: false, owner_id: ATHLETE }),
+    ]) {
+      const { tables, writes, deps } = harness({ exercises: [exercise] });
+      expect(await setReferenceMax(tables, DB, ATHLETE, report(), deps)).toMatchObject({ status: "invalid" });
+      expect(writes).toHaveLength(0);
+    }
+    const none = harness();
+    expect(await setReferenceMax(none.tables, DB, ATHLETE, report(), none.deps)).toMatchObject({ status: "invalid" });
+  });
+
+  it("is refused over 600 kg, as any max is, and writes nothing", async () => {
+    const { tables, writes, deps } = harness({ exercises: [squat()] });
+    expect(await setReferenceMax(tables, DB, ATHLETE, report({ valueKg: 601 }), deps)).toMatchObject({
+      status: "invalid",
+    });
+    expect(writes).toHaveLength(0);
+  });
+
+  it("is refused over a row from anyone, of any kind: a coach's earlier number is never shadowed", async () => {
+    for (const kind of ["tested", "training"]) {
+      const { tables, writes, deps } = harness({
+        exercises: [squat()],
+        maxes: [{ $id: "max_9", athlete_id: ATHLETE, exercise_id: EXERCISE, kind, value_kg: 180, recorded_by: COACH }],
+      });
+      expect(await setReferenceMax(tables, DB, ATHLETE, report(), deps)).toEqual({ status: "exists" });
+      expect(writes).toHaveLength(0);
+    }
+  });
+
+  it("is refused over an earlier self-reported row too: one word per lift", async () => {
+    const { tables, writes, deps } = harness({
+      exercises: [squat()],
+      maxes: [
+        { $id: "max_9", athlete_id: ATHLETE, exercise_id: EXERCISE, kind: "tested", source: "self_reported", value_kg: 200 },
+      ],
+    });
+    expect(await setReferenceMax(tables, DB, ATHLETE, report(), deps)).toEqual({ status: "exists" });
+    expect(writes).toHaveLength(0);
+  });
+
+  it("does not look at another athlete's rows or another lift's", async () => {
+    const { tables, deps } = harness({
+      exercises: [squat()],
+      maxes: [
+        { $id: "max_1", athlete_id: "someone_else", exercise_id: EXERCISE, kind: "tested", value_kg: 300 },
+        { $id: "max_2", athlete_id: ATHLETE, exercise_id: "ex-bench", kind: "tested", value_kg: 150 },
+      ],
+    });
+    expect(await setReferenceMax(tables, DB, ATHLETE, report(), deps)).toMatchObject({ status: "created" });
+  });
+
+  it("leaves a coach's own write exactly as it was: no marker on the row, so it works before v33 is applied", async () => {
+    const { tables, writes, deps } = harness();
+    await setReferenceMax(tables, DB, COACH, input({ kind: "tested" }), deps);
+    expect(writes[0].data).not.toHaveProperty("source");
   });
 });

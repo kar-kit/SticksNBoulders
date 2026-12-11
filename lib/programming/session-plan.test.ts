@@ -311,6 +311,40 @@ describe("the maxes a percentage resolves against", () => {
   it("is empty for an exercise with no maxes", () => {
     expect(basisMaxesFor("row", [], new Map(), new Date())).toEqual({ training: null, tested: null, estimated: null });
   });
+
+  /**
+   * v33. The athlete's own word at onboarding is not a basis for anything: a
+   * bare percentage still needs a training max (or a proven one), and the
+   * prescription basis rules are exactly what they were.
+   */
+  it("never takes a self-reported max as the basis, so a percentage stays unresolved on it alone", () => {
+    const reported = entry({ kind: "tested", valueKg: 250, source: "self_reported", recordedBy: "athlete" });
+    const maxes = basisMaxesFor("squat", [reported], new Map(), new Date("2026-09-28T00:00:00.000Z"));
+    expect(maxes).toEqual({ training: null, tested: null, estimated: null });
+
+    const plan = planDay([
+      line({ id: "top", setCount: 1, reps: 5, load: "@8" }),
+      line({ id: "back", setCount: 1, reps: 5, load: "75%" }),
+    ])[0];
+    const [top, back] = targetsFor(plan, maxes);
+    // The percentage shows bare. No weight is invented from the athlete's word.
+    expect(back).toMatchObject({ loadKg: null });
+    expect(top).toMatchObject({ loadKg: null, rpe: 8 });
+  });
+
+  it("leaves the proven number in charge when there is one, whatever was reported", () => {
+    const maxes = basisMaxesFor(
+      "squat",
+      [
+        entry({ kind: "tested", valueKg: 250, source: "self_reported", recordedBy: "athlete" }),
+        entry({ kind: "tested", valueKg: 220 }),
+        entry({ valueKg: 200 }),
+      ],
+      new Map(),
+      new Date("2026-09-28T00:00:00.000Z"),
+    );
+    expect(maxes).toEqual({ training: 200, tested: 220, estimated: null });
+  });
 });
 
 describe("stamping the logger's new rows with their targets", () => {

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { SelfReportedBadge } from "@/components/onboarding/self-reported-badge";
 import { coachDotsWaiting } from "@/components/strength/dots-block";
 import { fetchExerciseLibrary } from "@/lib/exercises/library";
 import { useSession } from "@/lib/auth/session-context";
@@ -19,6 +20,7 @@ import {
   removeReferenceMax,
   setReferenceMax,
 } from "@/lib/strength/reference-max-store";
+import { STATS_COPY } from "@/lib/onboarding/stats";
 import { formatDots, formatTotalBreakdown, type DotsResult } from "@/lib/strength/dots";
 import { fetchDots } from "@/lib/strength/dots-store";
 import { cn } from "@/lib/cn";
@@ -248,6 +250,9 @@ export function CurrentMaxes({ athleteId }: CurrentMaxesProps) {
                           editLabel={`${row[kind] ? "Change" : "Set"} ${kindLabel(kind)} for ${row.exerciseName}`}
                         />
                       )}
+                      {/* The athlete's own word, beneath the proven figure and never in
+                          place of it: it is not proven in the app. */}
+                      {kind === "tested" && row.reported ? <ReportedLine max={row.reported} /> : null}
                     </td>
                   ))}
                   <td role="cell" className="py-2.5 md:table-cell">
@@ -267,6 +272,12 @@ export function CurrentMaxes({ athleteId }: CurrentMaxesProps) {
             <span className="text-accent-fill">●</span> is the number a percentage uses when a prescription
             doesn’t name one: training max first, then tested, then e1RM.
           </p>
+          {state.rows.some((row) => row.reported) ? (
+            <p className="m-0 text-caption text-muted-2">
+              A <span className="text-muted">{STATS_COPY.badge}</span> number is the athlete’s own word from
+              onboarding, not proven in the app. It never sets percentages, counts as a record or feeds DOTS.
+            </p>
+          ) : null}
         </>
       ) : null}
     </section>
@@ -303,6 +314,20 @@ function DotsRow({ result }: { result: DotsResult }) {
         )}
       </td>
     </tr>
+  );
+}
+
+/** The athlete's own unproven word for the lift, with its badge. */
+function ReportedLine({ max }: { max: ResolvedMax }) {
+  return (
+    <span
+      className="mt-1 flex flex-wrap items-baseline gap-x-1.5 text-caption text-muted tabular-nums"
+      aria-label={`Self-reported ${formatMaxKg(max.valueKg)} kilograms, not proven in the app`}
+    >
+      <span>{formatMaxKg(max.valueKg)}</span>
+      <SelfReportedBadge />
+      <span className="text-muted-2">{maxDateLabel(max.asOf)}</span>
+    </span>
   );
 }
 

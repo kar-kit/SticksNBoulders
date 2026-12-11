@@ -35,6 +35,24 @@ export type StoredKind = (typeof STORED_KINDS)[number];
 /** Every kind a percentage can point at, including the derived one. */
 export type MaxKind = StoredKind | "estimated";
 
+/**
+ * Where a stored number came from, when it did not come from a coach's test or
+ * a logged set. Today one value: the athlete's own word at onboarding, for a
+ * lift they have never done in the app.
+ *
+ * A marker on the row, not a third kind, for two reasons. `kind` is an enum
+ * and changing an enum's elements is a manual column change the planner never
+ * auto-applies; a new optional column is the smallest additive change. And a
+ * marker lets the reader fail safe: `currentMax` drops a self-reported row
+ * wherever it is asked for a proven number, so every consumer that predates
+ * the marker (percentages, DOTS, the read API) is correct without a line
+ * changed in it.
+ */
+export type MaxSource = "self_reported";
+
+/** A max beyond this is a typo. The one cap, shared by the route and the onboarding form. */
+export const MAX_PLAUSIBLE_MAX_KG = 600;
+
 export interface ReferenceMaxEntry {
   id: string;
   exerciseId: string;
@@ -43,6 +61,8 @@ export interface ReferenceMaxEntry {
   /** ISO date-time this entry applies from. */
   effectiveFrom: string;
   recordedBy: string;
+  /** Absent for every row a coach or a test wrote. See `MaxSource`. */
+  source?: MaxSource;
 }
 
 export interface ResolvedMax {
@@ -52,7 +72,17 @@ export interface ResolvedMax {
   asOf: string;
   /** Absent for an estimated max, which nobody entered. */
   entryId?: string;
+  /**
+   * True only on `ExerciseMaxes.reported`: the athlete's own word, not proven
+   * in the app. Nothing that prices a percentage, counts a record or feeds
+   * DOTS may read a max carrying it.
+   */
+  selfReported?: true;
 }
+
+/** Whether a row is the athlete's own unproven word. */
+export const isSelfReported = (entry: Pick<ReferenceMaxEntry, "source">): boolean =>
+  entry.source === "self_reported";
 
 const time = (iso: string) => new Date(iso).getTime();
 
@@ -82,7 +112,9 @@ export function currentMax(
 ): ResolvedMax | null {
   const ceiling = asOf.getTime();
   const eligible = entries
-    .filter((e) => e.kind === kind && isUsable(e) && time(e.effectiveFrom) <= ceiling)
+    // A self-reported row is never a proven number, so it is out here, at the
+    // one place every consumer asks. `currentReportedMax` is the way to it.
+    .filter((e) => e.kind === kind && !isSelfReported(e) && isUsable(e) && time(e.effectiveFrom) <= ceiling)
     .sort(
       (a, b) =>
         time(a.effectiveFrom) - time(b.effectiveFrom) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
@@ -99,6 +131,25 @@ export function currentMax(
 }
 
 /**
+ * The athlete's own unproven word for this lift, newest first, or null.
+ *
+ * Kept apart from `currentMax` on purpose: it is shown beside the proven
+ * numbers with its marker, and never stands in for one.
+ */
+export function currentReportedMax(entries: readonly ReferenceMaxEntry[], asOf: Date): ResolvedMax | null {
+  const ceiling = asOf.getTime();
+  const winner = entries
+    .filter((e) => e.kind === "tested" && isSelfReported(e) && isUsable(e) && time(e.effectiveFrom) <= ceiling)
+    .sort(
+      (a, b) =>
+        time(a.effectiveFrom) - time(b.effectiveFrom) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+    )
+    .at(-1);
+  if (!winner) return null;
+  return { kind: "tested", valueKg: winner.valueKg, asOf: winner.effectiveFrom, entryId: winner.id, selfReported: true };
+}
+
+/**
  * The full picture for one exercise: both stored kinds plus the derived one.
  *
  * `estimatedKg` comes from the caller because it lives in stats_rollups, which
@@ -109,6 +160,11 @@ export interface ExerciseMaxes {
   tested: ResolvedMax | null;
   training: ResolvedMax | null;
   estimated: ResolvedMax | null;
+  /**
+   * The athlete's own word, not proven in the app. Not a fourth kind and never
+   * a candidate for `preferredMax`, a percentage basis, a record or DOTS.
+   */
+  reported: ResolvedMax | null;
 }
 
 export interface EstimatedInput {
@@ -129,6 +185,7 @@ export function resolveMaxes(
       estimated && Number.isFinite(estimated.valueKg)
         ? { kind: "estimated", valueKg: estimated.valueKg, asOf: estimated.asOf }
         : null,
+    reported: currentReportedMax(entries, asOf),
   };
 }
 

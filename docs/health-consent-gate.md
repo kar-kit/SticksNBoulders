@@ -23,7 +23,8 @@ Looked at and **not** gated (`NOT_GATED` in the same file, each with its reason)
 
 - **The call-in itself** (`sick_days` rows, their dates). That an athlete called in sick is how a coach learns they are out. Only the note is gated (Joey, 8 Dec 2026).
 - **A coach's own comments on a clip** (`set_comments` whose author is not the athlete): the coach's words and record. The athlete's replies are gated (Joey, 8 Dec 2026).
-- **Sex** (`profiles.sex`). Needed for DOTS; special-category status is a solicitor question.
+- **Sex** (`profiles.sex`). Needed for DOTS; special-category status is a solicitor question. Now also asked at onboarding (11 Dec 2026), and still not gated; the Privacy Policy's wording on it is on the review list.
+- **Self-reported maxes** (`reference_maxes.source = "self_reported"`). Training performance, as above; not gated.
 - **Load, reps, RPE, failed, cardio duration and level.** Training performance.
 - **DOTS and charts.** Computed in the browser, nothing stored. With no weigh-in visible, the coach's DOTS panel empties by itself.
 - **A coach's review record** (`set_reviews.video_file_id`): an identifier, not footage.
@@ -56,6 +57,17 @@ Everything above runs with the API key, and the columns it reads are the athlete
 ### What "hidden from the coach" means
 
 The coach's own session cannot read it: not in a list, not by id, not the file. Concretely, after a withdrawal: no weigh-ins; each set, session and sick day present with load, reps, totals or dates but no note and no clip; none of the athlete's own replies on clips (a coach's own comments stay); no held rows; no clip, poster or proxy bytes. The coach's review queue is built from sets that carry a clip, so a withheld clip is not in it, and a CSV export or Athlete View built from those reads is missing the same things. The coach is not told why. [Inference] A coach seeing "no bodyweight" cannot tell "never logged" from "withheld". A visible "not shared" marker needs a second table and is a decision below.
+
+### Onboarding respects the gate (11 Dec 2026)
+
+The best-lifts step in `/welcome` (docs/onboarding.md) asks for a bodyweight only
+when `healthHeldFor(userId)` is true (consent granted, or the consent flow off).
+Otherwise it omits the field with "Bodyweight stays off because you have not
+agreed to share health data. You can change this in Me." and still asks sex and
+maxes. It writes through the existing `logBodyweight`, which refuses without
+consent on its own, so the step cannot write a weigh-in the gate would hold. An
+unreadable consent is treated as closed. The card on Today applies the same
+test, so it never asks for a bodyweight that could not be saved.
 
 ### What the athlete sees
 

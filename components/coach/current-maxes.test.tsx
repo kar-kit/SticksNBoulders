@@ -116,6 +116,55 @@ describe("an athlete with maxes", () => {
   });
 });
 
+describe("a self-reported max", () => {
+  const reported = (over: Record<string, unknown> = {}) =>
+    maxRow({ id: "r", kind: "tested", source: "self_reported", recordedBy: "joey", valueKg: 250, effectiveFrom: "2026-12-11T00:00:00.000Z", ...over });
+
+  it("shows beside the proven figure with a visible badge, and never in place of it", async () => {
+    store.fetchReferenceMaxes.mockResolvedValue([maxRow({ id: "t", kind: "tested", valueKg: 200 }), reported()]);
+    render(<CurrentMaxes athleteId="joey" />);
+
+    const row = await screen.findByRole("row", { name: /Squat/ });
+    const [tested] = cells(row);
+    // The proven number leads the cell; the reported one follows, marked.
+    expect(tested.textContent?.indexOf("200")).toBeLessThan(tested.textContent?.indexOf("250") ?? -1);
+    expect(within(tested).getByLabelText("Self-reported 250 kilograms, not proven in the app")).toBeVisible();
+    expect(within(tested).getByText("self-reported")).toBeVisible();
+  });
+
+  it("with no proven figure the tested cell stays empty above it: the reported number is not promoted", async () => {
+    store.fetchReferenceMaxes.mockResolvedValue([reported()]);
+    render(<CurrentMaxes athleteId="joey" />);
+
+    const row = await screen.findByRole("row", { name: /Squat/ });
+    const [tested] = cells(row);
+    expect(within(tested).getByText("self-reported")).toBeVisible();
+    // Nothing in the cell claims a proven or percentage-basis number.
+    expect(within(tested).queryByLabelText("used for percentages")).not.toBeInTheDocument();
+    expect(tested).not.toHaveTextContent("set by them");
+  });
+
+  it("is never marked as the number a percentage uses", async () => {
+    store.fetchReferenceMaxes.mockResolvedValue([reported()]);
+    render(<CurrentMaxes athleteId="joey" />);
+    await screen.findByRole("row", { name: /Squat/ });
+    expect(screen.queryByLabelText("used for percentages")).not.toBeInTheDocument();
+  });
+
+  it("explains itself once, in a caption, only when one is on show", async () => {
+    store.fetchReferenceMaxes.mockResolvedValue([reported()]);
+    const first = render(<CurrentMaxes athleteId="joey" />);
+    expect(await screen.findByText(/the athlete’s own word from onboarding/)).toBeVisible();
+    first.unmount();
+
+    store.fetchReferenceMaxes.mockResolvedValue([maxRow({ kind: "tested" })]);
+    render(<CurrentMaxes athleteId="joey" />);
+    await screen.findByRole("row", { name: /Squat/ });
+    expect(screen.queryByText(/the athlete’s own word from onboarding/)).not.toBeInTheDocument();
+    expect(screen.queryByText("self-reported")).not.toBeInTheDocument();
+  });
+});
+
 describe("only the competition lifts", () => {
   it("lists squat, bench and deadlift in that order and nothing else, even a lift with an e1RM", async () => {
     store.fetchReferenceMaxes.mockResolvedValue([maxRow({ exerciseId: ROW, kind: "tested", valueKg: 140 })]);

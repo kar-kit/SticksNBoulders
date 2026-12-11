@@ -128,6 +128,24 @@ change here. Worth asking, because an athlete who has never tested would then
 have no DOTS at all, and the "all three or none" rule below would bite far more
 often.
 
+### Self-reported maxes are excluded (11 Dec 2026)
+
+Onboarding lets an athlete state their highest-ever squat, bench and deadlift
+(docs/onboarding.md). Joey's rule: those are the athlete's word and **not
+proven**, so they are not a DOTS input. `bestCompetitionLifts` reads tested maxes
+through `currentMax`, which drops any row marked `source: "self_reported"`
+(docs/reference-maxes.md), so a reported 250 kg squat changes no score and an
+athlete with only reported lifts gets the same "no tested max or e1RM yet" as
+one with none. They are shown separately, with a "self-reported" badge, in the
+athlete's best-lifts step and in the coach's CURRENT MAXES tested cell, never
+inside the DOTS row. `lib/strength/dots.test.ts` pins it: a reported lift above
+the proven one does not move the score, and alone it produces no total.
+
+This is a default, and it is Joey's: counting self-reported lifts would give a
+new athlete a DOTS on day one, at the cost of a score that rests on an
+unchecked number and could be inflated. Reversing it is one filter in
+`currentMax`.
+
 ### Identifying the three lifts
 
 [Inference] Nobody specified how the app knows what a competition lift is, and
@@ -242,3 +260,4 @@ nothing, and a revoked coach loses it with everything else.
 | `lib/strength/dots-store.ts` | The five reads, shared by both screens |
 | `components/strength/dots-block.tsx` | The figure, and the words when there isn't one |
 | `scripts/e2e-dots.mts` | The composition, live |
+| `scripts/e2e-onboarding.mts` | Self-reported maxes through the real route (not DOTS itself) |

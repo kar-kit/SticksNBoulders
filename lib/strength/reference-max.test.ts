@@ -3,6 +3,9 @@ import {
   STORED_KINDS,
   buildMaxRows,
   currentMax,
+  currentReportedMax,
+  isSelfReported,
+  MAX_PLAUSIBLE_MAX_KG,
   formatMaxKg,
   kindLabel,
   maxDateLabel,
@@ -237,5 +240,93 @@ describe("buildMaxRows", () => {
   it("only uses entries belonging to the exercise", () => {
     const entries = [entry({ id: "other", exerciseId: "ex-unrelated", valueKg: 999 })];
     expect(buildMaxRows(entries, library, asOf)).toEqual([]);
+  });
+});
+
+/**
+ * v33. The athlete's own unproven word, stored as a `tested` row carrying a
+ * marker. The tests are about what it must NEVER be: a number a percentage,
+ * a record or DOTS can read. `currentMax` is the one place every consumer asks,
+ * so that is where the exclusion is pinned.
+ */
+describe("a self-reported max", () => {
+  const reported = (over: Partial<ReferenceMaxEntry> & { id: string }) =>
+    entry({ kind: "tested", source: "self_reported", recordedBy: "athlete-1", valueKg: 220, ...over });
+
+  it("is not the tested max, however new and however heavy", () => {
+    const entries = [
+      entry({ id: "a", kind: "tested", valueKg: 180, recordedBy: "coach-1" }),
+      reported({ id: "b", effectiveFrom: "2026-09-01T00:00:00.000Z" }),
+    ];
+    expect(currentMax(entries, "tested", at("2026-10-01T00:00:00.000Z"))?.valueKg).toBe(180);
+  });
+
+  it("leaves the tested slot empty when it is all there is", () => {
+    expect(currentMax([reported({ id: "b" })], "tested", at("2026-10-01T00:00:00.000Z"))).toBeNull();
+  });
+
+  it("is never what a percentage uses: not the preferred max, not a candidate at all", () => {
+    const maxes = resolveMaxes([reported({ id: "b" })], at("2026-10-01T00:00:00.000Z"));
+    expect(maxes.tested).toBeNull();
+    expect(maxes.training).toBeNull();
+    expect(preferredMax(maxes)).toBeNull();
+    // Even a rolling e1RM far below it is what a percentage falls back to.
+    const withEstimate = resolveMaxes([reported({ id: "b" })], at("2026-10-01T00:00:00.000Z"), {
+      valueKg: 150,
+      asOf: "2026-09-14T00:00:00.000Z",
+    });
+    expect(preferredMax(withEstimate)).toMatchObject({ kind: "estimated", valueKg: 150 });
+  });
+
+  it("is kept on its own slot, with the marker, so a screen can show it as reported", () => {
+    const maxes = resolveMaxes([reported({ id: "b" })], at("2026-10-01T00:00:00.000Z"));
+    expect(maxes.reported).toMatchObject({ kind: "tested", valueKg: 220, entryId: "b", selfReported: true });
+    expect(currentReportedMax([reported({ id: "b" })], at("2026-10-01T00:00:00.000Z"))?.selfReported).toBe(true);
+  });
+
+  it("stays visible beside a proven figure that has overtaken it: proven first, reported as history", () => {
+    // The athlete reported 220, then logged and had a coach test 230.
+    const entries = [
+      reported({ id: "a", valueKg: 220, effectiveFrom: "2026-09-01T00:00:00.000Z" }),
+      entry({ id: "b", kind: "tested", valueKg: 230, effectiveFrom: "2026-10-01T00:00:00.000Z" }),
+    ];
+    const maxes = resolveMaxes(entries, at("2026-10-10T00:00:00.000Z"));
+    expect(maxes.tested?.valueKg).toBe(230);
+    expect(maxes.reported?.valueKg).toBe(220);
+  });
+
+  it("is not a training max and does not touch one", () => {
+    const entries = [entry({ id: "t", kind: "training", valueKg: 170 }), reported({ id: "b" })];
+    const maxes = resolveMaxes(entries, at("2026-10-01T00:00:00.000Z"));
+    expect(maxes.training?.valueKg).toBe(170);
+    expect(preferredMax(maxes)?.valueKg).toBe(170);
+  });
+
+  it("is invisible to buildMaxRows, the athlete-side panel rows", () => {
+    const rows = buildMaxRows(
+      [reported({ id: "b" })],
+      [{ exerciseId: SQUAT, exerciseName: "Squat" }],
+      at("2026-10-01T00:00:00.000Z"),
+    );
+    expect(rows).toEqual([]);
+  });
+
+  it("is told apart by the marker alone, and only the known marker counts", () => {
+    expect(isSelfReported({ source: "self_reported" })).toBe(true);
+    expect(isSelfReported({})).toBe(false);
+    expect(isSelfReported({ source: undefined })).toBe(false);
+  });
+
+  it("takes the newest one when there are two, ties to the later row", () => {
+    const entries = [
+      reported({ id: "a", valueKg: 200, effectiveFrom: "2026-09-01T00:00:00.000Z" }),
+      reported({ id: "b", valueKg: 210, effectiveFrom: "2026-09-01T00:00:00.000Z" }),
+      reported({ id: "c", valueKg: 190, effectiveFrom: "2026-08-01T00:00:00.000Z" }),
+    ];
+    expect(currentReportedMax(entries, at("2026-10-01T00:00:00.000Z"))?.valueKg).toBe(210);
+  });
+
+  it("shares the 600 kg cap with the route", () => {
+    expect(MAX_PLAUSIBLE_MAX_KG).toBe(600);
   });
 });

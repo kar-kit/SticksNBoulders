@@ -67,7 +67,10 @@ session's tables; the API passes the owner's JWT client.
 - **Maxes:** `resolveMaxes` per lift (newest entry in effect by now; next
   block's max dated ahead is not in effect yet) and `preferredMax` (training,
   then tested, then e1RM). The e1RM is the best `best_e1rm_kg` across the
-  rollups, never recomputed from sets.
+  rollups, never recomputed from sets. A **self-reported** max (the athlete's
+  own word from onboarding, `source: "self_reported"`) is not in `tested`,
+  `preferred` or anywhere else in this response: `currentMax` drops it
+  (docs/reference-maxes.md), so Rubble never sees an unproven number as a max.
 
 ### Sessions paging
 
