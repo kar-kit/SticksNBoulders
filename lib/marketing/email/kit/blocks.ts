@@ -329,8 +329,8 @@ export function appScreenshot(options: { name: string; href?: string }): Block {
     if (env.ctx.appImages === false) return "";
     const { p } = env;
     const base = `${env.ctx.assetDir}/${APP_IMAGE_DIR}`;
-    const src = safeUrl(`${base}/${appFile(img.file)}`);
-    const srcset = img.file2x ? ` srcset="${e(src)} 1x, ${e(safeUrl(`${base}/${appFile(img.file2x)}`))} 2x"` : "";
+    const src = `${base}/${appFile(img.file)}`; // assetDir is configuration: absolute when sent, relative in the previews, like resolveImage
+    const srcset = img.file2x ? ` srcset="${e(src)} 1x, ${e(`${base}/${appFile(img.file2x)}`)} 2x"` : "";
     const tag = `<img src="${e(src)}"${srcset} width="${img.width}" height="${img.height}" alt="${e(img.alt)}" class="${CLASS.border}" style="display:block;width:100%;max-width:${img.width}px;height:auto;box-sizing:border-box;border:1px solid ${p.border};border-radius:8px;${sans}font-size:14px;line-height:20px;color:${p.text};">`;
     const picture = href ? `<a href="${e(href)}" style="text-decoration:none;">${tag}</a>` : tag;
     const caption = img.showsFigures
