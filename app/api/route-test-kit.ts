@@ -143,6 +143,9 @@ export function applyQueries(rows: Row[], queries: string[] = []): Row[] {
           return String(value) >= String(q.values?.[0]);
         case "lessThan":
           return String(value) < String(q.values?.[0]);
+        case "lessThanEqual":
+          // A null or missing value is not "before" anything, as in Appwrite.
+          return value != null && String(value) <= String(q.values?.[0]);
         default:
           if (NON_FILTERS.has(q.method)) return true;
           throw new Error(`route-test-kit: no fake for Query.${q.method}`);
