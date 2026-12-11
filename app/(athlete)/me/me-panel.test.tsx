@@ -100,6 +100,20 @@ describe("the Me page", () => {
   });
 });
 
+describe("the Coach mode chip", () => {
+  it("sits in the header row, and only for someone who coaches (the chip gates itself)", () => {
+    const { unmount } = render(<MePanel />);
+    expect(screen.queryByRole("link", { name: "Coach mode" })).toBeNull();
+    unmount();
+
+    session.state = { ...session.state, coach: { isCoach: true, athleteIds: ["a1"] } };
+    render(<MePanel />);
+    const chip = screen.getByRole("link", { name: "Coach mode" });
+    expect(chip).toHaveAttribute("href", "/coach/roster");
+    expect(chip.closest("header")).toContainElement(screen.getByRole("heading", { level: 1, name: "Me" }));
+  });
+});
+
 describe("old anchors on /me", () => {
   it("sends #email to the Email section of Notifications", () => {
     setHash("#email");

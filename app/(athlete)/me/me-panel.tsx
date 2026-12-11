@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { TempCoachModeChip } from "@/components/profile/temp-coach-mode-chip";
+import { CoachModeChip } from "@/components/shell/coach-mode-chip";
 import { TrainingSettings } from "@/components/profile/training-settings";
 import { PhotoSettings } from "@/components/profile/photo-settings";
 import { ConnectionsLink } from "@/components/profile/connections-link";
@@ -81,7 +81,7 @@ export function MePanel() {
     <div className="pt-8 flex flex-col gap-5 pb-6">
       <header className="-mt-2 flex min-h-[44px] items-center justify-between gap-3">
         <h1 className="m-0 text-display font-semibold">Me</h1>
-        <TempCoachModeChip />
+        <CoachModeChip />
       </header>
 
       <PhotoSettings variant="hero" userId={state.user.id} name={state.user.name} email={state.user.email} />
