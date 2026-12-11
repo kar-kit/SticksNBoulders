@@ -109,6 +109,18 @@ describe("dsar export", () => {
     expect(maxes.rows.find((r: { id: string }) => r.id === "rmA").data.source).toBeUndefined();
   });
 
+  it("exports their email switches and the emails planned for them, and not the coach's row about their session", async () => {
+    const dir = join(root, "out");
+    await writeExport(world(), A, { outDir: dir });
+    const prefs = await readJson(dir, "tables/email_prefs.json");
+    expect(prefs.rows.map((r: { id: string }) => r.id)).toEqual([A]);
+    expect(prefs.rows[0].data).toMatchObject({ email_on: true, em_weekly_summary: false, updated_via: "settings" });
+    const outbox = await readJson(dir, "tables/email_outbox.json");
+    // One row: the weekly summary sent TO A. The coach's pending row is the coach's.
+    expect(outbox.rows.map((r: { id: string }) => r.id)).toEqual(["eo_a_weekly"]);
+    expect(outbox.rows[0].data).toMatchObject({ kind: "weekly_summary", status: "sent", recipient_id: A });
+  });
+
   it("withholds credentials but says they exist", async () => {
     const dir = join(root, "out");
     await writeExport(world(), A, { outDir: dir });

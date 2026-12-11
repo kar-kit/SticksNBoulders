@@ -191,6 +191,28 @@ A's `user_id` stamped `read("users")`; the raw update re-points A's endpoint.
 The route refuses a session-less call. [Unverified] until Joey runs it
 against an instance with v25 applied.
 
+## Email switches and the email outbox (schema v34)
+
+`email_prefs` is server-only and owner-read, like `push_subscriptions`: each
+row is stamped `read("user:<user_id>")` and nothing else
+(`emailPrefsPermissions`), and the row id is the user id. The audited target is
+**A's** switches, written the way `POST /api/email-prefs` writes them
+(`applyEmailPrefsPatch`). The rule reads: read A only, never the coach; create,
+update and delete nobody from a session, A included. The forgery writes a row
+in A's name that switches A's emails off, stamped `read("users")`; the raw
+update rewrites `updated_at`. The stamp scan checks the row id is the user id
+(the rule's `invariant`).
+
+`email_outbox` grants nobody anything, A included (`emailOutboxPermissions`
+returns `[]`). The audited target is one planned email to A, written the way a
+producer writes it (`createEmailOutboxRow`, due a year ahead so nothing could
+ever act on it). The rule reads: nobody reads, creates, updates or deletes from
+a session. The forgery plans an email to A stamped `read("users")`; the raw
+update bumps `attempts`. The stamp scan checks the status is one of the five and
+`attempts` is within the cap of 5. [Unverified] until Joey runs
+`npm run appwrite:audit` against an instance with v34 applied: v34 is not
+applied anywhere, so neither table has been audited.
+
 ## Read API tokens and audit trail (schema v26, F29)
 
 `api_tokens` and `api_requests` grant nobody anything, A included: no
