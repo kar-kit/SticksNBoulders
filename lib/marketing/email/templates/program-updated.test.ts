@@ -1,5 +1,5 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
-import { TEST_CTX, HOSTILE, urlsIn, visibleText } from "../kit/testing";
+import { TEST_CTX, HOSTILE, MANAGE_CLAIM, urlsIn, visibleText } from "../kit/testing";
 import { programUpdatedTemplate as template, type ProgramUpdatedData } from "./program-updated";
 
 const SAMPLE = (id: string) => template.samples.find((s) => s.id === id)!.data as ProgramUpdatedData;
@@ -142,10 +142,11 @@ describe("program-updated: what it says", () => {
     expect(flat(render(SAMPLE("week-edited")).text)).toContain("The program comes from your coach, Rae.");
   });
 
-  it("states the reason and links to manage notifications", () => {
+  it("states the reason and promises no notification control (none exists yet: the kit switch is off)", () => {
     const mail = render(HARMLESS);
     expect(flat(mail.text)).toContain("because your coach publishes and updates your program");
-    expect(mail.text).toContain(`Manage notifications: ${TEST_CTX.appUrl}/me`);
+    expect(flat(mail.text)).not.toMatch(MANAGE_CLAIM);
+    expect(urlsIn(mail.html)).not.toContain(`${TEST_CTX.appUrl}/me`);
   });
 });
 
