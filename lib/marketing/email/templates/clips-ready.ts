@@ -1,4 +1,5 @@
-import { button, clipCard, defineBlockEmail, firstName, headline, paragraph, summaryCard, ukDate, clip } from "../kit";
+import { button, clipCard, defineBlockEmail, firstName, headline, paragraph, summaryCard, ukDate } from "../kit";
+import { coachClipPath, COACH_REVIEW_PATH } from "@/lib/push/links";
 
 /**
  * Email 5 of the notifications design: "Clips ready to review", to the coach.
@@ -8,14 +9,24 @@ import { button, clipCard, defineBlockEmail, firstName, headline, paragraph, sum
  * variant: when consent is withheld or unknown the flusher sends nothing at all
  * (design B2), because the whole email is the existence of a clip.
  *
+ * Links follow design D2: one clip goes to that clip (`coachClipPath`, the athlete's
+ * page with the clip open), several go to the review queue (`COACH_REVIEW_PATH`).
+ * Both are the same address for every coach of that athlete and carry stable ids, no
+ * token. The batch lists at most five clips, then "and N more".
+ *
  * The poster is the same generic drawing for every email (public/email/app,
  * from the media set). A real frame would need a per-clip, per-recipient image
  * address, which the kit's no-tracking rule forbids and which would put gated
  * video outside the consent gate. The input has no free-text field: exercise
  * names and a generated set label ("Set 3, 180 kg x 1") are all that is typed.
+ * The session name is not an input: it is athlete-typed and ungated, so it could
+ * carry health words into a third-party mail log (council review, Mackey 3). The
+ * email says "their session" and the date.
  */
 
 export interface ClipEntry {
+  /** The set the clip belongs to. An Appwrite id, used only for the one-clip link. */
+  setId: string;
   /** "Squat". */
   exercise: string;
   /** "Set 3, 180 kg x 1". Built by the sender from numbers. */
@@ -25,41 +36,38 @@ export interface ClipEntry {
 export interface ClipsReadyData {
   /** The display name; the email greets by its first word. */
   athleteName: string;
-  /** The session's name as the athlete typed it: "Squat day". */
-  sessionName: string;
+  /** The athlete's Appwrite id, for the one-clip link. An id, not a token: the same link for every coach of this athlete. */
+  athleteId: string;
   /** When the session finished, as an ISO instant. Only the day is shown. */
   finishedAt: string;
   /** All clips in the batch. May exceed `clips.length`; the difference is "and N more". At least one. */
   clipCount: number;
-  /** The first eight are shown, in the order given. */
+  /** The first five are shown, in the order given. */
   clips: readonly ClipEntry[];
 }
 
-const MAX_CLIPS = 8;
+export const MAX_CLIPS = 5;
 const FALLBACK_ATHLETE = "An athlete";
 const POSTER = { asset: "app/app-clip-poster.png" };
-
-function sessionTitle(name: string): string {
-  const flat = clip(name.replace(/\s+/g, " "), 60);
-  return flat === "" ? "a session" : flat;
-}
+// An Appwrite id. Anything else gets the review queue rather than a link built from odd text.
+const ID = /^[A-Za-z0-9._-]{1,64}$/;
 
 export const clipsReadyTemplate = defineBlockEmail<ClipsReadyData>({
   id: "clips-ready",
   title: "Clips ready to review",
   audience: "coach",
   sentTo: "A coach, once per finished workout with clips, only while the athlete's consent is held.",
-  note: "Batched: up to eight clips listed, the rest as 'and N more'. A generic poster, never a real frame. There is no withheld version: without consent nothing is sent.",
+  note: "Batched: up to five clips listed, the rest as 'and N more'. One clip links to that clip, several to the review queue. A generic poster, never a real frame. No session name. There is no withheld version: without consent nothing is sent.",
   samples: [
     {
       id: "one-clip",
       label: "One clip",
       data: {
         athleteName: "Sam Example",
-        sessionName: "Squat day",
-        finishedAt: "2026-12-09T18:42:00.000Z",
+        athleteId: "fixture-athlete-1",
+        finishedAt: "2026-12-10T18:10:00.000Z",
         clipCount: 1,
-        clips: [{ exercise: "Back squat", setLabel: "Set 3, 180 kg x 1" }],
+        clips: [{ setId: "fixture-set-101", exercise: "Back squat", setLabel: "Set 3, 180 kg x 1" }],
       },
     },
     {
@@ -67,14 +75,14 @@ export const clipsReadyTemplate = defineBlockEmail<ClipsReadyData>({
       label: "Four clips",
       data: {
         athleteName: "Alex Sample",
-        sessionName: "Bench and accessories",
-        finishedAt: "2026-12-09T07:15:00.000Z",
+        athleteId: "fixture-athlete-2",
+        finishedAt: "2026-12-10T07:20:00.000Z",
         clipCount: 4,
         clips: [
-          { exercise: "Bench press", setLabel: "Set 2, 100 kg x 5" },
-          { exercise: "Bench press", setLabel: "Set 4, 112.5 kg x 3" },
-          { exercise: "Incline dumbbell press", setLabel: "Set 1, 32 kg x 10" },
-          { exercise: "Cable row", setLabel: "Set 3, 60 kg x 12" },
+          { setId: "fixture-set-201", exercise: "Bench press", setLabel: "Set 2, 100 kg x 5" },
+          { setId: "fixture-set-202", exercise: "Bench press", setLabel: "Set 4, 112.5 kg x 3" },
+          { setId: "fixture-set-203", exercise: "Incline dumbbell press", setLabel: "Set 1, 32 kg x 10" },
+          { setId: "fixture-set-204", exercise: "Cable row", setLabel: "Set 3, 60 kg x 12" },
         ],
       },
     },
@@ -82,19 +90,19 @@ export const clipsReadyTemplate = defineBlockEmail<ClipsReadyData>({
       id: "overflow",
       label: "Twelve clips (overflow)",
       data: {
-        athleteName: "Jordan Fixture",
-        sessionName: "Squat day",
-        finishedAt: "2026-12-08T19:30:00.000Z",
+        athleteName: "Morgan Fixture",
+        athleteId: "fixture-athlete-4",
+        finishedAt: "2026-12-10T12:40:00.000Z",
         clipCount: 12,
         clips: [
-          { exercise: "Back squat", setLabel: "Set 1, 140 kg x 5" },
-          { exercise: "Back squat", setLabel: "Set 2, 150 kg x 5" },
-          { exercise: "Back squat", setLabel: "Set 3, 160 kg x 3" },
-          { exercise: "Back squat", setLabel: "Set 4, 170 kg x 2" },
-          { exercise: "Pause squat", setLabel: "Set 1, 120 kg x 3" },
-          { exercise: "Pause squat", setLabel: "Set 2, 120 kg x 3" },
-          { exercise: "Leg press", setLabel: "Set 1, 260 kg x 10" },
-          { exercise: "Leg press", setLabel: "Set 2, 260 kg x 10" },
+          { setId: "fixture-set-401", exercise: "Back squat", setLabel: "Set 1, 140 kg x 5" },
+          { setId: "fixture-set-402", exercise: "Back squat", setLabel: "Set 2, 150 kg x 5" },
+          { setId: "fixture-set-403", exercise: "Back squat", setLabel: "Set 3, 160 kg x 3" },
+          { setId: "fixture-set-404", exercise: "Back squat", setLabel: "Set 4, 170 kg x 2" },
+          { setId: "fixture-set-405", exercise: "Pause squat", setLabel: "Set 1, 120 kg x 3" },
+          { setId: "fixture-set-406", exercise: "Pause squat", setLabel: "Set 2, 120 kg x 3" },
+          { setId: "fixture-set-407", exercise: "Leg press", setLabel: "Set 1, 260 kg x 10" },
+          { setId: "fixture-set-408", exercise: "Leg press", setLabel: "Set 2, 260 kg x 10" },
         ],
       },
     },
@@ -108,15 +116,17 @@ export const clipsReadyTemplate = defineBlockEmail<ClipsReadyData>({
     const total = Math.floor(Math.max(d.clipCount, shown.length));
     if (shown.length === 0 || total < 1) throw new Error("email clips-ready: a batch has at least one clip");
     const more = total - shown.length;
-    const review = `${ctx.appUrl}/coach/review`;
     const [first, ...rest] = shown;
+    // Design D2: a single clip opens that clip; several open the review queue.
+    const single = total === 1 && ID.test(d.athleteId) && ID.test(first.setId);
+    const href = `${ctx.appUrl}${single ? coachClipPath(d.athleteId, first.setId) : COACH_REVIEW_PATH}`;
     return [
-      headline(total === 1 ? `${who} sent a clip from ${sessionTitle(d.sessionName)}` : `${who} sent ${total} clips from ${sessionTitle(d.sessionName)}`),
+      headline(total === 1 ? `${who} sent a clip from their session` : `${who} sent ${total} clips from their session`),
       paragraph(`Session finished ${ukDate(d.finishedAt)}.`, "muted"),
-      clipCard({ title: first.exercise, meta: first.setLabel, href: review, poster: POSTER }),
+      clipCard({ title: first.exercise, meta: first.setLabel, href, poster: POSTER }),
       ...(rest.length > 0 ? [summaryCard(rest.map((c) => ({ label: c.exercise, value: c.setLabel })))] : []),
       ...(more > 0 ? [paragraph(`and ${more} more`, "muted")] : []),
-      button({ label: "Review clips", href: review }),
+      button({ label: total === 1 ? "Review clip" : "Review clips", href }),
     ];
   },
 });

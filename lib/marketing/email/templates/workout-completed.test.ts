@@ -11,14 +11,14 @@ describe("workout completed", () => {
   it("states its facts in the text part", () => {
     const { text, subject } = render(BIG);
     expect(subject).toBe("Sam finished a session");
-    expect(text).toContain("Sam finished Squat day");
-    expect(text).toContain("Finished 9 Dec 2026, 18:42 UK time.");
+    expect(text).toContain("Sam finished a session");
+    expect(text).toContain("Finished 9 Dec 2026, 18:57 UK time.");
     expect(text).toContain("Time: 1 h 18 min");
     expect(text).toContain("Sets: 24");
     expect(text).toContain("Tonnage: 9,460 kg");
     expect(text).toContain("PR: Squat, 180 kg x 1 (Estimated max)");
     expect(text).toContain("PR: Bench press, 112.5 kg x 4 (Rep record)");
-    expect(text).toContain("PR: Romanian deadlift, 140 kg x 6 (Heaviest set)");
+    expect(text).toContain("PR: Romanian deadlift, 140 kg x 6 (Heaviest yet)");
     expect(text).toContain("Sam attached 3 clips to this session.");
     expect(text).toMatch(/Open athlete page:\s+https:\/\/www\.sticksnboulders\.co\.uk\/coach\/athletes\/fixture-athlete-1\n/);
   });
@@ -35,20 +35,19 @@ describe("workout completed", () => {
 
   it("keeps hostile names inert and the structure the same as for harmless ones", () => {
     const harmless = render(BIG);
-    const hostile = render({ ...BIG, athleteName: HOSTILE, sessionName: HOSTILE, prs: BIG.prs.map((p) => ({ ...p, lift: HOSTILE, result: HOSTILE })) });
+    const hostile = render({ ...BIG, athleteName: HOSTILE, prs: BIG.prs.map((p) => ({ ...p, lift: HOSTILE, result: HOSTILE })) });
     expect(tags(hostile.html)).toBe(tags(harmless.html));
     expect(hostile.html).not.toMatch(/<script|<img src=x|onerror=alert\(2\)>/i);
     expect(hostile.subject).not.toMatch(/[\r\n<>]/);
     expect(hostile.subject).not.toContain("Bcc");
   });
 
-  it("puts only fixed words and a first name in the subject and preheader, never the session name or a record", () => {
+  it("puts only fixed words and a first name in the subject and preheader, never a record", () => {
     for (const s of workoutCompletedTemplate.samples) {
       const d = s.data as WorkoutCompletedData;
       const mail = render(d);
       const pre = workoutCompletedTemplate.preheader(d);
       for (const line of [mail.subject, pre]) {
-        expect(line, s.id).not.toContain(d.sessionName);
         expect(line, s.id).not.toMatch(/\d/);
         expect(line, s.id).not.toMatch(/kg|PR\b|record|clip/i);
       }
@@ -101,8 +100,8 @@ describe("workout completed", () => {
     expect(render({ ...BIG, tonnageKg: 12345.6 }).text).toContain("Tonnage: 12,346 kg");
   });
 
-  it("falls back for an empty name and an empty session name", () => {
-    const mail = render({ ...BIG, athleteName: "  ", sessionName: "" });
+  it("falls back for an empty name", () => {
+    const mail = render({ ...BIG, athleteName: "  " });
     expect(mail.subject).toBe("An athlete finished a session");
     expect(mail.text).toContain("An athlete finished a session");
   });
@@ -112,7 +111,19 @@ describe("workout completed", () => {
     const withNotes: WorkoutCompletedData = { ...BIG, notes: "Felt rough, knee twinge" };
     const mail = render(withNotes);
     expect(mail.html + mail.text).not.toContain("knee");
-    expect(Object.keys(BIG).sort()).toEqual(["athleteId", "athleteName", "clipCount", "durationMin", "finishedAt", "firstSession", "prs", "sessionName", "setCount", "tonnageKg"]);
+    expect(Object.keys(BIG).sort()).toEqual(["athleteId", "athleteName", "clipCount", "durationMin", "finishedAt", "firstSession", "prs", "setCount", "tonnageKg"]);
+  });
+
+  // Mackey 3: sessions.name is typed by the athlete and is not gated, so a name like "Rehab, knee flare up"
+  // would reach a third-party log. The input has no field for it, and a stray one is never rendered.
+  it("has no session name anywhere: not in the input type, the headline, the text, the subject or the preheader", () => {
+    // @ts-expect-error sessionName is not part of the input
+    const stray: WorkoutCompletedData = { ...BIG, sessionName: "Rehab, knee flare up" };
+    const mail = render(stray);
+    for (const where of [mail.html, mail.text, mail.subject, workoutCompletedTemplate.preheader(stray)]) expect(where).not.toMatch(/rehab|knee|squat day/i);
+    for (const s of workoutCompletedTemplate.samples) expect(Object.keys(s.data as object)).not.toContain("sessionName");
+    expect(visibleText(mail.html)).toContain("Sam finished a session");
+    expect(mail.text).toContain("Finished 9 Dec 2026, 18:57 UK time.");
   });
 
   it("carries no pixel, script or per-recipient address", () => {

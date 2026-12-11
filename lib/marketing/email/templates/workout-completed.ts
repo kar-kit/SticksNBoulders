@@ -1,12 +1,14 @@
-import { button, clip, defineBlockEmail, firstName, headline, paragraph, prBadges, statTiles, ukTime, type PrBadge } from "../kit";
+import { button, defineBlockEmail, firstName, headline, paragraph, prBadges, statTiles, ukTime, type PrBadge } from "../kit";
 
 /**
  * Email 3 of the notifications design: "Workout completed", to the coach when
  * an athlete finishes a session.
  *
  * The input has no field for a note, a comment or any other free text. What a
- * person typed reaches the page only as a name (the athlete's, the session's);
- * everything else is a number or one of three PR kinds. That is the guarantee
+ * person typed reaches the page only as the athlete's display name (the session
+ * name is not an input: it is athlete-typed and ungated, so "Rehab, knee flare up"
+ * would land in a third-party mail log; council review, Mackey 3). Everything else
+ * is a number or one of three PR kinds. That is the guarantee
  * behind the design's rule B2: a persistent copy in a mailbox or a mail log
  * never holds gated words.
  *
@@ -33,8 +35,6 @@ export interface WorkoutCompletedData {
   athleteName: string;
   /** The athlete's Appwrite id, for the link to their page. An id, not a token: the same link for every coach of this athlete. */
   athleteId: string;
-  /** The session's name as the athlete typed it: "Squat day". */
-  sessionName: string;
   /** When the session finished, as an ISO instant. */
   finishedAt: string;
   durationMin: number;
@@ -48,15 +48,10 @@ export interface WorkoutCompletedData {
 }
 
 const MAX_PRS = 5;
-const PR_NOTE: Record<WorkoutPrKind, string> = { e1rm: "Estimated max", weight: "Heaviest set", reps: "Rep record" };
+const PR_NOTE: Record<WorkoutPrKind, string> = { e1rm: "Estimated max", weight: "Heaviest yet", reps: "Rep record" };
 const FALLBACK_ATHLETE = "An athlete";
 // An Appwrite id. Anything else gets the roster rather than a link built from odd text.
 const ATHLETE_ID = /^[A-Za-z0-9._-]{1,64}$/;
-
-function sessionTitle(name: string): string {
-  const flat = clip(name.replace(/\s+/g, " "), 60);
-  return flat === "" ? "a session" : flat;
-}
 
 function duration(min: number): string {
   const total = Number.isFinite(min) ? Math.max(0, Math.round(min)) : 0;
@@ -73,7 +68,7 @@ export const workoutCompletedTemplate = defineBlockEmail<WorkoutCompletedData>({
   title: "Workout completed",
   audience: "coach",
   sentTo: "A coach, once per session per coach, shortly after an athlete finishes it.",
-  note: "Counts and records only: no notes and no free text beyond two names. The clip line appears only when the athlete's consent is held, and never says there are no clips.",
+  note: "Counts and records only: no notes and no free text beyond the athlete's first name (the session name is not used). The clip line appears only when the athlete's consent is held, and never says there are no clips.",
   samples: [
     {
       id: "big-session",
@@ -81,8 +76,7 @@ export const workoutCompletedTemplate = defineBlockEmail<WorkoutCompletedData>({
       data: {
         athleteName: "Sam Example",
         athleteId: "fixture-athlete-1",
-        sessionName: "Squat day",
-        finishedAt: "2026-12-09T18:42:00.000Z",
+        finishedAt: "2026-12-09T18:57:00.000Z",
         durationMin: 78,
         setCount: 24,
         tonnageKg: 9460,
@@ -101,7 +95,6 @@ export const workoutCompletedTemplate = defineBlockEmail<WorkoutCompletedData>({
       data: {
         athleteName: "Alex Sample",
         athleteId: "fixture-athlete-2",
-        sessionName: "Upper body",
         finishedAt: "2026-12-09T07:15:00.000Z",
         durationMin: 52,
         setCount: 16,
@@ -117,7 +110,6 @@ export const workoutCompletedTemplate = defineBlockEmail<WorkoutCompletedData>({
       data: {
         athleteName: "Sam Example",
         athleteId: "fixture-athlete-1",
-        sessionName: "Deadlift day",
         finishedAt: "2026-12-07T17:05:00.000Z",
         durationMin: 66,
         setCount: 18,
@@ -133,7 +125,6 @@ export const workoutCompletedTemplate = defineBlockEmail<WorkoutCompletedData>({
       data: {
         athleteName: "Jordan Fixture",
         athleteId: "fixture-athlete-3",
-        sessionName: "Full body",
         finishedAt: "2026-12-08T19:30:00.000Z",
         durationMin: 45,
         setCount: 12,
@@ -159,7 +150,7 @@ export const workoutCompletedTemplate = defineBlockEmail<WorkoutCompletedData>({
     const clips = d.clipCount !== null && d.clipCount > 0 ? Math.floor(d.clipCount) : 0;
     const page = ATHLETE_ID.test(d.athleteId) ? `${ctx.appUrl}/coach/athletes/${d.athleteId}` : `${ctx.appUrl}/coach/roster`;
     return [
-      headline(`${who} finished ${sessionTitle(d.sessionName)}`),
+      headline(`${who} finished a session`),
       paragraph(`Finished ${ukTime(d.finishedAt)}.`, "muted"),
       // Stacked on a phone: three tiles side by side are too narrow for "1 h 18 min" and "9,460 kg" at this size.
       statTiles(
