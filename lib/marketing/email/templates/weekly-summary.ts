@@ -1,4 +1,4 @@
-import { button, defineBlockEmail, firstName, headline, paragraph, prBadges, statTiles, summaryCard, weekChart, type PrBadge, type StatTile, type SummaryRow } from "../kit";
+import { appScreenshot, button, defineBlockEmail, firstName, headline, paragraph, prBadges, statTiles, summaryCard, weekChart, type PrBadge, type StatTile, type SummaryRow } from "../kit";
 
 /**
  * Email 4, "Your week": the Sunday 18:00 (Europe/London) summary to an athlete.
@@ -251,6 +251,9 @@ export const weeklySummaryTemplate = defineBlockEmail<WeeklySummaryData>({
       ...(badges.length > 0 ? [paragraph("Personal records this week:"), prBadges(badges)] : []),
       ...(top.length > 0 ? [paragraph("Heaviest set of the week, by lift:"), summaryCard(top)] : []),
       ...(d.next ? [paragraph(nextName === "" ? `Next up: ${d.next.day}.` : `Next up: ${d.next.day}, ${nextName}.`)] : []),
+      // The This week card, real UI over invented figures, captioned as an example. After the recipient's own
+      // numbers and small, so it cannot be read as part of them. An optional slot (ctx.appImages).
+      appScreenshot({ name: "app-week-card", href: `${ctx.appUrl}/log` }),
       button({ label: "Open your week", href: `${ctx.appUrl}/log` }),
       paragraph("Tonnage is in kilos. Warm-up sets are not counted in sets or tonnage.", "small"),
     ];
