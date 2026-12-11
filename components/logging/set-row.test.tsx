@@ -139,6 +139,41 @@ describe("SetRow — active row", () => {
   });
 });
 
+describe("SetRow — pressed states (docs/athlete-motion.md, `tap`)", () => {
+  it("gives the confirm square and each editable cell the athlete press", () => {
+    render(<SetRow index={4} set={set()} state="active" />);
+    for (const name of [
+      "Log Set 4",
+      "Set 4 weight in kilograms",
+      "Set 4 reps",
+      "Set 4 RPE",
+    ]) {
+      expect(screen.getByRole("button", { name }), name).toHaveClass("tap");
+    }
+  });
+
+  it("tints a confirm that will log while held, and never one that cannot", () => {
+    const { rerender } = render(<SetRow index={4} set={set()} state="active" />);
+    expect(screen.getByRole("button", { name: "Log Set 4" })).toHaveClass("active:bg-accent-pressed");
+    rerender(<SetRow index={4} set={set({ reps: null })} state="active" />);
+    const dead = screen.getByRole("button", { name: "Log Set 4" });
+    expect(dead).toBeDisabled();
+    expect(dead).not.toHaveClass("active:bg-accent-pressed");
+  });
+
+  it("changes neither what the confirm does nor how many taps it takes", async () => {
+    const onConfirm = vi.fn();
+    render(<SetRow index={4} set={set()} state="active" onConfirm={onConfirm} />);
+    await userEvent.click(screen.getByRole("button", { name: "Log Set 4" }));
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves a logged row's cells as plain text", () => {
+    render(<SetRow index={1} set={set()} state="logged" />);
+    expect(screen.getByLabelText("Set 1 reps").className).not.toContain("tap");
+  });
+});
+
 describe("SetRow — video required, on a row that can film (the blueprint's gate)", () => {
   const required = set({ videoRequired: true, rpe: null });
   const film = () => {};

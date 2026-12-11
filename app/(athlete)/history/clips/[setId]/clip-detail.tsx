@@ -201,7 +201,7 @@ export function ClipDetail({ setId }: { setId: string }) {
   if (!viewerId) return null;
 
   const back = (
-    <Button variant="ghost" size="sm" onClick={() => router.push(BACK)} aria-label="Back to Clips">
+    <Button variant="ghost" size="sm" className="min-h-11" onClick={() => router.push(BACK)} aria-label="Back to Clips">
       ← Clips
     </Button>
   );
