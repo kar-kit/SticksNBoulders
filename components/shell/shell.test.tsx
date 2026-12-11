@@ -73,60 +73,13 @@ describe("AthleteShell", () => {
     expect(screen.queryByText("Session content")).not.toBeInTheDocument();
   });
 
-  describe("the way back to coach mode", () => {
-    const coachLink = () => screen.queryByRole("link", { name: "Coach mode" });
-
-    it("is not there for someone who has only ever been an athlete", () => {
-      render(<AthleteShell><p>Content</p></AthleteShell>);
-      expect(coachLink()).not.toBeInTheDocument();
-    });
-
-    it("is there for a coach with no athletes yet, who last used the athlete side", () => {
-      // The trap this closes: last-used made their mode "athlete", they have
-      // no links, and the roster with their invite code was unreachable.
-      session.state = { ...SIGNED_IN, prefs: { mode: "athlete", choseCoach: true } };
-      render(<AthleteShell><p>Content</p></AthleteShell>);
-      expect(coachLink()).toHaveAttribute("href", "/coach/roster");
-    });
-
-    it("is there for anyone with athletes linked, whatever they chose", () => {
-      session.state = { ...SIGNED_IN, coach: { isCoach: true, athleteIds: ["a1"] } };
-      render(<AthleteShell><p>Content</p></AthleteShell>);
-      expect(coachLink()).toHaveAttribute("href", "/coach/roster");
-    });
-
-    describe("for a coach, off the home screen", () => {
-      beforeEach(() => {
-        session.state = { ...SIGNED_IN, coach: { isCoach: true, athleteIds: ["a1"] } };
-      });
-
-      it("is there on Today itself", () => {
-        nav.pathname = "/today";
-        render(<AthleteShell><p>Content</p></AthleteShell>);
-        expect(coachLink()).toHaveAttribute("href", "/coach/roster");
-      });
-
-      it("is not there on Log, where nothing should sit above a set being logged", () => {
-        nav.pathname = "/log";
-        render(<AthleteShell><p>Content</p></AthleteShell>);
-        expect(coachLink()).not.toBeInTheDocument();
-      });
-
-      it.each(["/history", "/me", "/lift/squat", "/log/squat"])("is not there on %s", (path) => {
-        nav.pathname = path;
-        render(<AthleteShell><p>Content</p></AthleteShell>);
-        expect(coachLink()).not.toBeInTheDocument();
-      });
-
-      it.each(["/today/program", "/today/feedback"])(
-        "is not there on %s, the drill-ins under Today",
-        (path) => {
-          nav.pathname = path;
-          render(<AthleteShell><p>Content</p></AthleteShell>);
-          expect(coachLink()).not.toBeInTheDocument();
-        },
-      );
-    });
+  it("no longer pins the Coach mode chip: pages render it in their own header rows", () => {
+    // Home and Me import components/shell/coach-mode-chip.tsx so it scrolls
+    // with the content. A pinned one in the shell would double it up.
+    session.state = { ...SIGNED_IN, coach: { isCoach: true, athleteIds: ["a1"] } };
+    nav.pathname = "/today";
+    render(<AthleteShell><p>Content</p></AthleteShell>);
+    expect(screen.queryByRole("link", { name: "Coach mode" })).not.toBeInTheDocument();
   });
 
   it("keeps the tab bar outside the scrolling region", () => {

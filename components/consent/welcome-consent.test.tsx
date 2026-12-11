@@ -70,27 +70,55 @@ describe("the consent steps in /welcome", () => {
     expect(screen.getByText(HEALTH_COPY.body)).toBeInTheDocument();
   });
 
-  it("lets health be skipped, recording nothing for it", async () => {
+  it("makes the health tick required: no skip, and the box is not pre-ticked", async () => {
     const user = userEvent.setup();
     await start();
     await acceptTerms(user);
     await screen.findByRole("heading", { name: HEALTH_COPY.heading });
-    await user.click(screen.getByRole("button", { name: HEALTH_COPY.skip }));
-    expect(await screen.findByRole("heading", { name: ALPHA_COPY.heading })).toBeInTheDocument();
-    expect(consentServer.posts).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: HEALTH_COPY.skip })).toBeNull();
+    expect(screen.queryByRole("button", { name: /skip|not now|later|close|dismiss/i })).toBeNull();
+    expect(screen.getByRole("checkbox", { name: HEALTH_COPY.agree })).not.toBeChecked();
+    expect(screen.getByText(HEALTH_COPY.required)).toBeInTheDocument();
+    expect(screen.queryByText(HEALTH_COPY.optional)).toBeNull();
   });
 
-  it("treats Continue with the box empty as a skip", async () => {
+  it("will not continue past health with the box empty, says why, and records nothing for it", async () => {
     const user = userEvent.setup();
     await start();
     await acceptTerms(user);
     await screen.findByRole("heading", { name: HEALTH_COPY.heading });
     await user.click(screen.getByRole("button", { name: HEALTH_COPY.submit }));
-    await screen.findByRole("heading", { name: ALPHA_COPY.heading });
+    expect(screen.getByRole("alert")).toHaveTextContent(HEALTH_COPY.missing);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(HEALTH_COPY.heading);
+    expect(screen.queryByRole("heading", { name: ALPHA_COPY.heading })).toBeNull();
+    expect(onDone).not.toHaveBeenCalled();
     expect(consentServer.posts).toHaveLength(1);
   });
 
-  it("records health only when ticked, then shows the alpha notice and finishes", async () => {
+  it("keeps a reload at the health step required: terms already recorded, health still has to be ticked", async () => {
+    seedConsent({ user_id: "u1", kind: "age18", version: TERMS_VERSION });
+    seedConsent({ user_id: "u1", kind: "terms", version: TERMS_VERSION });
+    seedConsent({ user_id: "u1", kind: "privacy", version: PRIVACY_VERSION });
+    const user = userEvent.setup();
+    await start();
+    expect(screen.queryByRole("button", { name: HEALTH_COPY.skip })).toBeNull();
+    await user.click(screen.getByRole("button", { name: HEALTH_COPY.submit }));
+    expect(screen.getByRole("alert")).toHaveTextContent(HEALTH_COPY.missing);
+    expect(consentServer.posts).toEqual([]);
+  });
+
+  it("keeps the health tick separate from the Terms tick, with its own wording", async () => {
+    const user = userEvent.setup();
+    await start();
+    // The Terms screen has no health box in it.
+    expect(screen.queryByRole("checkbox", { name: HEALTH_COPY.agree })).toBeNull();
+    await acceptTerms(user);
+    await screen.findByRole("heading", { name: HEALTH_COPY.heading });
+    expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+    expect(screen.queryByRole("checkbox", { name: /Terms/ })).toBeNull();
+  });
+
+  it("records health once ticked, then shows the alpha notice and finishes", async () => {
     const user = userEvent.setup();
     await start();
     await acceptTerms(user);

@@ -64,7 +64,7 @@ export function ProgramScreen() {
   return (
     <div className="pt-8 flex flex-1 flex-col gap-5 pb-6">
       <header className="flex flex-col gap-1">
-        <Link href="/today" className="text-ui text-muted">
+        <Link href="/today" className="tap inline-flex min-h-11 items-center self-start text-ui text-muted">
           ← Today
         </Link>
         <h1 className="m-0 text-display font-semibold">My program</h1>

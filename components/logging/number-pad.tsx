@@ -192,7 +192,7 @@ export function NumberPad({
             aria-checked={isWarmup}
             onClick={() => onToggleWarmup(!isWarmup)}
             className={cn(
-              "flex h-12 flex-1 items-center justify-center rounded-control text-ui font-semibold",
+              "tap flex h-12 flex-1 items-center justify-center rounded-control text-ui font-semibold",
               isWarmup
                 ? "bg-accent-fill text-on-accent"
                 : "border border-border bg-surface text-muted",
@@ -207,7 +207,11 @@ export function NumberPad({
           <button
             type="button"
             onClick={onDismiss}
-            className="flex h-12 flex-1 items-center justify-center rounded-control border border-border bg-surface text-ui font-medium text-muted"
+            className={cn(
+              "tap flex h-12 flex-1 items-center justify-center rounded-control border border-border bg-surface text-ui font-medium text-muted",
+              "active:bg-surface-2 active:text-foreground",
+              "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-line",
+            )}
           >
             Done
           </button>
@@ -215,7 +219,11 @@ export function NumberPad({
         <button
           type="button"
           onClick={onNext}
-          className="flex h-12 flex-1 items-center justify-center rounded-control bg-accent-fill text-ui font-bold text-on-accent active:bg-accent-pressed active:text-on-accent-pressed"
+          className={cn(
+            "tap flex h-12 flex-1 items-center justify-center rounded-control bg-accent-fill text-ui font-bold text-on-accent",
+            "active:bg-accent-pressed active:text-on-accent-pressed",
+            "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-line",
+          )}
         >
           {nextLabel}
         </button>

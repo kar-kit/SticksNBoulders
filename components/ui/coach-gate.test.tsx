@@ -15,7 +15,7 @@ import { ExerciseTypeahead } from "@/components/exercises/exercise-typeahead";
  * `rule-*` here would animate the logger with the coach's motion, or the
  * coach's grid and the sign-in screen with the athlete's.
  */
-const MOTION = /^(animate-|motion-safe:|motion-reduce:|transition-control$|press$|press-wide$|tap$|rule-|aria-[a-z[\]=]+:rule-on$|duration-|ease-)/;
+const MOTION = /^(animate-|motion-safe:|motion-reduce:|transition-control$|press$|press-wide$|tap$|tap-tint$|rule-|aria-[a-z[\]=]+:rule-on$|duration-|ease-)/;
 
 function bareMotion(root: HTMLElement): string[] {
   const found = new Set<string>();

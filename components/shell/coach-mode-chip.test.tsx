@@ -48,6 +48,6 @@ describe("CoachModeChip", () => {
   it("takes the athlete press", () => {
     session.state = signedIn(true);
     render(<CoachModeChip />);
-    expect(screen.getByRole("link", { name: "Coach mode" })).toHaveClass("athlete:tap");
+    expect(screen.getByRole("link", { name: "Coach mode" })).toHaveClass("athlete:tap-tint");
   });
 });

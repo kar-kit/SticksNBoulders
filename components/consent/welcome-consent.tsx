@@ -13,7 +13,9 @@ import { TermsStep } from "./terms-step";
  * NEXT_PUBLIC_CONSENT_FLOW on, through a lazy import in welcome-screen.tsx.
  *
  *   1. 18+ and the Terms with the Privacy Policy. Required.
- *   2. Health information. Optional, unticked, skippable.
+ *   2. Health information. Required, unticked, its own tick, no skip: a new
+ *      account cannot finish sign-up without it. Withdrawable any time on Me,
+ *      after which the rest of the app keeps working.
  *   3. The private-alpha notice.
  *
  * Asks what is already recorded first, so someone who reloads halfway is not
@@ -54,7 +56,7 @@ export default function WelcomeConsent({ userId, onDone }: { userId: string; onD
           onAccepted={(state) => setStep(healthStatus(state) === "granted" ? "alpha" : "health")}
         />
       ) : step === "health" ? (
-        <HealthStep userId={userId} onDone={() => setStep("alpha")} />
+        <HealthStep userId={userId} required onDone={() => setStep("alpha")} />
       ) : (
         <AlphaStep onDone={onDone} />
       )}

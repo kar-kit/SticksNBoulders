@@ -420,7 +420,7 @@ export function SetRow({
                   type="button"
                   onClick={onFilm}
                   aria-label={`Film ${setLabel} — video required before it can be logged`}
-                  className="flex h-12 items-center justify-center rounded-chip border border-accent-fill bg-surface text-accent-fill"
+                  className="tap flex h-12 items-center justify-center rounded-chip border border-accent-fill bg-surface text-accent-fill active:bg-surface-2"
                 >
                   <CameraIcon width={18} height={18} />
                 </button>
@@ -447,9 +447,12 @@ export function SetRow({
               aria-label={`Log ${setLabel}`}
               aria-describedby={zeroLoadHint ? hintId : undefined}
               className={cn(
-                "flex h-14 items-center justify-center rounded-chip text-value-lg font-bold",
+                // `tap` is the press: scale 0.97 in 90ms, back on the spring.
+                // It skips a disabled button, and the darker fill is only
+                // given to a square that will actually log.
+                "tap flex h-14 items-center justify-center rounded-chip text-value-lg font-bold",
                 confirmable
-                  ? "bg-accent-fill text-on-accent"
+                  ? "bg-accent-fill text-on-accent active:bg-accent-pressed active:text-on-accent-pressed"
                   : "border border-border bg-surface text-border",
               )}
             >

@@ -131,6 +131,11 @@ scale) so a variant's `active:` fill fades back with the scale. It sets
 otherwise sit on top of the fill change. The scale is `prefers-reduced-motion:
 no-preference` only, while the colour still answers under reduced motion.
 
+`tap-tint` is `tap` for a control with no fill of its own (a tab, a chip, a
+row): the press takes `quick` (120 ms) and the surface tints to `surface-2`
+while it is down. Tab bar tabs and the Coach mode chip use it; use it
+bare inside athlete screens and as `athlete:tap-tint` in shared components.
+
 `Button` (`components/ui/button.tsx`) carries `athlete:tap` on every variant,
 so every athlete-shell button presses this way now. The coach's
 `coach:transition-control coach:press` is unchanged.
@@ -721,3 +726,29 @@ strength maths, ever.
   session of only cardio reads as its time rather than "0 sets". The week
   summary card on the Log landing is unchanged: it reads rollups, cardio has
   none, and adding cardio minutes there would mean reading raw sets.
+
+## Press states on the logger's most-tapped controls (B4)
+
+_11 Dec 2026. Source: Kenny's design audit, top live finding._ An athlete
+taps the set-row confirm, the Load, Reps and RPE cells and the pad's Done and
+Next 60 to 120 times a session, and none of them answered the thumb. Each now
+carries `tap` (the press above: 0.97 over `press`, release on the spring, grey
+iOS flash off, scale `no-preference` only). These files are athlete-shell
+only, so the utility is bare, as the scope rule above allows.
+
+- **Confirm square** (`set-row.tsx`): `tap`, plus `active:bg-accent-pressed`
+  while the square will log. A disabled square gets neither: `tap` skips
+  `:disabled`, and the darker fill is only on the `confirmable` branch.
+- **Cells** (`load-cell.tsx`): `tap` and `active:bg-surface-2` on the editable
+  button. A logged row's cells are plain text and unchanged. The camera cell
+  that replaces RPE when a clip is required gets the same.
+- **Pad** (`number-pad.tsx`): the digit keys and steppers already had it. Done,
+  Next and Warm-up now do. Done tints to `surface-2`, Next to `accent-pressed`.
+- **Not changed:** layout, the optimistic confirm's timing, any logging logic.
+  `scale` is its own property, so it does not touch the row's swipe `transform`.
+- **Back buttons** outside Me were `Button size="sm"` (36px). They carry
+  `min-h-11` (44px; `min-height` beats the fixed `h-9`) until the shared back
+  button lands. `lib/ui/back-targets.test.ts` guards them.
+
+[Unverified] on a device, as the rest of this file: how the press reads under
+a sweaty thumb on a real iPhone.
