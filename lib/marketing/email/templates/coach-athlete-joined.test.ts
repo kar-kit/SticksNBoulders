@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { HOSTILE, MANAGE_CLAIM, TEST_CTX, urlsIn, visibleText } from "../kit/testing";
 import { coachAthleteJoinedTemplate as template, type CoachAthleteJoinedData } from "./coach-athlete-joined";
 
-const DATA: CoachAthleteJoinedData = { athleteName: "Sam Example", joinedAt: "2026-12-09T08:05:00.000Z" };
+const DATA: CoachAthleteJoinedData = { athleteName: "Sam Example", joinedAt: "2026-11-23T09:10:00.000Z" };
 const render = (data: CoachAthleteJoinedData) => template.render(data, TEST_CTX);
 const flat = (t: string) => t.replace(/\s+/g, " ");
 const tagsOf = (html: string) => [...html.matchAll(/<(?!br>)[a-z!/][^>]*>/gi)].map((m) => m[0]);
@@ -18,7 +18,7 @@ describe("coach: athlete joined", () => {
 
   it("summarises the athlete and when the code was used, in UK time", () => {
     expect(mail.text).toContain("Athlete: Sam Example");
-    expect(mail.text).toContain("Joined: 9 Dec 2026, 08:05 UK time");
+    expect(mail.text).toContain("Joined: 23 Nov 2026, 09:10 UK time");
   });
 
   it("does not disclose the code label, a count of unused codes, or offer more codes (council: Mackey 2, Wendy 6 and 8)", () => {

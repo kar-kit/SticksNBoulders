@@ -32,7 +32,7 @@ export const coachAthleteJoinedTemplate = defineBlockEmail<CoachAthleteJoinedDat
   sentTo: "A coach, when someone redeems an early-access code issued under them and is linked so that the coach can see them",
   note: "A short summary and a button to the roster. Sent only when the athlete is linked (design row 1a); there is no variant for a link that failed, because the design says to send nothing then. No code label and no count of unused codes: both were cut after the council review.",
   samples: [
-    { id: "default", label: "Joined", data: { athleteName: "Sam Example", joinedAt: "2026-12-09T08:05:00.000Z" } },
+    { id: "default", label: "Joined", data: { athleteName: "Sam Example", joinedAt: "2026-11-23T09:10:00.000Z" } },
     { id: "long-name", label: "Long name", data: { athleteName: "Alexandria-Josephine Featherstonehaugh-Smythe", joinedAt: "2026-12-10T08:05:00.000Z" } },
   ],
   subject: (d) => `${firstName(d.athleteName, "A new athlete")} has joined using your code`,
