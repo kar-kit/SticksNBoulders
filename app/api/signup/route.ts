@@ -16,6 +16,10 @@ import { accessCodeGateOn } from "@/lib/access/flag";
 import { createRateLimiter } from "@/lib/auth/rate-limit";
 import { looksLikeEmail, normaliseEmail } from "@/lib/auth/method-hint";
 import { MINIMUM_PASSWORD_LENGTH } from "@/lib/auth/errors";
+import { afterResponse } from "@/lib/email/producers/after";
+import { adminEmailOutbox } from "@/lib/email/producers/appwrite-outbox";
+import { emailProducersOn } from "@/lib/email/producers/flag";
+import { enqueueSignupEmails } from "@/lib/email/producers/signup-events";
 import { callerKey } from "./caller-key";
 import { performSignup, type SignupDeps } from "./signup";
 
@@ -153,6 +157,10 @@ export async function POST(request: Request) {
     const users = new Users(admin);
     const access = adminAccessTables(admin, users);
     const links = adminLinkTables(admin, users);
+    // Notification emails (design 1a, 1b). Off unless EMAIL_OUTBOX_PRODUCERS=on, so
+    // nothing here touches a table that schema v34 may not have created yet.
+    const outbox = emailProducersOn() ? adminEmailOutbox(admin, config.databaseId) : null;
+    const log = (message: string, error?: unknown) => (error === undefined ? console.error(message) : console.error(message, error));
     const deps: SignupDeps = {
       claim: (typed) => claimAccessCode(access, config.databaseId, typed),
       release: (claimed) => releaseAccessCode(access, config.databaseId, claimed),
@@ -165,7 +173,10 @@ export async function POST(request: Request) {
       },
       recordClaimant: (claimed, userId) => recordClaimant(access, config.databaseId, claimed, userId),
       link: (userId, coachId) => linkAthleteToCoach(links, config.databaseId, userId, coachId),
-      log: (message, error) => (error === undefined ? console.error(message) : console.error(message, error)),
+      log,
+      onCreated: outbox
+        ? (event) => afterResponse(() => enqueueSignupEmails(outbox, { ...event, now: new Date() }, log))
+        : undefined,
     };
 
     const result = await performSignup(deps, { code, email, password: body.password, name: name.slice(0, MAX_NAME_LENGTH) });
