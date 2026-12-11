@@ -1,7 +1,7 @@
 import type { Row } from "@/appwrite/documents/provenance";
 import type { RowWriter } from "@/appwrite/documents/row-writer";
 import type { WriteDeps } from "@/appwrite/documents/write";
-import type { NotifyReader } from "./dispatch";
+import type { EmailReader } from "@/lib/email/producers/produce";
 
 /**
  * In-memory tables for the push tests. Not a test file, so vitest never runs
@@ -15,6 +15,12 @@ export function fakeTables(initial: Record<string, Row[]> = {}, files: Record<st
 
   const writer: RowWriter = {
     async createRow({ tableId, rowId, data, permissions }) {
+      // Appwrite refuses a second row at an id with 409, which the producers
+      // read as "already planned". A fake that accepted it would pass code that
+      // forgot to handle the conflict.
+      if ((tables[tableId] ?? []).some((r) => r.$id === rowId)) {
+        throw Object.assign(new Error(`create ${tableId}/${rowId}: 409`), { code: 409 });
+      }
       writes.push({ op: "create", tableId, rowId, data, permissions });
       const row = { ...data, $id: rowId, $permissions: permissions ?? [] };
       (tables[tableId] ??= []).push(row);
@@ -35,13 +41,20 @@ export function fakeTables(initial: Record<string, Row[]> = {}, files: Record<st
     },
   };
 
-  const reader: NotifyReader = {
-    async listRows(tableId, where, limit) {
+  const reader: EmailReader = {
+    async listRows(tableId, where, limit, order = {}) {
       lists.push({ tableId, where });
-      return (tables[tableId] ?? [])
-        .filter((row) =>
-          Object.entries(where).every(([k, v]) => (typeof v === "string" ? row[k] === v : (v as readonly string[]).includes(row[k] as string))),
-        )
+      const matching = (tables[tableId] ?? []).filter((row) =>
+        Object.entries(where).every(([k, v]) => (typeof v === "string" ? row[k] === v : (v as readonly string[]).includes(row[k] as string))),
+      );
+      // Applied like Appwrite's orderDesc / orderAsc, so a producer that
+      // forgot to ask for newest-first reads the oldest row.
+      const by = order.orderDesc ?? order.orderAsc;
+      if (by) {
+        const dir = order.orderDesc ? -1 : 1;
+        matching.sort((a, b) => (a[by] === b[by] ? 0 : (a[by] as number) < (b[by] as number) ? -dir : dir));
+      }
+      return matching
         .slice(0, limit)
         .map((r) => ({ ...r }));
     },

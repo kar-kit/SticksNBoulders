@@ -4,6 +4,8 @@ import type { RowWriter } from "../../../appwrite/documents/row-writer";
 import { dispatch } from "../../../lib/push/dispatch";
 import { vapidFromEnv, webPushSender } from "../../../lib/push/web-push-sender";
 import { consentHeld, gateOn, restPort } from "../../../appwrite/documents/health-gate-fn";
+import { gateSettingFrom } from "../../../lib/email/consent-policy";
+import { produceEmails } from "../../../lib/email/producers/produce";
 
 /**
  * notify: tells a coach, on their phone or laptop, that an athlete put up a
@@ -23,6 +25,13 @@ import { consentHeld, gateOn, restPort } from "../../../appwrite/documents/healt
  *
  * Kill switch: NOTIFY_DRY_RUN=true classifies and logs, sends nothing. To
  * switch it off entirely, clear its events, not `enabled`.
+ *
+ * Email producers (design F2 step 6) ride the same execution, behind
+ * EMAIL_PRODUCERS=on, which `appwrite:functions` writes only when the
+ * deploying shell sets it. They PLAN emails (rows in email_outbox: ids and
+ * timings) and send nothing; the forge flusher sends. Push and email are
+ * independent: either failing, or push being unconfigured, leaves the other
+ * running, and neither can fail the execution.
  */
 
 interface Context {
@@ -64,37 +73,71 @@ export default async function main({ req, res, log, error }: Context) {
   const project = process.env.APPWRITE_FUNCTION_PROJECT_ID || "";
   const key = req.headers["x-appwrite-key"] || "";
   const databaseId = typeof row.$databaseId === "string" ? row.$databaseId : "";
-  if (!vapid || !endpoint || !project || !key || !databaseId) {
+  const emailsOn = process.env.EMAIL_PRODUCERS === "on";
+  if ((!vapid && !emailsOn) || !endpoint || !project || !key || !databaseId) {
     error("notify is missing VAPID variables, endpoint, project, key or database; nothing sent");
     return res.json({ action: "skip", reason: "not configured" });
   }
 
   const dryRun = process.env.NOTIFY_DRY_RUN === "true";
   const tables = restTables({ endpoint, project, key, databaseId });
+  const writer = dryRun ? DRY_WRITER : tables.writer;
+  // B1: only with HEALTH_CONSENT_GATE=on. Off, nothing is asked. The wording
+  // the app asks for travels with it, so a bump deployed to the app first is
+  // not read as "outdated" (docs/health-consent-gate.md).
+  const healthConsent = gateOn(process.env)
+    ? (athleteId: string) =>
+        consentHeld(restPort(tables, databaseId, process.env.HEALTH_CONSENT_VERSION || undefined), athleteId)
+    : undefined;
+
+  let push: Record<string, unknown> = { action: "skip", reason: "push is not configured" };
+  if (vapid) {
+    try {
+      const result = await dispatch(
+        {
+          reader: tables,
+          // A dry run writes nothing either: no timestamp, no removed device.
+          write: { writer, databaseId, newId: () => "", now: () => new Date() },
+          send: dryRun ? async () => ({ statusCode: 201 }) : webPushSender(vapid),
+          ...(healthConsent && { healthConsent }),
+          now: () => new Date(),
+          log,
+        },
+        event,
+        row,
+      );
+      log(`${event}: ${JSON.stringify(result)}${dryRun ? " (dry run, nothing sent)" : ""}`);
+      push = { ...result, dryRun };
+    } catch (caught) {
+      error(`${event}: ${caught instanceof Error ? caught.message : String(caught)}`);
+      push = { action: "skip", reason: "failed, logged" };
+    }
+  }
+  if (!emailsOn) return res.json(push);
+
+  // An outbox that is down, missing (v34 not applied yet) or full is logged
+  // and answered 200 like any other failure: a missed email is a shrug, a
+  // validator that stopped running is a security bug.
+  let email: Record<string, unknown>;
   try {
-    const result = await dispatch(
+    const planned = await produceEmails(
       {
         reader: tables,
-        // A dry run writes nothing either: no timestamp, no removed device.
-        write: { writer: dryRun ? DRY_WRITER : tables.writer, databaseId, newId: () => "", now: () => new Date() },
-        send: dryRun ? async () => ({ statusCode: 201 }) : webPushSender(vapid),
-        // B1: only with HEALTH_CONSENT_GATE=on. Off, nothing is asked.
-        ...(gateOn(process.env) && {
-          // The wording the app asks for, so a wording bump deployed to the app
-          // first is not read as "outdated" (docs/health-consent-gate.md).
-          healthConsent: (athleteId: string) =>
-            consentHeld(restPort(tables, databaseId, process.env.HEALTH_CONSENT_VERSION || undefined), athleteId),
-        }),
+        write: { writer, databaseId, newId: () => "", now: () => new Date() },
+        // The gate as declared, so an undeclared one is "unknown" and not "off"
+        // (the flusher decides again at send time, consent-policy.ts).
+        consent: { gate: gateSettingFrom(process.env), held: async (athleteId) => (healthConsent ? healthConsent(athleteId) : null) },
         now: () => new Date(),
         log,
       },
       event,
       row,
     );
-    log(`${event}: ${JSON.stringify(result)}${dryRun ? " (dry run, nothing sent)" : ""}`);
-    return res.json({ ...result, dryRun });
+    log(`${event} (email): ${JSON.stringify(planned)}${dryRun ? " (dry run, nothing written)" : ""}`);
+    email = { ...planned };
   } catch (caught) {
-    error(`${event}: ${caught instanceof Error ? caught.message : String(caught)}`);
-    return res.json({ action: "skip", reason: "failed, logged" });
+    error(`${event} (email): ${caught instanceof Error ? caught.message : String(caught)}`);
+    email = { action: "skip", reason: "failed, logged" };
   }
+  return res.json({ ...push, email });
 }

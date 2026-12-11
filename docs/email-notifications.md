@@ -259,9 +259,10 @@ altogether, `systemctl disable --now snb-email-flush.timer`.
 
 ## What is not built yet
 
-- **Producers.** The route producers (`POST /api/signup`, `POST /api/program`)
-  and the weekly generator are built (the last section). Still missing: the
-  notify Function's new events for emails 3, 5, 6 and 7.
+- **Producers.** All of them are built, each off by default: the notify Function's
+  (workout completed, clips ready, comments and replies, `docs/email-producers.md`),
+  the signup and program routes, and the weekly summary generator (the last
+  section). Which switch gates which is in "The switches" there.
 - **The real content port.** Reading a row's recipient, address (admin `Users.get`),
   link status, comments and sets and rendering the kit template. It must supply
   `Facts` (`prefKind`, `b2`, whose consent) and `build`. The B2 rule per email is
@@ -307,16 +308,26 @@ Status: **queues rows, sends nothing.** Everything here writes `email_outbox`
 rows (ids and timings) and nothing else. The flusher (PR 3) is what resolves an
 address and sends, and only when it is live.
 
-### The switch
+### The switches
 
-`EMAIL_OUTBOX_PRODUCERS=on` (server environment only, never `NEXT_PUBLIC_`)
-turns the producers below on. **Off by default.** With it off the signup and
-program routes do exactly what they did before email existed: no table is
-touched. It is a separate switch from `EMAIL_NOTIFICATIONS_LIVE`, which gates the
-flusher's real sends: rows can be queued, and read by the flusher's dry run,
-long before anything can go out. Set it on Vercel for the signup and program
-routes, and in the weekly service's environment for the generator (the generator
-itself is run explicitly, so it does not read this switch).
+There are three, in three places, and they do different jobs. None of them can
+make an email leave on its own: only `EMAIL_NOTIFICATIONS_LIVE` on the flusher does.
+
+| Switch | Set where | Gates | Default |
+| :-- | :-- | :-- | :-- |
+| `EMAIL_OUTBOX_PRODUCERS=on` | the server environment of the Next app (Vercel), never `NEXT_PUBLIC_` | the **route** producers: `POST /api/signup` (1a, 1b) and `POST /api/program` (2). Read on each request. | off |
+| `EMAIL_PRODUCERS=on` | the **deploying shell** of `npm run appwrite:functions` (it writes it into the notify Function's variables and adds the `sessions` subscription) | the **Function** producers: workout completed, clips ready, comments, replies (`docs/email-producers.md`). Needs a redeploy to change. | off |
+| `EMAIL_NOTIFICATIONS_LIVE=on` | the flusher's env file on forge | whether the flusher really sends. Off is a read-only dry run. | off |
+
+The weekly generator has no producer switch: it is run on purpose
+(`npm run email:weekly`, a dry run unless `--yes`), and the service is a dry run
+unless `SNB_EMAIL_WEEKLY_ENABLE=yes`.
+
+With `EMAIL_OUTBOX_PRODUCERS` off the signup and program routes behave exactly as
+before email existed and touch no table. Rows can be queued, and read by the
+flusher's dry run, long before anything can go out. The two producer families
+write the same table with the same row-id derivation (`outboxRowId`), so a row
+is one row whichever path planned it.
 
 ### Signup (emails 1a and 1b)
 
@@ -421,15 +432,21 @@ Install steps, **not run, Joey's go required**: copy both files to
 `EMAIL_OUTBOX_PRODUCERS` is on, then `systemctl enable --now
 snb-email-weekly.timer`.
 
-### What the content port owes these producers
+### What the content port consumes from this PR
 
-The flusher engine is in place (PR 3); the real content port is not. When it is
-written it must:
+| Export | File | Use |
+| :-- | :-- | :-- |
+| `programChangeOf(row)` | `lib/email/producers/program-events.ts` | `{ subjectId, refId }` of a `program_updated` row to `"week-edited"` (`refId` null), `"block-published"` (`refId` equals the program id) or `"week-published"` (`refId` is the week id). These are the template's `ProgramChange` values. |
+| `buildWeeklySummary(source, athlete, week)` | `lib/email/weekly/source.ts` | the `WeeklySummaryData` for a `weekly_summary` row, or null when the athlete finished nothing that week (then skip as `empty`). `athlete` is `{ userId, displayName }`; `week` is `weekRunOf(parseMonday(row.subjectId))`. |
+| `appwriteWeeklySource(client, databaseId)` | `appwrite/documents/weekly-source-admin.ts` | the admin-key, read-only `WeeklySource` to pass it. Authentic rows only. |
+| `weekRunOf`, `parseMonday`, `weeklyRowIsLate` | `lib/email/weekly/week.ts` | the London week of a row's `subject_id`, and the "more than 12 hours past Sunday 18:00" test. |
+| `signupEmailRows` | `lib/email/producers/signup-events.ts` | the rows, and so the meaning of `ref_id`: for `welcome`, the coach the email may name (set only when the coach can see the athlete); for `access_redeemed`, the athlete who joined. |
 
-- Decode `program_updated` with `programChangeOf` (above), and `welcome` /
-  `access_redeemed` from `ref_id` as the tables show.
-- For `weekly_summary`: rebuild the data with `buildWeeklySummary` and send
-  nothing (`skipped: empty`) if it comes back null. Optionally refuse a row
-  `weeklyRowIsLate` calls late.
+### What the content port must still do
+
+- Decode `program_updated` with `programChangeOf`, and `welcome` /
+  `access_redeemed` from `ref_id` as the table shows.
+- For `weekly_summary`: rebuild the data with `buildWeeklySummary` and skip as
+  `empty` if it comes back null. Optionally refuse a row `weeklyRowIsLate` calls late.
 - Supply link, preference and consent facts as for every kind; the flusher
   re-checks them at send time.
