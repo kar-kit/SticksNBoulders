@@ -71,9 +71,9 @@ export const myTemplate = defineBlockEmail<Data>({
 ```
 
 `schemes` defaults to `["light", "dark"]`: the design adapts to the reader's
-setting. `["dark"]` is the product's own look, dark only. The manage-notifications
-line is off kit-wide today (see "What the layout adds"); `manage: false` leaves it out
-of one template once the kit switch is on, for an email that is not a notification.
+setting. `["dark"]` is the product's own look, dark only. The manage line is on
+kit-wide (see below); `manage: false` leaves it out of one template, for an email
+that is not a notification.
 
 A template that needs a layout the kit does not have writes its own `render` and
 calls `defineEmail` directly. `templates/auto-reply.ts` and
@@ -139,22 +139,29 @@ sentence and the controller line built from `LEGAL` in `lib/marketing/config.ts`
 the same constant the legal pages print. The plain text ends with the same footer
 after a `--` line.
 
-**The manage-notifications line is a wiring gate, not a live feature.** The layout
-can render "You can change which notifications you get in the app. Manage
-notifications", but `MANAGE_NOTIFICATIONS_LIVE` in `kit/layout.ts` is `false`, so
-it renders nowhere (html, text), and no template's `reason` or body may say a
-person can change, manage or turn off what they are sent. The reason: the control
-does not exist. `/me` is **not** where email settings live today. Me shows
-coach-side push switches only (`components/profile/notification-settings.tsx`,
-rendered for coaches only in `app/(athlete)/me/me-panel.tsx`), an athlete sees no
-notification section, and `email_prefs`, the settings section and the unsubscribe
-route are future PRs (`Email Notifications Design.md` E1 to E3). `MANAGE_PATH`
-(`/me`) is a placeholder for where the preferences page will be, not a statement
-that it is there. To switch the line on: ship the preferences page, set
-`MANAGE_PATH` to its real address, flip the constant, and invert the two guard
-tests (`kit.test.ts` "manage line GUARD" and "WIRING GATE", and the "promises no way
-to change" test in `registry.test.ts`) in the same PR. A test fails today if the
-claim renders while the switch is off.
+**The manage line is live.** The layout renders "You can change which emails you
+get in the app. Manage email notifications" in the footer of every kit email, in
+the page and the text. `MANAGE_NOTIFICATIONS_LIVE` in `kit/layout.ts` is `true`
+since schema v34's preferences landed (PR 1, then PR 2): the Email section in Me,
+`email_prefs`, `/api/email-prefs`, and a signed one-click unsubscribe for the
+notification kinds. `MANAGE_PATH` is `/me/email`, a page that sends the visitor to
+the Email section of Me (`#email` cannot be in the email itself: the registry test
+forbids a fragment in any address). It is the same address for every recipient, so
+the footer link carries no token. A signed-out visitor goes through sign-in first.
+Setting the constant to `false` hides the line from every email at once; a
+template opts out with `manage: false`. The two early-access emails predate the
+kit, keep their own footer and have no manage line. No template's `reason`,
+subject or preheader may claim a control (`registry.test.ts`): only the footer
+does, once, the same way everywhere.
+
+**The unsubscribe headers.** A notification email also carries RFC 8058
+`List-Unsubscribe` and `List-Unsubscribe-Post: List-Unsubscribe=One-Click`
+(`kit/headers.ts`, built from a signed address by `lib/email/unsubscribe-token.ts`).
+`UNSUBSCRIBE_TARGET` maps each template to the one switch its link turns off; a
+test fails when a notification template is missing from it or a switch has no
+template. `athlete-welcome` is absent on purpose: it is sent once and has no
+switch, so it carries the footer link and a one-line disclosure of which emails
+come and how to stop them (design G5), but no one-click header.
 
 ### Brand header
 
@@ -332,8 +339,9 @@ more.
   project-domain address and change the constant once, so the footer, the legal
   pages and the welcome move together. Until then no template may be sent to a
   real recipient (Mackey 6, Kyle Tier C 13). Left untouched here on purpose.
-- **Manage notifications** is off (above). A sender must not turn it on before the
-  preferences page and the unsubscribe route exist.
+- **Manage notifications** is on (above), backed by the Email page and `/unsubscribe`.
+  Both depend on schema v34, which is not applied: until it is, `/unsubscribe` and
+  saving a switch answer 503 and nothing sends (the flusher's live switch is off).
 - **Comment text in email (G1).** The privacy page and the consent wording must say comment text goes to Resend (Mackey) before any comment email is sent. The 7a producer sends only when consent is held or the gate is off.
 - **Consent.** A pure send, degrade or skip function and a consent-cleared input
   type for the gated kinds belong in the wiring PR (Mackey 3).

@@ -41,7 +41,11 @@ athlete band, which form sent it, when, the consent wording version and the exac
 words the form showed, and the email state above. **Not stored: IP address, user
 agent, referrer, name.** What is never sent: a tracking pixel, a per-recipient
 link, or anything a person typed other than the address (the notification
-escapes every field; `lib/marketing/email/escape.ts`).
+escapes every field; `lib/marketing/email/escape.ts`). That rule is for these two
+emails. The notification emails built later (`docs/email-notifications.md`) relax
+it for one thing only: a signed, per-recipient one-click unsubscribe address
+(RFC 8058). It is not a tracking address: nothing is written per email, nothing
+redirects, and the only write it can cause is the unsubscribe itself.
 
 Where a request goes if there is no Appwrite configuration (a preview or a dev
 machine): the file named by `SNB_LEADS_FILE`, with no email, because there is no

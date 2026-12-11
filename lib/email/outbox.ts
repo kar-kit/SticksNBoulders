@@ -66,6 +66,28 @@ export const DAILY_CAP = 20;
 /** Comment and reply emails batch for this long from the first comment (design D1). */
 export const THREAD_WINDOW_MS = 15 * 60_000;
 
+/**
+ * How long past `due_at` a row may still be sent. Older than this it is
+ * `skipped: late`, so turning the live switch on, or catching up after an
+ * outage, never sends a backlog and a Monday email never says "Sunday"
+ * (design D4: the weekly summary is 12 hours, the rest 24).
+ */
+export const MAX_AGE_MS: Readonly<Record<OutboxKind, number>> = {
+  access_redeemed: 24 * 60 * 60_000,
+  welcome: 24 * 60 * 60_000,
+  program_updated: 24 * 60 * 60_000,
+  workout_completed: 24 * 60 * 60_000,
+  weekly_summary: 12 * 60 * 60_000,
+  clips_ready: 24 * 60 * 60_000,
+  thread: 24 * 60 * 60_000,
+};
+
+/** Rows one run looks at. A backlog drains over several runs, oldest first. */
+export const BATCH_SIZE = 50;
+
+/** The wait before the next try, after `attempts` tries have already failed or been deferred. 30 minutes from the third on. */
+export const retryDelayMs = (attempts: number): number => RETRY_DELAYS_MS[Math.min(Math.max(attempts, 1), RETRY_DELAYS_MS.length) - 1];
+
 /** Column sizes, so a writer can refuse a value the database would. */
 export const ID_MAX = 36;
 export const SKIP_REASON_MAX = 40;

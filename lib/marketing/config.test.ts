@@ -8,8 +8,8 @@ describe("LEGAL_UPDATED (round-2 finding 6)", () => {
     expect(LEGAL_UPDATED).toBe(longDate(newest));
   });
 
-  it("is today's wording date, 11 December 2026, until a version moves", () => {
-    expect(LEGAL_UPDATED).toBe("11 December 2026");
+  it("is the newest wording date, 12 December 2026 (the email-notification Privacy Policy), until a version moves", () => {
+    expect(LEGAL_UPDATED).toBe("12 December 2026");
   });
 
   it("writes an ISO date the way the pages did, with no leading zero and no em dash", () => {

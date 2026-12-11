@@ -1,18 +1,19 @@
 # Email notifications
 
-Status: **foundation in progress.** Nothing here sends anything yet. Schema v34 is
-in the code and **not applied** to any Appwrite instance. The design is in
+Status: **foundation built, nothing sends.** Schema v34 is applied to the live
+Appwrite project [Fact: SNB Manager 4, 2026-12-11, after PR #170 merged]. No
+producer writes an outbox row yet, the real content builders are not written,
+and the flusher is a dry run until `EMAIL_NOTIFICATIONS_LIVE=on`. The design is in
 `SticksNBoulders HQ Resources/Email Notifications Design.md` (Joey's local
-workspace); this file is what the repo does about it, kept in step as the three
-foundation PRs land.
+workspace); this file is what the repo does about it.
 
 | PR | What it adds | State |
 | :-- | :-- | :-- |
-| 1 `email-prefs-v34` | Schema v34 (two server-only tables), the preferences library, `/api/email-prefs`, the Email section in Me | this one |
-| 2 `email-unsubscribe` | Signed token, `/unsubscribe`, one-click headers, the live footer link | stacked on PR 1 |
-| 3 `email-outbox-flusher` | Outbox core and flusher engine (no producers), safety rails, forge unit files (not installed), this runbook | stacked on PR 2 |
+| 1 `email-prefs-v34` | Schema v34 (two server-only tables), the preferences library, `/api/email-prefs`, the Email section in Me | merged (#170) |
+| 2 `email-unsubscribe` | Signed token, `/unsubscribe`, one-click headers, the live footer link, the thank-you disclosure | #171 |
+| 3 `email-outbox-flusher` | Flusher engine (no producers), the B2 consent policy, safety rails, dry-run script and demo, forge unit files (not installed), this runbook | this one (stacked on PR 2) |
 
-## Schema v34 (not applied)
+## Schema v34 (applied live)
 
 Two new tables, appended last, so applying it rewrites no existing row
 (`appwrite/schema/plan.test.ts` pins that the plan against a v33 server is two
@@ -28,12 +29,15 @@ Two new tables, appended last, so applying it rewrites no existing row
   only: no address, no name, no text. Server-only in every direction, nobody
   stamped. Written by producers and the flusher (PR 3) with the API key.
 
-To apply, when Joey says go: `npm run appwrite:setup` (dry run first, as for
-every schema version), then `npm run appwrite:audit`, then remove both tables
-from `NOT_YET_APPLIED_TABLES` in `scripts/optional-tables.ts` once v34 is live
-everywhere. Until then backup, the DSAR export and erasure, the orphan sweep and
-the e2e purge read a missing `email_prefs` or `email_outbox` as "no rows"
-instead of stopping, exactly as they do for `health_holds`.
+Applied live on 2026-12-11. Still to do, in a separate small change: run
+`npm run appwrite:audit` (it plans one inert outbox row and one prefs row, and
+its teardown deletes both), then remove both tables from `NOT_YET_APPLIED_TABLES`
+in `scripts/optional-tables.ts` once v34 is live everywhere. Until that entry is
+removed, backup, the DSAR export and erasure, the orphan sweep and the e2e purge
+read a missing `email_prefs` or `email_outbox` as "no rows" instead of stopping,
+exactly as they do for `health_holds`. Every outbox row the audit plans, real or
+forged, is due a year ahead, so the flusher (which claims only due rows) cannot
+act on one even if a run dies before teardown.
 
 ### The upkeep a new table needs
 
@@ -74,27 +78,245 @@ switch, then one switch per kind, the coach ones only for someone who coaches.
 Turning the master off disables the rest without changing them. Password resets
 and account messages (Appwrite SMTP) are outside this table and always send.
 
-## What comes next
+## Unsubscribe (PR 2)
 
-PR 2 and PR 3 extend this file: the unsubscribe token and headers, the outbox
-state machine, the safety rails (`EMAIL_NOTIFICATIONS_LIVE`,
-`EMAIL_NOTIFICATIONS_ALLOWLIST`), the forge unit files and the runbook, and the
-privacy wording for Joey's go.
+**The footer link.** Every kit email ends with "Manage email notifications",
+pointing at `/me/email` (`MANAGE_PATH`). That page redirects to the Email section
+of Me. The address is the same for everyone and carries no token. The kit switch
+`MANAGE_NOTIFICATIONS_LIVE` is now `true`; see `docs/email-kit.md`.
+
+**The one-click link.** Each notification kind also carries RFC 8058 headers,
+`List-Unsubscribe: <https://…/unsubscribe?t=TOKEN>` and
+`List-Unsubscribe-Post: List-Unsubscribe=One-Click`, so a mail client's own
+Unsubscribe button works. The token is signed, binds one user and one target
+(a single kind, or `all` for the master switch) and expires after a year:
+
+| Part | Where | Notes |
+| :-- | :-- | :-- |
+| Token | `lib/email/unsubscribe-token.ts` | HMAC-SHA256 over a versioned payload `{ v, u, t, k, e }`. Signature checked before the claims are believed. |
+| Keys | env `EMAIL_UNSUBSCRIBE_KEYS` | `kid:secret,kid:secret`. The first signs, all verify. Each secret at least 32 characters. **Joey sets this; it is not in the repo.** |
+| Rotation | add a new key first, keep the old one until its last token has expired, then drop it | A token whose key id is no longer listed is refused, which is also how a leaked secret is killed. |
+| Headers | `lib/marketing/email/kit/headers.ts` | `UNSUBSCRIBE_TARGET` says which switch each template's link turns off. https only; refuses a comma or angle bracket. |
+| Route | `app/api/unsubscribe/route.ts`, served at `/unsubscribe` by a re-export in `app/unsubscribe/route.ts` | One handler for GET and POST (a page cannot take a POST). It sits under `app/api` because the repo keeps the admin Appwrite client out of every other route (`guard.test.ts`). |
+
+- `GET /unsubscribe?t=…` shows a page with a button and **never writes**. Mail
+  scanners and link previews open links, and an unsubscribe on GET would switch
+  people off who never clicked.
+- `POST /unsubscribe?t=…` turns the token's one switch off, once. A mail
+  provider's one-click POST (body `List-Unsubscribe=One-Click`) gets a bare 200;
+  the page's own button gets a page. A replay finds the switch already off and
+  writes nothing.
+- The user and the target come from the signed token alone. Every failure to
+  verify (missing, malformed, tampered, wrong key, expired) answers the same
+  "This link does not work" page with 400, so the response says nothing about why.
+- No signing key set, or a malformed key list: 503, nothing changed. Schema v34
+  not applied: 503. Rate limited to 60 POSTs per 10 minutes per address.
+- The page has no script, no remote file, no cookie, `Referrer-Policy:
+  no-referrer` (the token is in the address) and a closed Content Security Policy.
+- No log line carries a token, a user id or an address.
+
+This is the **one** per-recipient link in the notification emails. The rule in
+`docs/early-access.md` ("never a per-recipient link") holds for the two
+early-access emails and is relaxed here for the unsubscribe address only (design
+G5). **Not yet sending:** nothing mints a token until PR 3's flusher builds an
+email, and nothing sends until `EMAIL_NOTIFICATIONS_LIVE` is turned on.
+
+**The thank-you disclosure.** `athlete-welcome` carries one paragraph saying which
+emails come (program changes and comments if linked to a coach, the Sunday
+summary, clip-thread replies) and how to switch them off. It names no kind that
+goes only to a coach. It has no one-click header: it is sent once and has no
+switch.
+
+## The flusher (PR 3)
+
+`lib/email/flusher.ts` is the engine: one run, `flushOnce`, is policy over
+injected ports (the outbox store, preferences, consent, content, the mailer), so
+it knows no Appwrite, no Resend and no template, and the dry run is the same
+code as the live run minus every write. `scripts/email-flush-core.ts` is the
+entry point (`npm run email:flush`), `scripts/email-flush.mts` wires the real
+ports, and `appwrite/documents/email-outbox-admin.ts` is the Appwrite store
+(every mutation through `updateEmailOutboxRow` and `deleteEmailOutboxRow` in
+`write.ts`).
+
+**A row's path, each check made at send time.**
+
+1. `due_at` in the future, or the row not pending: ignored, never claimed. The
+   query asks only for due rows, and the engine checks again.
+2. Older than its kind's limit past `due_at` (12 hours for the weekly summary,
+   24 for the rest): `skipped: late`. Turning the switch on never sends a backlog.
+3. Not on the allowlist: `skipped: not-allowed` (terminal, so widening the list
+   later releases nothing old).
+4. The content port's facts: no link, nothing left, no address: that reason.
+5. Preferences, read now: master off or the kind off is `skipped: opted-out`. The
+   thank-you has no switch.
+6. B2 consent (below).
+7. Daily cap of 20 per recipient in 24 hours: `skipped: capped`.
+8. Claim (pending to sending), build, send, record. A failed send goes back to
+   pending 1, then 5, then 30 minutes later with `attempts + 1`, and to `failed`
+   at the fifth. A row left `sending` by a crash is read as pending after ten
+   minutes and keeps its attempt count, so its idempotency key (`<row id>-<attempts>`)
+   is unchanged and Resend should answer with the first send. [Unverified]:
+   Resend's idempotency window and behaviour, to be confirmed in its docs before
+   going live. The duplicate window is a timeout, where the send may have landed.
+
+**B2 consent** is `lib/email/consent-policy.ts`, one pure function pinned by a
+table test (every rule against every state):
+
+| Email | Rule | Gate off | Withheld | `held: null` | Held |
+| :-- | :-- | :-- | :-- | :-- | :-- |
+| 1a, 1b, 2, 4, 6, 7b | always | send | send | send | send |
+| 3 workout completed | degrade | with clip line | no clip line | no clip line | with clip line |
+| 5 clips ready, 7a athlete reply | gated | send | skip, `no-consent` | **not sent, deferred** | send |
+
+`held: null` (an outdated wording version or an unreadable consent row) is never a
+send. The row is put off a minute (then 5, then 30) with `attempts + 1`, looked at
+again, and after the fifth look reads as `skipped: no-consent`. The build step
+takes a `Cleared` value that only `decide` can return, so a gated email cannot be
+built without B2 having been asked.
+
+**Reading the gate.** The flusher reads it the way the Functions do
+(`gateOn`: `HEALTH_CONSENT_GATE=on`) and the app does
+(`NEXT_PUBLIC_CONSENT_FLOW=on`); either "on" means on. Only an explicit
+`HEALTH_CONSENT_GATE=off` means off. Anything else, including nothing, is
+**unset**, which is read as unknown: production runs with the gate on
+[Fact: SNB Manager 3 handoff, Build Checkpoint V2, via the design B1], so a flusher
+whose env file forgot the line must not send the gated emails to everyone. In live
+mode an unset gate makes the job refuse to start. Consent is read with
+`consentHeld` and the same `restPort` the notify Function uses, with
+`HEALTH_CONSENT_VERSION` from the environment so a wording bump is not read as
+outdated.
+
+**What goes on the wire.** From `Sticks N Boulders <messages@sticksnboulders.co.uk>`,
+Reply-To `CONTACT_EMAIL` (never a coach's or an athlete's address), the one-click
+headers for every kind but the thank-you, no tracking. The address is resolved at
+send time by the content port, validated, never stored and never logged.
+
+**Logging.** One summary line per run, counts only: no address, no subject, no
+body, no row or user id.
+
+**The retention prune** deletes sent, skipped and failed rows whose `due_at` is
+more than 90 days old (live runs only). Pending and sending rows are never
+pruned.
+
+### The rails
+
+| Rail | Setting | Behaviour |
+| :-- | :-- | :-- |
+| Master switch | `EMAIL_NOTIFICATIONS_LIVE` | Only the exact string `on` is on. While off the run is read-only: it evaluates and renders every due row, counts what it would do, and never claims, sends, updates, recovers or prunes. |
+| Allowlist | `EMAIL_NOTIFICATIONS_ALLOWLIST` | Comma-separated user ids. Non-empty: only those recipients. Empty or unset: everyone eligible. Set but holding no valid id: **nobody**, never everyone. |
+| Consent | B2, above | Re-checked at send time. |
+| Cap | 20 per recipient per 24 hours | `skipped: capped`. |
+| Attempts | 5 | Then `failed`. |
+| Logs | counts only | No address, content or id. |
+
+### Trying it without sending anything
+
+`npm run email:flush -- --demo` runs the real engine and the real templates over an
+in-memory outbox and a fake mailer. It reads no environment and touches no
+network. It shows every outcome: sent, opted out, withheld, `held: null`
+deferred, not allowed, late, and a row planned for next year left alone.
+
+`npm run email:flush` with no switch set is the real read-only dry run against
+Appwrite (through the admin wrapper, on forge). Until the content builders land it
+reports `errors=N` for every due row, because the real content port throws and the
+row is left pending: that is deliberate, nothing is sent or burned.
+
+## Going live (Joey's steps, in order)
+
+Nothing here has been run. Each step is Joey's call.
+
+1. **Merge** PRs #171 and this one, deploy, and check `/unsubscribe` answers 503
+   (no signing key yet) and the Email section saves.
+2. **Set the unsubscribe keys** on Vercel (the app signs nothing, but the page
+   verifies) and in `/etc/snb/email.env`: `EMAIL_UNSUBSCRIBE_KEYS=1:<a random
+   secret of 32 or more characters>`. Same value in both places.
+3. **Resend**: verify `sticksnboulders.co.uk` as a sending domain (SPF, DKIM) and
+   create a send-only key. Joey provides it; it is never in the repo, a chat or a
+   unit file. [Unverified]: that `messages@sticksnboulders.co.uk` is verified.
+4. **On forge**, as root, create `/etc/snb/email.env` (root, mode 0600) with:
+   `RESEND_API_KEY`, `EMAIL_UNSUBSCRIBE_KEYS`, `HEALTH_CONSENT_GATE=on` (the same
+   as the live Functions), `HEALTH_CONSENT_VERSION` (as the Functions have it),
+   and for the first window `EMAIL_NOTIFICATIONS_ALLOWLIST=<Joey's own user id>`.
+   Leave `EMAIL_NOTIFICATIONS_LIVE` out.
+5. **Install the units**: copy `deploy/systemd/snb-email-flush.service` and `.timer`
+   to `/etc/systemd/system/`, `systemctl daemon-reload`, then run
+   `systemctl start snb-email-flush.service` once and read
+   `journalctl -u snb-email-flush.service -n 50`. It must say `dry run (nothing is
+   sent or written)`.
+6. **Producers and content builders** must exist first (below). Until they do there
+   is nothing to send and going live changes nothing.
+7. **First live window**: add `EMAIL_NOTIFICATIONS_LIVE=on` to the env file with the
+   allowlist still set to Joey alone, enable the timer
+   (`systemctl enable --now snb-email-flush.timer`), cause one event for Joey's own
+   account, and check the email, its headers (`List-Unsubscribe`,
+   `List-Unsubscribe-Post`) and that the unsubscribe page works from the real message.
+8. **Widen**: clear the allowlist line (everyone eligible), after the privacy page
+   is live.
+
+**Rollback**: remove `EMAIL_NOTIFICATIONS_LIVE` from the env file (the next run, at
+most a minute later, is a dry run; no restart or reload). To stop the job
+altogether, `systemctl disable --now snb-email-flush.timer`.
+
+## What is not built yet
+
+- **Producers.** The route producers (`POST /api/signup`, `POST /api/program`)
+  and the weekly generator are built (the last section). Still missing: the
+  notify Function's new events for emails 3, 5, 6 and 7.
+- **The real content port.** Reading a row's recipient, address (admin `Users.get`),
+  link status, comments and sets and rendering the kit template. It must supply
+  `Facts` (`prefKind`, `b2`, whose consent) and `build`. The B2 rule per email is
+  `b2Rule(kind, variant)`.
+- **Installing the weekly timer.** The unit files are written and the DST edges
+  tested (the last section); installing them is Joey's step.
+- **Removing the v34 tolerance** from `NOT_YET_APPLIED_TABLES`, after
+  `appwrite:audit` has run against v34.
+
+## Privacy wording for Joey's go
+
+The Privacy Policy was already updated in PR #169 (version 2026-12-12) and now
+covers all four points the brief named. [Fact: `app/privacy/page.tsx`, section
+"Emails we send you" and the Resend entry under "Who handles it for us"]. Nothing
+in this PR edits `app/privacy/page.tsx` or `lib/legal/versions.ts`. What it says,
+and what is left open:
+
+- **Resend as a processor.** Covered: each email's address, name, subject and full
+  text go to Resend. **Open**, still a `<Gap>` on the page: where Resend processes
+  the data, the route that protects it when it leaves the UK, and how long Resend
+  keeps its record. [SME to confirm] Resend's DPA and transfer mechanism.
+- **Comment text in emails.** Covered, with the 280-character, three-comment limit,
+  the athlete-reply consent rule, "checked again at the moment of sending" and
+  "we cannot take an email back". The flusher implements exactly that.
+- **The unsubscribe link and settings.** Covered: "Every email has an unsubscribe
+  link", Me then Email, switches re-checked at send time. **Mismatch to settle:**
+  the thank-you carries the footer's "Manage email notifications" link and the
+  disclosure line but **no one-click unsubscribe header** (it has no switch).
+  Either change the page to "every notification email", or give the thank-you a
+  one-click link that switches everything off (`target: "all"`). Mackey's call.
+- **The weekly summary.** Covered: on by default, Sunday evening, none for a week
+  with no finished session.
+- **The 90-day outbox prune.** Covered by the page's retention line; this PR ships
+  the prune it describes.
+- **Open for Mackey** (already noted in `docs/health-consent-gate.md`): whether
+  emailing an athlete's reply to their coach needs the health agreement's own
+  wording (`HEALTH_COPY`) to say so. If yes, that bumps `HEALTH_CONSENT_VERSION` and
+  re-asks every grant.
 
 ## Producers and the weekly summary (route producers PR)
 
 Status: **queues rows, sends nothing.** Everything here writes `email_outbox`
 rows (ids and timings) and nothing else. The flusher (PR 3) is what resolves an
-address and sends, and only when it is live. Schema v34 is not applied anywhere.
+address and sends, and only when it is live.
 
 ### The switch
 
 `EMAIL_OUTBOX_PRODUCERS=on` (server environment only, never `NEXT_PUBLIC_`)
 turns the producers below on. **Off by default.** With it off the signup and
 program routes do exactly what they did before email existed: no table is
-touched, so a database without v34 sees no failed write and no log line. It is a
-separate switch from `EMAIL_NOTIFICATIONS_LIVE`, which gates the flusher's real
-sends. Turn it on only after v34 is applied.
+touched. It is a separate switch from `EMAIL_NOTIFICATIONS_LIVE`, which gates the
+flusher's real sends: rows can be queued, and read by the flusher's dry run,
+long before anything can go out. Set it on Vercel for the signup and program
+routes, and in the weekly service's environment for the generator (the generator
+itself is run explicitly, so it does not read this switch).
 
 ### Signup (emails 1a and 1b)
 
@@ -147,8 +369,10 @@ figure.
 - **Idempotent.** The row id is deterministic (`outboxRowId`). A rerun, a retry
   and a `Persistent` catch-up of the timer create nothing new.
 - **Late.** A run more than 12 hours after Sunday 18:00 London queues nothing, so
-  a Monday email never says "Sunday". `weeklyRowIsLate(subjectId, now)` is the
-  same test for the flusher, for a row queued on time and flushed late.
+  a Monday email never says "Sunday". The flusher has its own cover for a row
+  queued on time and flushed late (`MAX_AGE_MS`, 12 hours past `due_at`). The
+  generator's test, `weeklyRowIsLate(subjectId, now)`, measures from Sunday 18:00
+  itself and is there for the content port.
 - **Figures.** `buildWeeklySummary` (`lib/email/weekly/source.ts`) builds the
   email's data from the athlete's sessions and sets with `weeklySummaryInput`.
   The flusher should call it at send time for a `weekly_summary` row, so what is
@@ -197,10 +421,15 @@ Install steps, **not run, Joey's go required**: copy both files to
 `EMAIL_OUTBOX_PRODUCERS` is on, then `systemctl enable --now
 snb-email-weekly.timer`.
 
-### What the flusher owes these producers
+### What the content port owes these producers
 
-- Decode `program_updated` with `programChangeOf` (above) and `welcome` /
+The flusher engine is in place (PR 3); the real content port is not. When it is
+written it must:
+
+- Decode `program_updated` with `programChangeOf` (above), and `welcome` /
   `access_redeemed` from `ref_id` as the tables show.
-- Re-check link, preferences and consent at send time, as for every kind.
-- For `weekly_summary`: refuse a late row (`weeklyRowIsLate`), rebuild the data
-  with `buildWeeklySummary`, and send nothing if it comes back null.
+- For `weekly_summary`: rebuild the data with `buildWeeklySummary` and send
+  nothing (`skipped: empty`) if it comes back null. Optionally refuse a row
+  `weeklyRowIsLate` calls late.
+- Supply link, preference and consent facts as for every kind; the flusher
+  re-checks them at send time.

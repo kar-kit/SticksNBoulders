@@ -134,3 +134,15 @@ export const PREF_GROUPS: readonly PrefGroup[] = [
 export function visibleGroups(isCoach: boolean): readonly PrefGroup[] {
   return PREF_GROUPS.filter((group) => group.audience !== "coach" || isCoach);
 }
+
+/** How the unsubscribe page names what it will stop: "Stop <phrase>". Plain words, not the switch's label. */
+export const TARGET_PHRASE: Readonly<Record<PrefTarget, string>> = {
+  access_redeemed: "emails when an athlete joins with your code",
+  workout_completed: "emails when an athlete finishes a session",
+  clips_ready: "emails when clips are ready to review",
+  program_updated: "emails about changes to your program",
+  weekly_summary: "the weekly summary email",
+  comment: "emails about your coach's comments on your clips",
+  thread_reply: "emails about replies in a clip thread",
+  all: "all notification emails",
+};
