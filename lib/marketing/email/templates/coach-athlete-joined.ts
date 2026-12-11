@@ -1,4 +1,4 @@
-import { button, defineBlockEmail, firstName, headline, paragraph, signoff, summaryCard, ukTime } from "../kit";
+import { appScreenshot, button, defineBlockEmail, firstName, headline, paragraph, signoff, summaryCard, ukTime } from "../kit";
 
 /**
  * Sent to the coach a code was issued under, when someone redeems it and the
@@ -17,6 +17,10 @@ import { button, defineBlockEmail, firstName, headline, paragraph, signoff, summ
  * code (its label) and the count of unused codes are not in it either: the label is
  * Joey's private note and no coach can read access codes today, and the count is not
  * an allowance (council review 2026-12-11: Mackey 2, Wendy 8).
+ *
+ * One real-app picture (docs/email-media.md): the coach Roster, invented athletes and
+ * figures, captioned as an example and linked to the roster. It is an optional slot
+ * (`ctx.appImages`), so the email is whole without it.
  */
 export interface CoachAthleteJoinedData {
   /** The display name the athlete signed up with. */
@@ -47,6 +51,7 @@ export const coachAthleteJoinedTemplate = defineBlockEmail<CoachAthleteJoinedDat
         { label: "Athlete", value: d.athleteName },
         { label: "Joined", value: ukTime(d.joinedAt) },
       ]),
+      appScreenshot({ name: "app-coach-roster", href: `${ctx.appUrl}/coach/roster` }),
       button({ label: "Open your roster", href: `${ctx.appUrl}/coach/roster` }),
       signoff("Joey", "Sticks N Boulders"),
     ];
