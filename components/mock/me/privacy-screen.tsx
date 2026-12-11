@@ -3,7 +3,18 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ME_DOCS } from "@/lib/mock/me-data";
+import {
+  BookIcon,
+  CheckCircleIcon,
+  DocIcon,
+  DownloadIcon,
+  HeartIcon,
+  MailIcon,
+  ShieldIcon,
+  TrashIcon,
+} from "./me-icons";
 import { Group, NavRow, SubHeader, SwitchRow, ValueRow } from "./me-ui";
+import { IconTile } from "./me-icons";
 
 /** /mock/me/privacy */
 export function PrivacyScreen() {
@@ -20,6 +31,7 @@ export function PrivacyScreen() {
         note="Required to create an account. You can withdraw at any time, and your account is closed if you do."
       >
         <SwitchRow
+          icon={<HeartIcon />}
           label="Store my training and bodyweight"
           hint="Used to run your programme and show your coach."
           checked={consent}
@@ -28,26 +40,32 @@ export function PrivacyScreen() {
       </Group>
 
       <Group label="Terms and Privacy Policy">
-        <ValueRow label="Terms of Service" value={ME_DOCS.terms} />
-        <ValueRow label="Privacy Policy" value={ME_DOCS.privacy} />
-        <ValueRow label="Age" value={ME_DOCS.age} />
+        <ValueRow icon={<DocIcon />} label="Terms of Service" value={ME_DOCS.terms} />
+        <ValueRow icon={<ShieldIcon />} label="Privacy Policy" value={ME_DOCS.privacy} />
+        <ValueRow icon={<CheckCircleIcon />} label="Age" value={ME_DOCS.age} />
       </Group>
 
       <Group label="Your data">
         <div className="flex flex-col gap-3 px-3.5 py-3">
-          <span className="flex flex-col gap-0.5">
-            <span className="text-body">Export your training log</span>
-            <span className="text-caption text-muted">A CSV of every set you have logged.</span>
-          </span>
-          <Button variant="secondary" block onClick={() => setExported(true)}>
+          <div className="flex items-center gap-3">
+            <IconTile>
+              <DownloadIcon />
+            </IconTile>
+            <span className="flex flex-col gap-0.5">
+              <span className="text-body">Export your training log</span>
+              <span className="text-caption text-muted">A CSV of every set you have logged.</span>
+            </span>
+          </div>
+          <Button variant="secondary" block className="gap-2" onClick={() => setExported(true)}>
+            <DownloadIcon width={18} height={18} />
             {exported ? "Export ready (sample)" : "Export training log"}
           </Button>
         </div>
       </Group>
 
       <Group label="Help">
-        <NavRow href="/mock/me/privacy" label="Email support" hint="help@sticksnboulders.co.uk" />
-        <NavRow href="/mock/me/privacy" label="Guides" />
+        <NavRow icon={<MailIcon />} href="/mock/me/privacy" label="Email support" />
+        <NavRow icon={<BookIcon />} href="/mock/me/privacy" label="Guides" />
       </Group>
 
       <Group>
@@ -66,13 +84,12 @@ export function PrivacyScreen() {
             </div>
           </div>
         ) : (
-          <button
-            type="button"
+          <NavRow
+            icon={<TrashIcon />}
+            danger
+            label="Delete account"
             onClick={() => setConfirmDelete(true)}
-            className="athlete:tap flex min-h-[52px] w-full items-center px-3.5 py-2 text-left text-body font-semibold text-danger-line active:bg-surface-2"
-          >
-            Delete account
-          </button>
+          />
         )}
       </Group>
     </div>

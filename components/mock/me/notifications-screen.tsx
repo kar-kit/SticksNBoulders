@@ -1,6 +1,15 @@
 "use client";
 
 import { useState } from "react";
+import {
+  BellIcon,
+  CalendarSummaryIcon,
+  CheckCircleIcon,
+  ClockIcon,
+  ExitIcon,
+  FeedbackIcon,
+  PlayIcon,
+} from "./me-icons";
 import { Group, SubHeader, SwitchRow, NavRow } from "./me-ui";
 
 /** /mock/me/notifications */
@@ -20,18 +29,21 @@ export function NotificationsScreen() {
 
       <Group label="Push notifications">
         <SwitchRow
+          icon={<FeedbackIcon />}
           label="Coach comments"
           hint="When Ruairi comments on a set or a clip."
           checked={push.comments}
           onChange={(v) => setPush({ ...push, comments: v })}
         />
         <SwitchRow
+          icon={<BellIcon />}
           label="New sessions"
           hint="When your coach adds or changes a session."
           checked={push.sessions}
           onChange={(v) => setPush({ ...push, sessions: v })}
         />
         <SwitchRow
+          icon={<ClockIcon />}
           label="Reminders"
           hint="A nudge on training days you haven’t logged."
           checked={push.reminders}
@@ -44,6 +56,7 @@ export function NotificationsScreen() {
         note="Sent from messages@sticksnboulders.co.uk to joey@example.com."
       >
         <SwitchRow
+          icon={<CheckCircleIcon />}
           label="Workout completed"
           checked={email.completed}
           onChange={(v) => {
@@ -52,6 +65,7 @@ export function NotificationsScreen() {
           }}
         />
         <SwitchRow
+          icon={<PlayIcon />}
           label="Clip comments"
           checked={email.clips}
           onChange={(v) => {
@@ -60,6 +74,7 @@ export function NotificationsScreen() {
           }}
         />
         <SwitchRow
+          icon={<CalendarSummaryIcon />}
           label="Weekly summary"
           hint="On by default. Sent on Sunday evening."
           checked={email.weekly}
@@ -69,6 +84,7 @@ export function NotificationsScreen() {
           }}
         />
         <NavRow
+          icon={<ExitIcon />}
           label="Unsubscribe from all"
           hint={unsubscribed ? "Done" : undefined}
           onClick={allOff}

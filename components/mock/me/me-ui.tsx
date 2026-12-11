@@ -4,6 +4,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/cn";
 import { ClipboardIcon } from "@/components/mock/shell/mock-icons";
+import { IconTile } from "./me-icons";
 
 /** Shared pieces for the mock Me screens. Static, token-styled, 44px+ targets. */
 
@@ -97,16 +98,21 @@ export function NavRow({
   hint,
   onClick,
   expanded,
+  icon,
+  danger = false,
 }: {
   href?: string;
   label: string;
   hint?: string;
   onClick?: () => void;
   expanded?: boolean;
+  icon?: ReactNode;
+  danger?: boolean;
 }) {
   const inner = (
     <>
-      <span className="flex-1 text-body">{label}</span>
+      {icon ? <IconTile danger={danger}>{icon}</IconTile> : null}
+      <span className={cn("min-w-0 flex-1 text-body", danger && "font-semibold text-danger-line")}>{label}</span>
       {hint ? <span className="text-ui text-muted">{hint}</span> : null}
       <Chevron className={cn("text-muted-2", expanded && "rotate-90")} />
     </>
@@ -131,9 +137,10 @@ export function NavRow({
 }
 
 /** A non-navigating row: label left, value right. */
-export function ValueRow({ label, value }: { label: string; value: ReactNode }) {
+export function ValueRow({ label, value, icon }: { label: string; value: ReactNode; icon?: ReactNode }) {
   return (
     <div className={ROW}>
+      {icon ? <IconTile>{icon}</IconTile> : null}
       <span className="flex-1 text-body">{label}</span>
       <span className="text-body text-muted">{value}</span>
     </div>
@@ -181,14 +188,17 @@ export function SwitchRow({
   hint,
   checked,
   onChange,
+  icon,
 }: {
   label: string;
   hint?: string;
   checked: boolean;
   onChange: (next: boolean) => void;
+  icon?: ReactNode;
 }) {
   return (
     <div className={cn(ROW, "py-2.5")}>
+      {icon ? <IconTile>{icon}</IconTile> : null}
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="text-body">{label}</span>
         {hint ? <span className="text-caption text-muted">{hint}</span> : null}
@@ -230,6 +240,33 @@ export function Segmented<T extends string>({
           </button>
         );
       })}
+    </div>
+  );
+}
+
+/** A custom row body (fields, segmented controls) with a leading icon tile. */
+export function IconRow({
+  icon,
+  label,
+  children,
+  htmlFor,
+}: {
+  icon: ReactNode;
+  label: string;
+  children: ReactNode;
+  htmlFor?: string;
+}) {
+  return (
+    <div className="flex min-h-[52px] items-center gap-3 px-3.5 py-2">
+      <IconTile>{icon}</IconTile>
+      {htmlFor ? (
+        <label htmlFor={htmlFor} className="text-body">
+          {label}
+        </label>
+      ) : (
+        <span className="text-body">{label}</span>
+      )}
+      <span className="flex min-w-0 flex-1 justify-end">{children}</span>
     </div>
   );
 }
