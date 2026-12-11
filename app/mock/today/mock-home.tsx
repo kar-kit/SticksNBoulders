@@ -5,7 +5,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ClipboardIcon, FeedbackIcon, ProgramIcon, ScaleIcon } from "@/components/mock/shell/mock-icons";
 import { BODYWEIGHT, COACH_NOTE, SESSION_LABEL, TODAY_SESSION, UNREAD_FEEDBACK } from "@/lib/mock/data";
-import { BestLifts } from "./best-lifts";
+import { StatsCarousel } from "./stats-carousel";
 import { BodyweightSheet } from "./bodyweight-sheet";
 
 const TILE =
@@ -38,7 +38,7 @@ export function MockHome() {
           </Link>
         </header>
 
-        <BestLifts />
+        <StatsCarousel />
 
         <div className="grid grid-cols-3 gap-3">
           <Link href="/mock/today" className={TILE}>

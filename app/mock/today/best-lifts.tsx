@@ -1,15 +1,15 @@
-import { BEST_HISTORY, LIFTS, kgLabel, shortDate, type LiftKey } from "@/lib/mock/data";
+import { BEST_HISTORY, LIFTS, shortDate, type LiftKey } from "@/lib/mock/data";
+import { AnimatedLine, CountUp } from "./chart-parts";
 
 /**
- * Best lifts as one compact graph: three lines (Squat, Bench, Deadlift), a dot
- * on every data point, the latest dot larger, and a legend that carries the
- * lift name and current best so colour is never the only signal. Inline SVG,
- * no library, in the same spirit as components/charts/e1rm-chart.tsx.
+ * Slide 1 of the Home stats carousel: best lifts as one compact graph. Three
+ * lines (Squat, Bench, Deadlift), a dot on every data point, the latest dot
+ * larger, and a legend with the lift name and current best so colour is never
+ * the only signal. Inline SVG, no library.
  *
- * Colours: the app accent for Squat, then two mock-only hues picked from the
- * Okabe-Ito colourblind-safe set (sky blue, reddish purple). The accent tan,
- * sky blue and reddish purple also differ in lightness, so they hold up for
- * red-green and blue-yellow colour blindness.
+ * Colours: the app accent for Squat, then two mock-only hues from the
+ * Okabe-Ito colourblind-safe set (sky blue, reddish purple), which also differ
+ * in lightness from the accent tan.
  */
 const LINE_COLOUR: Record<LiftKey, string> = {
   squat: "var(--accent-fill)",
@@ -18,10 +18,10 @@ const LINE_COLOUR: Record<LiftKey, string> = {
 };
 
 const W = 358;
-const H = 176;
-const PAD = { top: 12, right: 12, bottom: 24, left: 34 };
+const H = 138;
+const PAD = { top: 8, right: 12, bottom: 20, left: 34 };
 const IW = W - PAD.left - PAD.right;
-const IH = H - PAD.top - PAD.bottom;
+const IH = H - PAD.top - PAD.bottom; // 110px plot
 
 const ALL = LIFTS.flatMap(({ key }) => BEST_HISTORY[key]);
 const T0 = Math.min(...ALL.map((p) => Date.parse(p.date)));
@@ -35,10 +35,12 @@ const y = (kg: number) => PAD.top + (1 - (kg - LO) / (HI - LO)) * IH;
 const TICKS: number[] = [];
 for (let v = LO; v <= HI; v += 50) TICKS.push(v);
 
+const iso = (t: number) => new Date(t).toISOString().slice(0, 10);
+
 export function BestLifts() {
   return (
-    <section aria-label="Best lifts" className="flex flex-col gap-2 rounded-card border border-border bg-surface p-3">
-      <h2 className="m-0 text-title font-semibold">Best lifts</h2>
+    <section aria-label="Best lifts" className="flex flex-col gap-1">
+      <h2 className="m-0 text-body font-semibold">Best lifts</h2>
 
       <svg
         viewBox={`0 0 ${W} ${H}`}
@@ -57,39 +59,31 @@ export function BestLifts() {
             </text>
           </g>
         ))}
-
-        {LIFTS.map(({ key }) => {
-          const h = BEST_HISTORY[key];
-          const colour = LINE_COLOUR[key];
-          const path = h.map((p, i) => `${i ? "L" : "M"}${x(p.date).toFixed(1)} ${y(p.kg).toFixed(1)}`).join(" ");
-          const last = h[h.length - 1];
-          return (
-            <g key={key}>
-              <path d={path} fill="none" stroke={colour} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
-              {h.slice(0, -1).map((p) => (
-                <circle key={p.date} cx={x(p.date)} cy={y(p.kg)} r={3.5} fill={colour} />
-              ))}
-              <circle cx={x(last.date)} cy={y(last.kg)} r={5.5} fill={colour} stroke="var(--surface)" strokeWidth={2} />
-            </g>
-          );
-        })}
-
-        <text x={PAD.left} y={H - 6} textAnchor="start" fontSize={11} fill="var(--muted-2)">
-          {shortDate(new Date(T0).toISOString().slice(0, 10))}
+        {LIFTS.map(({ key }) => (
+          <AnimatedLine
+            key={key}
+            colour={LINE_COLOUR[key]}
+            points={BEST_HISTORY[key].map((p) => ({ x: x(p.date), y: y(p.kg) }))}
+          />
+        ))}
+        <text x={PAD.left} y={H - 4} textAnchor="start" fontSize={11} fill="var(--muted-2)">
+          {shortDate(iso(T0))}
         </text>
-        <text x={W - PAD.right} y={H - 6} textAnchor="end" fontSize={11} fill="var(--muted-2)">
-          {shortDate(new Date(T1).toISOString().slice(0, 10))}
+        <text x={W - PAD.right} y={H - 4} textAnchor="end" fontSize={11} fill="var(--muted-2)">
+          {shortDate(iso(T1))}
         </text>
       </svg>
 
-      <ul className="m-0 grid list-none grid-cols-3 gap-2 border-t border-border p-0 pt-2">
+      <ul className="m-0 grid list-none grid-cols-3 gap-2 p-0">
         {LIFTS.map(({ key, label }) => {
           const h = BEST_HISTORY[key];
           return (
             <li key={key} className="flex items-center gap-1.5 text-ui">
               <span aria-hidden className="h-[3px] w-4 flex-none rounded-full" style={{ backgroundColor: LINE_COLOUR[key] }} />
               <span className="text-muted">{label}</span>
-              <span className="font-semibold tabular-nums">{kgLabel(h[h.length - 1].kg)}</span>
+              <span className="font-semibold">
+                <CountUp to={h[h.length - 1].kg} decimals={h[h.length - 1].kg % 1 ? 1 : 0} />
+              </span>
             </li>
           );
         })}
