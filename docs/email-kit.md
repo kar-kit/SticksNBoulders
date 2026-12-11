@@ -71,8 +71,9 @@ export const myTemplate = defineBlockEmail<Data>({
 ```
 
 `schemes` defaults to `["light", "dark"]`: the design adapts to the reader's
-setting. `["dark"]` is the product's own look, dark only. `manage: false` drops
-the manage-notifications line (only for an email that is not a notification).
+setting. `["dark"]` is the product's own look, dark only. The manage-notifications
+line is off kit-wide today (see "What the layout adds"); `manage: false` leaves it out
+of one template once the kit switch is on, for an email that is not a notification.
 
 A template that needs a layout the kit does not have writes its own `render` and
 calls `defineEmail` directly. `templates/auto-reply.ts` and
@@ -131,10 +132,26 @@ hand-built block list, `controllerLine()`.
 ### What the layout adds
 
 A preheader, a wordmark header, your blocks, and a footer with: the `reason`
-sentence, a "Manage notifications" link to `${appUrl}/me` (where notification
-settings live), and the controller line built from `LEGAL` in
-`lib/marketing/config.ts`, the same constant the legal pages print. The plain
-text ends with the same footer after a `--` line.
+sentence and the controller line built from `LEGAL` in `lib/marketing/config.ts`,
+the same constant the legal pages print. The plain text ends with the same footer
+after a `--` line.
+
+**The manage-notifications line is a wiring gate, not a live feature.** The layout
+can render "You can change which notifications you get in the app. Manage
+notifications", but `MANAGE_NOTIFICATIONS_LIVE` in `kit/layout.ts` is `false`, so
+it renders nowhere (html, text), and no template's `reason` or body may say a
+person can change, manage or turn off what they are sent. The reason: the control
+does not exist. `/me` is **not** where email settings live today. Me shows
+coach-side push switches only (`components/profile/notification-settings.tsx`,
+rendered for coaches only in `app/(athlete)/me/me-panel.tsx`), an athlete sees no
+notification section, and `email_prefs`, the settings section and the unsubscribe
+route are future PRs (`Email Notifications Design.md` E1 to E3). `MANAGE_PATH`
+(`/me`) is a placeholder for where the preferences page will be, not a statement
+that it is there. To switch the line on: ship the preferences page, set
+`MANAGE_PATH` to its real address, flip the constant, and invert the two guard
+tests (`kit.test.ts` "manage line GUARD" and "WIRING GATE", and the "promises no way
+to change" test in `registry.test.ts`) in the same PR. A test fails today if the
+claim renders while the switch is off.
 
 ## The rules
 
@@ -149,9 +166,13 @@ These are the early-access emails' principles (header of `auto-reply.ts`), kept.
   templates have the dark colours inline. A block colours itself only through
   palette slots (`kit/theme.ts`) and their classes; `kit.test.ts` checks it.
 - **No tracking.** No pixel, no script, no per-recipient URL. An address in an
-  email is the same for everyone: a button goes to a route, never to a route with
-  a token, a user id or an email address in it. The web fonts are the only
-  asset requests, and they are one address for all.
+  email is the same for everyone, with one exception: a button never carries a
+  per-recipient token or an email address, but a stable athlete id in a
+  coach-side path (`/coach/athletes/<id>`, design row 3) is allowed. It is an id
+  the coach already sees in the app, not a token, and a test pins that the link
+  has no query string or fragment. The web fonts are the only asset requests, and
+  they are one address for all. [Inference] Joey should confirm this rule when he
+  answers G5, which relaxes the same principle for the signed unsubscribe link.
 - **Images are slots with alt text.** A clip poster is decoration (the title
   carries the meaning) and must be a stable, public address with no token. With
   none, the tile still shows.
@@ -202,6 +223,26 @@ part.
   `index.html`. Needs Playwright's Chromium and ImageMagick; installs nothing.
 - Browser check of the dashboard page: `npx tsx admin/ui-check.mts`.
 
+## Gates before wiring or sending
+
+None of these is done on this branch. The templates are renderers and nothing
+more.
+
+- **The support address is a placeholder.** The welcome prints `CONTACT_EMAIL`
+  from `lib/marketing/config.ts`, which is Joey's personal address and carries a
+  `TODO(Joey)` to swap in a project address. **Pre-send gate:** create a monitored
+  project-domain address and change the constant once, so the footer, the legal
+  pages and the welcome move together. Until then no template may be sent to a
+  real recipient (Mackey 6, Kyle Tier C 13). Left untouched here on purpose.
+- **Manage notifications** is off (above). A sender must not turn it on before the
+  preferences page and the unsubscribe route exist.
+- **Consent.** A pure send, degrade or skip function and a consent-cleared input
+  type for the gated kinds belong in the wiring PR (Mackey 3).
+- **Resend, the privacy page, a verified sender domain, Reply-To, and Resend's own
+  open and click tracking** are all open (see the PR descriptions and the council
+  reports). [Unverified: Resend open and click tracking is not checked in the
+  console]. No email makes a "no tracking" claim to a recipient before then.
+
 ## Not verified
 
 None of this has been opened in a real mail client. Chromium renders the
@@ -233,13 +274,27 @@ code was issued under). Where the trigger belongs, and what it has in hand:
   and profile of `coach_id`; the dashboard already resolves a coach name).
 - **"Codes left"** is not a stored quota. It is derivable: the number of rows
   with this `coach_id` that `deriveAccessStatus` calls active (unclaimed,
-  unexpired, not revoked). That needs one list query by `coach_id` after the
-  claim. [Inference] it counts codes Joey has issued under the coach, not an
-  allowance the coach has.
+  unexpired, not revoked). [Inference] it counts codes Joey has issued under the
+  coach, not an allowance the coach has. **The coach email no longer shows it**
+  (council review, Wendy 8). Reinstating it would mean wording it "Unused codes
+  under your name: N" and a decision by Joey.
 - **Privacy.** The `label` is Joey's note and can name someone other than the
   person who redeemed it. No coach can read access codes today (`permissions: []`),
-  so showing the label in the coach's email is a new disclosure of Joey's own
-  note. Mr. Mackey's lens applies before it ships. [SME to confirm]
+  so showing the label in the coach's email would be a new disclosure of Joey's own
+  note. **The coach email no longer shows it** (Mackey 2). Reinstating it needs
+  Mackey's conditions: Joey decides labels are written for the coach's eyes, the
+  dashboard field is relabelled, and the email copy goes in the DSAR note.
+  [SME to confirm]
+- **Only a linked athlete is announced.** Design row 1a sends the coach email only
+  when the link status is `linked`. `linked-not-visible` (the coach sees nothing yet)
+  and any failed link send nothing, so the template has no "link did not complete"
+  variant. Joey learns of a failed link from the signup log. [Unverified: whether he
+  wants an alert to himself when a code redeems without a link; that is a note to
+  him, not an email to the coach.]
+- **The welcome's coach line.** "You are linked to <coach>, so they can see the
+  sessions you log" is true only for `linked` and `already-linked`, so the template
+  takes the link status and shows it for those two. The same goes for "Today shows
+  what is planned for you", which needs a coach.
 - **Sending needs** the coach's email address, which is on the coach's account
   (admin `Users.get`), not on anything the route holds. The athlete's address is
   in hand. Sending uses `deliver.ts` and Resend, which this branch does not touch.

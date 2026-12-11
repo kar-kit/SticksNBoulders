@@ -40,3 +40,19 @@ export function visibleText(html: string): string {
 export function urlsIn(html: string): string[] {
   return [...html.matchAll(/(?:src|href|background)="([^"]*)"|url\(([^)]*)\)/g)].map((m) => m[1] ?? m[2]);
 }
+
+/**
+ * What a recipient is promised when a notification control exists. No email may say
+ * any of it while MANAGE_NOTIFICATIONS_LIVE (layout.ts) is false: registry.test.ts
+ * checks every template and sample, kit.test.ts checks the layout itself. Invert
+ * both in the PR that ships the preferences page.
+ */
+export const MANAGE_CLAIM = /manage notifications|change which notifications|turn (it|this|these|them) off|notification settings|email settings|unsubscribe/i;
+
+/**
+ * Promotional phrasing that would turn a service email into direct marketing (design E4,
+ * Mackey 7). The weekly summary and the athlete welcome must contain none of it. Add to
+ * the list; do not trim it to get a template through.
+ */
+export const PROMOTIONAL =
+  /\b(upgrade[sd]?|upgrading|refer(?:s|red|ral|rals|ring)?|invite (?:a|your) (?:friend|mate|teammate|training partner)s?|bring a friend|offers?|discounts?|promo(?:tion|tional)?|new features?|sign(?:ing)? up for|subscribe|buy|purchase|special deal|limited time|free trial|pro plan|premium|coupon|win|share (?:it|this|us)|leave a review|rate us|follow us|check out)\b/i;

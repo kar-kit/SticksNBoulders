@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { CONTACT_EMAIL } from "../../config";
-import { HOSTILE, TEST_CTX, urlsIn, visibleText } from "../kit/testing";
+import { HOSTILE, MANAGE_CLAIM, TEST_CTX, urlsIn, visibleText } from "../kit/testing";
 import { athleteWelcomeTemplate as template, type AthleteWelcomeData } from "./athlete-welcome";
 
-const DATA: AthleteWelcomeData = { athleteName: "Sam Example", coachName: "Rae Example" };
+const DATA: AthleteWelcomeData = { athleteName: "Sam Example", coachName: "Rae Example", linkStatus: "linked" };
 const render = (data: AthleteWelcomeData) => template.render(data, TEST_CTX);
 const flat = (t: string) => t.replace(/\s+/g, " ");
 const tagsOf = (html: string) => [...html.matchAll(/<(?!br>)[a-z!/][^>]*>/gi)].map((m) => m[0]);
@@ -23,29 +23,45 @@ describe("athlete welcome", () => {
 
   it("has a fixed subject with no name in it, and a fixed preheader", () => {
     expect(mail.subject).toBe("Welcome to the Sticks N Boulders early access programme");
-    for (const data of [DATA, { athleteName: HOSTILE, coachName: HOSTILE }]) expect(render(data).subject).toBe(mail.subject);
+    for (const data of [DATA, { athleteName: HOSTILE, coachName: HOSTILE, linkStatus: "linked" as const }]) expect(render(data).subject).toBe(mail.subject);
     expect(template.preheader(DATA)).toBe("Your account is ready. Here is how to log your first session.");
     expect(template.preheader(DATA)).not.toContain("Sam");
   });
 
-  it("links the coach by first name only when the code linked one", () => {
-    expect(mail.text).toContain("You are linked to Rae, so they can see the sessions you log.");
-    expect(render({ athleteName: "Sam Example", coachName: null }).text).not.toContain("You are linked to");
+  it("links the coach by first name only when the code linked one the coach can see", () => {
+    expect(flat(mail.text)).toContain("You are linked to Rae, so they can see the sessions you log.");
+    expect(flat(render({ ...DATA, linkStatus: "already-linked" }).text)).toContain("You are linked to Rae, so they can see the sessions you log.");
     expect(mail.text).not.toContain("Example");
+  });
+
+  it("says nothing about a coach, or about Today showing a plan, for no coach or a coach who cannot see the athlete yet", () => {
+    for (const data of [
+      { athleteName: "Sam Example", coachName: null, linkStatus: null },
+      { athleteName: "Sam Example", coachName: "Rae Example", linkStatus: "linked-not-visible" },
+      { athleteName: "Sam Example", coachName: "Rae Example", linkStatus: null },
+    ] satisfies AthleteWelcomeData[]) {
+      const text = flat(render(data).text);
+      expect(text, JSON.stringify(data)).not.toContain("You are linked to");
+      expect(text).not.toContain("they can see");
+      expect(text).not.toContain("Rae");
+      expect(text).not.toContain("Today shows what is planned");
+      expect(text).toContain("Tap Log, then Start a session, and add your first exercise.");
+    }
+    expect(flat(mail.text)).toContain("Today shows what is planned for you.");
   });
 
   it("points at Today in the app and at the support address, with no personal token in either", () => {
     const urls = urlsIn(mail.html).filter((u) => !u.includes("fonts/"));
     expect(urls).toContain(`${TEST_CTX.appUrl}/today`);
     expect(urls).toContain(`mailto:${CONTACT_EMAIL}?subject=Sticks%20N%20Boulders%20help`);
-    expect(urls).toContain(`${TEST_CTX.appUrl}/me`);
     expect(mail.text).toContain(`Open Sticks N Boulders: ${TEST_CTX.appUrl}/today`);
     expect(flat(mail.text)).toContain(`Email ${CONTACT_EMAIL} and I will reply.`);
   });
 
-  it("says why they got it and carries the manage line and the controller details", () => {
+  it("says why they got it, promises no notification control, and carries the controller details", () => {
     expect(flat(mail.text)).toContain("You are getting this because you created a Sticks N Boulders account with an early-access code.");
-    expect(mail.text).toContain("Manage notifications:");
+    expect(flat(mail.text)).not.toMatch(MANAGE_CLAIM);
+    expect(urlsIn(mail.html)).not.toContain(`${TEST_CTX.appUrl}/me`);
     expect(mail.text.replace(/\s+/g, " ")).toContain("Joey Pang, a sole trader trading as Sticks N Boulders");
   });
 
@@ -61,8 +77,8 @@ describe("athlete welcome", () => {
   });
 
   it("makes nothing a person typed into markup, in either name", () => {
-    const hostile = render({ athleteName: HOSTILE, coachName: HOSTILE });
-    const benign = render({ athleteName: "Sam", coachName: "Rae" });
+    const hostile = render({ athleteName: HOSTILE, coachName: HOSTILE, linkStatus: "linked" as const });
+    const benign = render({ athleteName: "Sam", coachName: "Rae", linkStatus: "linked" });
     expect(tagsOf(hostile.html).length).toBe(tagsOf(benign.html).length);
     expect(hostile.html).not.toContain("<script");
     expect(hostile.subject).not.toMatch(/[\r\n<>]/);
@@ -70,13 +86,13 @@ describe("athlete welcome", () => {
   });
 
   it("keeps a very long name from running away: the greeting uses the first name, cut at 40 characters", () => {
-    const long = render({ athleteName: "x".repeat(300), coachName: "y".repeat(300) });
+    const long = render({ athleteName: "x".repeat(300), coachName: "y".repeat(300), linkStatus: "linked" });
     expect(long.text).toContain(`Hi ${"x".repeat(40)}, your account is ready`);
     expect(long.text).not.toContain("x".repeat(41));
   });
 
   it("falls back to a neutral greeting for a name with nothing usable in it", () => {
-    expect(render({ athleteName: "<>", coachName: null }).text).toContain("Hi there, your account is ready");
+    expect(render({ athleteName: "<>", coachName: null, linkStatus: null }).text).toContain("Hi there, your account is ready");
   });
 
   it("promises nothing about price, caps, dates or scarcity", () => {
