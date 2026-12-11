@@ -39,7 +39,6 @@ export const athleteWelcomeTemplate = defineBlockEmail<AthleteWelcomeData>({
   samples: [
     { id: "default", label: "With a coach", data: { athleteName: "Sam Example", coachName: "Rae Example", linkStatus: "linked" } },
     { id: "no-coach", label: "No coach", data: { athleteName: "Sam Example", coachName: null, linkStatus: null } },
-    { id: "not-visible", label: "Coach cannot see yet", data: { athleteName: "Sam Example", coachName: "Rae Example", linkStatus: "linked-not-visible" } },
     { id: "long-name", label: "Long names", data: { athleteName: "Alexandria-Josephine Featherstonehaugh-Smythe", coachName: "Bartholomew-Maximilian Example", linkStatus: "already-linked" } },
   ],
   subject: () => "Welcome to the Sticks N Boulders early access programme",

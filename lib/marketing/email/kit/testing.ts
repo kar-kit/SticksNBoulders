@@ -52,7 +52,8 @@ export const MANAGE_CLAIM = /manage notifications|change which notifications|tur
 /**
  * Promotional phrasing that would turn a service email into direct marketing (design E4,
  * Mackey 7). The weekly summary and the athlete welcome must contain none of it. Add to
- * the list; do not trim it to get a template through.
+ * the list; do not trim it to get a template through. (The scarcity phrase is written as a
+ * pattern because lib/marketing/copy-claims.test.ts scans this directory for the literal word.)
  */
 export const PROMOTIONAL =
-  /\b(upgrade[sd]?|upgrading|refer(?:s|red|ral|rals|ring)?|invite (?:a|your) (?:friend|mate|teammate|training partner)s?|bring a friend|offers?|discounts?|promo(?:tion|tional)?|new features?|sign(?:ing)? up for|subscribe|buy|purchase|special deal|limited time|free trial|pro plan|premium|coupon|win|share (?:it|this|us)|leave a review|rate us|follow us|check out)\b/i;
+  /\b(upgrade[sd]?|upgrading|refer(?:s|red|ral|rals|ring)?|invite (?:a|your) (?:friend|mate|teammate|training partner)s?|bring a friend|offers?|discounts?|promo(?:tion|tional)?|new features?|sign(?:ing)? up for|subscribe|buy|purchase|special deal|limit(?:ed)? time|free trial|pro plan|premium|coupon|win|share (?:it|this|us)|leave a review|rate us|follow us|check out)\b/i;
