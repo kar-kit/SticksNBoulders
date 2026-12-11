@@ -31,7 +31,8 @@ describe("the privacy page describes the early-access sign-up form as built (Mac
 
   it("processors: Resend sends the account emails and the two waiting-list emails, keeps its own record, and the open facts are a plain Gap", () => {
     const text = privacyText();
-    expect(text).toMatch(/Resend sends account emails, such as password resets, and the two waiting-list emails described above\. When you ask for access, your email address and the text of those emails go to Resend so it can deliver them\. Resend keeps its own record of what it sent, for its own stated period\./);
+    expect(text).toMatch(/Resend sends our emails: account emails, such as password resets, the two waiting-list emails described above, and the notification emails under Emails we send you\. For each email, your email address, your name as it appears in the email, its subject and its full text go to Resend so it can deliver it\./);
+    expect(text).toMatch(/Resend keeps its own record of what it sent, for its own stated period\./);
     expect(text).toMatch(/We also email ourselves a copy of each request \(the address, how many athletes you coach, the form and the time\) so we know someone asked; Resend delivers that copy too, and it sits in our mailbox, hosted by Google \(Gmail\)\./);
     expect(text).toMatch(/\[To confirm: where Resend processes this data, the route that protects it when it leaves the UK, and how long Resend keeps its record of sends\]/);
   });

@@ -123,3 +123,16 @@ Mr. Mackey's round 8 (`mackey-round-8-pr155-b7aa97e.md`, Minors A, B, C) added t
 Resend's region is deliberately NOT stated. A sending region (Joey's screenshot shows eu-west-1) is not proof of where the whole record is processed, so the Resend Gap stays exactly as it was. Mr. Mackey asks for no further edit to `app/privacy/page.tsx` or `EARLY_ACCESS_CONSENT` after this head without her re-review, because the version label cannot tell two texts apart; record the commit SHA of the final text in the evidence file.
 
 Tests: `app/privacy-early-access.test.tsx` pins each replaced string and fails on any bracketed text on /privacy that is not a rendered Gap.
+
+## Applied wording: email notifications (2026-12-11, W28, Joey approved the wording)
+
+`app/privacy/page.tsx` now has a section, Emails we send you (between Who can see your data and Who handles it for us), plus edits in What we collect, Why we use it, Who handles it for us and How long we keep it. Source of every rule: `Email Notifications Design.md` (RubbleOS, SticksNBoulders HQ Resources) sections A, B2, D0, E1 to E3, and G1, G3. The page is in the present tense and deploys with `EMAIL_NOTIFICATIONS_LIVE`, which stays off until Joey flips it.
+
+- **One Resend statement.** The Resend bullet in Who handles it for us is the single place that says what Resend receives for each email: address, name as it appears, subject, full text. The waiting-list sentences stay as Mackey round 7 to 9 fixed them; the Resend Gap (where it processes, the transfer route, how long it keeps sends) is unchanged and still open. Joey's DPA approval is not verified here.
+- **Which emails.** Welcome and coach "athlete joined" (access code), program updated, workout completed, weekly summary, clips ready, comment on a clip and replies in a thread.
+- **Comment text.** The two comment emails carry the text (latest three, 280 characters each). Coach to athlete is not gated. Athlete reply to coach and clips ready send only while health consent is held (or the gate is off), checked again at send time; withheld or unknown sends nothing (B2, stricter than push).
+- **Controls.** Unsubscribe link in every email, settings on Me under Email, every kind on by default including the weekly summary, no switch on the welcome email, account emails always send.
+- **Sender.** `messages@sticksnboulders.co.uk`, Reply-To the support address (G3). The page prints the support address through `CONTACT_EMAIL`.
+- **Retention.** Outbox rows (ids and timings, no address, name or text) deleted 90 days after sent, skipped or failed (design D0, an Inference until the flusher ships). Resend's own record is for its own stated period. Sent emails cannot be recalled by withdrawal or by deleting held data: added to the "does not reach" paragraph.
+- **Versions.** `PRIVACY_VERSION` 2026-12-11 to 2026-12-12 (2026-12-11 is live on prod). `HEALTH_CONSENT_VERSION` and the consent screen text unchanged.
+- **Tests.** `app/privacy-email-notifications.test.tsx` pins the section; `app/privacy-early-access.test.tsx` pins the Resend statement.
