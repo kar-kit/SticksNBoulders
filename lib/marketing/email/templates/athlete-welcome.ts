@@ -40,7 +40,7 @@ export const athleteWelcomeTemplate = defineBlockEmail<AthleteWelcomeData>({
   sentTo: "An athlete who has just created an account with an early-access code",
   note: "Warm and short. What happens next, how to log a first session, how to reach support. The coach line and the line about Today appear only when the link is linked or already-linked, never when the coach cannot see the athlete yet.",
   samples: [
-    { id: "default", label: "With a coach", data: { athleteName: "Sam Example", coachName: "Rae Example", linkStatus: "linked" } },
+    { id: "default", label: "With a coach", data: { athleteName: "Sam Example", coachName: "Reese Coach", linkStatus: "linked" } },
     { id: "no-coach", label: "No coach", data: { athleteName: "Sam Example", coachName: null, linkStatus: null } },
     { id: "long-name", label: "Long names", data: { athleteName: "Alexandria-Josephine Featherstonehaugh-Smythe", coachName: "Bartholomew-Maximilian Example", linkStatus: "already-linked" } },
   ],

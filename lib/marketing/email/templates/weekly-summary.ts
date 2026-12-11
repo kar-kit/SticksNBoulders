@@ -131,7 +131,7 @@ function summaryLine(d: WeeklySummaryData, prCount: number): string {
 
 function prNote(pr: WeeklyPr): string {
   if (pr.kind === "weight") return "Heaviest yet";
-  if (pr.kind === "reps") return "Most reps at this weight or heavier";
+  if (pr.kind === "reps") return "Rep record";
   return typeof pr.e1rmKg === "number" && Number.isFinite(pr.e1rmKg) ? `Estimated max ${formatLoad(pr.e1rmKg)}` : "Estimated max";
 }
 

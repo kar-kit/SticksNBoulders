@@ -110,8 +110,8 @@ export const workoutCompletedTemplate = defineBlockEmail<WorkoutCompletedData>({
       id: "clips-withheld",
       label: "Consent withheld (no clip line)",
       data: {
-        athleteName: "Sam Example",
-        athleteId: "fixture-athlete-1",
+        athleteName: "Casey Fixture",
+        athleteId: "fixture-athlete-4",
         finishedAt: "2026-12-07T17:05:00.000Z",
         durationMin: 66,
         setCount: 18,

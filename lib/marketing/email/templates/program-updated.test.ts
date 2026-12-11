@@ -67,9 +67,9 @@ describe("program-updated: names are inert", () => {
 
 describe("program-updated: subject and preheader are fixed words, a first name, a week and a date", () => {
   it("states the exact subject for each change", () => {
-    expect(render(SAMPLE("block-published")).subject).toBe("Rae published your new program");
-    expect(render(SAMPLE("week-published")).subject).toBe("Rae published Week 3");
-    expect(render(SAMPLE("week-edited")).subject).toBe("Rae updated Week 2");
+    expect(render(SAMPLE("block-published")).subject).toBe("Reese published your new program");
+    expect(render(SAMPLE("week-published")).subject).toBe("Reese published Week 3");
+    expect(render(SAMPLE("week-edited")).subject).toBe("Reese updated Week 2");
   });
 
   it("states the exact preheader for each change", () => {
@@ -99,7 +99,7 @@ describe("program-updated: subject and preheader are fixed words, a first name, 
   it("copes with a week or date it cannot read", () => {
     const odd = { ...SAMPLE("week-published"), weekNumber: 0, firstDay: "not a date", trainingDays: 99 };
     const mail = render(odd);
-    expect(mail.subject).toBe("Rae published a new week");
+    expect(mail.subject).toBe("Reese published a new week");
     expect(template.preheader(odd)).toBe("Sam, your new week is ready in the app.");
     expect(mail.text).not.toContain("First session");
     expect(mail.text).not.toContain("NaN");
@@ -139,7 +139,7 @@ describe("program-updated: what it says", () => {
   });
 
   it("names the coach once as the source, and falls back without a name", () => {
-    expect(flat(render(SAMPLE("week-edited")).text)).toContain("The program comes from your coach, Rae.");
+    expect(flat(render(SAMPLE("week-edited")).text)).toContain("The program comes from your coach, Reese.");
   });
 
   it("states the reason and promises no notification control (none exists yet: the kit switch is off)", () => {

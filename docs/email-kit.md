@@ -175,8 +175,9 @@ These are the early-access emails' principles (header of `auto-reply.ts`), kept.
   has no query string or fragment. The one-clip link in `clips-ready` (design D2,
   `coachClipPath`) is the other: the same athlete id plus the set id in a `?clip=`
   query, the same address for every coach of that athlete, and the only query a
-  test allows. The web fonts are the only asset requests, and
-  they are one address for all. [Inference] Joey should confirm this rule when he
+  test allows. The web fonts are not the only asset requests: the app
+  pictures and animations (`public/email/app`) are fetched too, each from one address
+  for all recipients. [Inference] Joey should confirm this rule when he
   answers G5, which relaxes the same principle for the signed unsubscribe link.
 - **Images are slots with alt text.** A clip poster is decoration (the title
   carries the meaning) and must be a stable, public address with no token. With

@@ -71,7 +71,7 @@ export const programUpdatedTemplate = defineBlockEmail<ProgramUpdatedData>({
       id: "block-published",
       label: "New block",
       data: {
-        coachName: "Rae Coach",
+        coachName: "Reese Coach",
         athleteName: "Sam Example",
         programName: "Winter Strength Block",
         change: "block-published",
@@ -85,9 +85,9 @@ export const programUpdatedTemplate = defineBlockEmail<ProgramUpdatedData>({
       id: "week-published",
       label: "New week",
       data: {
-        coachName: "Rae Coach",
+        coachName: "Reese Coach",
         athleteName: "Sam Example",
-        programName: "Winter Strength Block",
+        programName: "Autumn Volume Block",
         change: "week-published",
         weekNumber: 3,
         trainingDays: 3,
@@ -100,9 +100,9 @@ export const programUpdatedTemplate = defineBlockEmail<ProgramUpdatedData>({
       id: "week-edited",
       label: "Edited week",
       data: {
-        coachName: "Rae Coach",
+        coachName: "Reese Coach",
         athleteName: "Sam Example",
-        programName: "Winter Strength Block",
+        programName: "Strength Base Block",
         change: "week-edited",
         weekNumber: 2,
         trainingDays: 4,

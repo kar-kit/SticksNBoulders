@@ -23,8 +23,9 @@ import type { Block, EmailContext, RenderedEmail } from "./types";
  *               attribute selectors). Gmail and Yahoo show the light design.
  *   "dark"      the product's own look, dark inline, told not to be re-coloured.
  *
- * No tracking pixel, no per-recipient URL, no script. The two asset requests an
- * email can make (the web fonts) are the same address for everyone.
+ * No tracking pixel, no per-recipient URL, no script. The asset requests an email
+ * can make (the web fonts, and the app pictures and animations a template may use)
+ * are each one address, the same for everyone.
  */
 
 export type LayoutScheme = "adaptive" | "dark";
