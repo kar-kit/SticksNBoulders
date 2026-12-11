@@ -18,7 +18,7 @@ export const AUDIENCES: ReadonlyArray<{ id: Audience; label: string }> = [
 export interface EmailContext {
   /** Where the fonts and shared images are served from, no trailing slash. `https://www.sticksnboulders.co.uk/email` when sent. */
   assetDir: string;
-  /** The app origin that buttons and the manage-notifications link point at, no trailing slash. */
+  /** The app origin that buttons (and, once it is switched on, the manage-notifications link) point at, no trailing slash. */
   appUrl: string;
 }
 
