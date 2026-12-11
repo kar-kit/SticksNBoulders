@@ -299,3 +299,35 @@ describe("planSchema and schema v33 (self-reported maxes)", () => {
     expect(isExecutable(plan[0])).toBe(true);
   });
 });
+
+describe("planSchema and schema v34 (email notifications)", () => {
+  const real = { ...schema, buckets: [] };
+  const NEW = ["email_prefs", "email_outbox"];
+  // A v33 server: everything the build has, minus the two tables v34 adds.
+  const v33: DatabaseSpec = { ...real, tables: real.tables.filter((t) => !NEW.includes(t.id)) };
+
+  it("plans nothing against a server that already has it", () => {
+    expect(planSchema(applied(real), real)).toEqual([]);
+  });
+
+  it("is only new tables against a v33 server: no change to any existing table, column or index", () => {
+    const plan = planSchema(applied(v33), real);
+    const kinds = new Set(plan.map((a) => a.kind));
+    // Creating a table, then its columns and indexes, and nothing else.
+    expect([...kinds].sort()).toEqual(["create-column", "create-index", "create-table"]);
+    const touched = new Set(plan.map((a) => (a.kind === "create-table" ? a.table.id : (a as { tableId: string }).tableId)));
+    expect([...touched].sort()).toEqual([...NEW].sort());
+    expect(plan.filter((a) => a.kind === "create-table")).toHaveLength(2);
+    // Everything in it can be applied without a human deciding anything.
+    expect(plan.every(isExecutable)).toBe(true);
+  });
+
+  it("creates the tables with the permissions the audit expects: none at table level, row security on", () => {
+    const creates = planSchema(applied(v33), real).filter((a) => a.kind === "create-table");
+    for (const action of creates) {
+      if (action.kind !== "create-table") continue;
+      expect(action.table.permissions).toEqual([]);
+      expect(action.table.rowSecurity).toBe(true);
+    }
+  });
+});

@@ -98,6 +98,14 @@ export function erasureRules(consents: ConsentErasure): Readonly<Record<string, 
     early_access_requests: {},
     coach_athlete_links: { athlete_id: "delete", coach_id: "delete" },
     push_subscriptions: { user_id: "delete" },
+    // v34. Their own switches go with them. The outbox row names the recipient
+    // only by id (no address, name or text), so erasing the recipient deletes
+    // their planned and past emails; a row that merely concerns them as the
+    // subject (a coach's "workout completed") names their session id, which the
+    // flusher finds gone and skips as empty. Resend's own send log and a
+    // mailbox are not ours to erase: docs/email-notifications.md.
+    email_prefs: { user_id: "delete" },
+    email_outbox: { recipient_id: "delete" },
     api_tokens: { owner_id: "delete" },
     api_requests: { owner_id: "delete" },
     sick_days: { athlete_id: "delete" },
@@ -154,6 +162,8 @@ export const ERASE_ORDER: readonly string[] = [
   "early_access_requests",
   "coach_athlete_links",
   "push_subscriptions",
+  "email_outbox",
+  "email_prefs",
   "api_requests",
   "api_tokens",
   "consents",

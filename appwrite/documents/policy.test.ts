@@ -5,6 +5,8 @@ import {
   invitePermissions,
   accessCodePermissions,
   earlyAccessPermissions,
+  emailOutboxPermissions,
+  emailPrefsPermissions,
   linkPermissions,
   LIBRARY_TEAM_ID,
   POLICIES,
@@ -398,6 +400,8 @@ describe("policy hygiene", () => {
       "comment_reactions",
       "consents",
       "early_access_requests",
+      "email_outbox",
+      "email_prefs",
       "exercises",
       "health_holds",
       "invite_codes",
@@ -429,6 +433,8 @@ describe("policy hygiene", () => {
       ...invitePermissions({ coachId: COACH }),
       ...accessCodePermissions(),
       ...earlyAccessPermissions(),
+      ...emailPrefsPermissions({ userId: ATHLETE }),
+      ...emailOutboxPermissions(),
       ...referenceMaxPermissions({ athleteId: ATHLETE }),
       ...programPermissions({ coachId: COACH, athleteId: ATHLETE }),
       ...programPermissions({ coachId: COACH, athleteId: null }),
@@ -597,6 +603,17 @@ describe("an access code (v29)", () => {
     expect(POLICIES.access_codes).toBe(accessCodePermissions);
     expect(earlyAccessPermissions()).toEqual([]);
     expect(POLICIES.early_access_requests).toBe(earlyAccessPermissions);
+  });
+
+  it("email switches (v34) are readable by their owner alone, and the outbox by nobody", () => {
+    expect(emailPrefsPermissions({ userId: ATHLETE })).toEqual([`read("user:${ATHLETE}")`]);
+    expect(() => emailPrefsPermissions({ userId: "" })).toThrow(/userId/);
+    expect(emailOutboxPermissions()).toEqual([]);
+    expect(POLICIES.email_prefs).toBe(emailPrefsPermissions);
+    expect(POLICIES.email_outbox).toBe(emailOutboxPermissions);
+    expect(SERVER_ONLY_TABLES).toEqual(expect.arrayContaining(["email_prefs", "email_outbox"]));
+    expect(USER_WRITABLE_TABLES).not.toContain("email_prefs");
+    expect(USER_WRITABLE_TABLES).not.toContain("email_outbox");
   });
 
   it("grants no role at all, so nothing can be added by a caller's argument", () => {
