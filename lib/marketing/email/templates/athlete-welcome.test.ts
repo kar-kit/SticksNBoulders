@@ -34,6 +34,24 @@ describe("athlete welcome", () => {
     expect(mail.text).not.toContain("Example");
   });
 
+  it("bolds the coach's name in the HTML only, never in the plain text, subject or preheader", () => {
+    expect(mail.html).toContain('You are linked to <strong style="font-weight:700;">Rae</strong>, so they can see the sessions you log.');
+    expect(mail.html.match(/<strong\b/g)).toHaveLength(1);
+    expect(mail.text).toContain("You are linked to Rae, so they can see the sessions you log.");
+    expect(mail.text).not.toMatch(/\*|<strong/);
+    expect(mail.subject).not.toContain("Rae");
+    expect(template.preheader(DATA)).not.toContain("Rae");
+    for (const data of [{ ...DATA, coachName: null, linkStatus: null }, { ...DATA, linkStatus: "linked-not-visible" as const }]) expect(render(data).html).not.toContain("<strong");
+  });
+
+  it("escapes a hostile coach name inside the bold run", () => {
+    const html = render({ ...DATA, coachName: '<b>x</b>&"', linkStatus: "linked" }).html;
+    expect(html).not.toContain("<b>x</b>");
+    expect(html).toMatch(/<strong style="font-weight:700;">[^<]*&amp;&quot;<\/strong>/);
+    expect(html.match(/<strong\b/g)).toHaveLength(1);
+    expect(render({ ...DATA, coachName: HOSTILE }).html).not.toContain("<script");
+  });
+
   it("says nothing about a coach, or about Today showing a plan, for no coach or a coach who cannot see the athlete yet", () => {
     for (const data of [
       { athleteName: "Sam Example", coachName: null, linkStatus: null },

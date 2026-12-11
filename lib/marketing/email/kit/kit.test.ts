@@ -15,6 +15,7 @@ import {
   spacer,
   statTiles,
   steps,
+  strongParagraph,
   summaryCard,
   weekChart,
 } from "./blocks";
@@ -248,6 +249,18 @@ describe("blocks", () => {
     expect(() => linkParagraph({ before: "", label: "x", href: "javascript:alert(1)" })).toThrow();
     const hostile = linkParagraph({ before: HOSTILE, label: HOSTILE, href: "https://www.sticksnboulders.co.uk/", after: HOSTILE });
     expect(rows(hostile)).not.toContain("<script");
+  });
+
+  it("strongParagraph bolds one run, escapes all three parts, and leaves the text part as plain words", () => {
+    const mail = strongParagraph({ before: "You are linked to ", strong: "<b>x</b>&\"", after: ", so they can see." });
+    expect(mail.text).toBe('You are linked to <b>x</b>&", so they can see.');
+    const html = rows(mail);
+    expect(html).toContain('You are linked to <strong style="font-weight:700;">&lt;b&gt;x&lt;/b&gt;&amp;&quot;</strong>, so they can see.');
+    expect(html).not.toContain("<b>x</b>");
+    expect(html.match(/<strong\b/g)).toHaveLength(1);
+    const hostile = strongParagraph({ before: HOSTILE, strong: HOSTILE, after: HOSTILE });
+    expect(rows(hostile)).not.toContain("<script");
+    expect(rows(hostile)).not.toContain("<img");
   });
 
   it("image requires alt text in the markup and refuses an unsafe source", () => {

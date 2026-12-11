@@ -78,6 +78,25 @@ export function paragraph(text: string, tone: Tone = "normal"): Block {
 }
 
 /**
+ * A sentence with one bold run in it: `before`, the bold text, `after`. For a
+ * line that names a person (the coach), where the name should stand out. The
+ * text part is the same words with no markup, because plain text cannot be bold.
+ */
+export function strongParagraph(options: { before: string; strong: string; after?: string }, tone: Tone = "normal"): Block {
+  const after = options.after ?? "";
+  return block(`${options.before}${options.strong}${after}`, ({ p }) => {
+    const size = tone === "small" ? "font-size:13px;line-height:20px;" : "font-size:16px;line-height:26px;";
+    const cls = tone === "normal" ? CLASS.text : CLASS.muted;
+    const colour = tone === "normal" ? p.text : p.muted;
+    return row(
+      p,
+      "16px 36px 0 36px",
+      `<p class="${cls}" style="margin:0;${sans}${size}color:${colour};">${escapeLines(options.before)}<strong style="font-weight:700;">${escapeLines(options.strong)}</strong>${escapeLines(after)}</p>`,
+    );
+  });
+}
+
+/**
  * A sentence with one link in it: `before`, the link, `after`. For "write to us
  * at an address" lines, where a whole button would shout. The text part spells
  * the address out (a mailto shows only its label, which is the address).
