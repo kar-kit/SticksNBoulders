@@ -11,7 +11,13 @@ export const publicViewport: Viewport = {
   userScalable: true,
 };
 
-export const OG_IMAGE = "/marketing/og.jpg";
+/**
+ * Share-image URL. Same file path, versioned by query string: Discord,
+ * WhatsApp, LinkedIn and iMessage cache a share image by URL, so changing the
+ * picture without changing the URL leaves old previews in place. Bump `?v=`
+ * whenever `public/marketing/og.jpg` changes.
+ */
+export const OG_IMAGE = "/marketing/og.jpg?v=2";
 
 export function pageMetadata({
   title,
