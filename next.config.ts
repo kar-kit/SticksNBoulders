@@ -48,7 +48,9 @@ const nextConfig: NextConfig = {
   // stray `module.exports = {...}` beside `export default`, which replaced this
   // whole object and silently dropped the build id and the /sw.js headers
   // below from every production build. It belongs in here.
-  allowedDevOrigins: ["192.168.1.189"],
+  allowedDevOrigins: ["192.168.1.189", "joeys-macbook-pro-1.tail295dd.ts.net", "*.tail295dd.ts.net", "100.*.*.*"],
+  // Mock-up branch only: hide the dev "N" button, it sits on the tab bar on a phone.
+  devIndicators: false,
   deploymentId: BUILD_ID,
   env: {
     NEXT_PUBLIC_SNB_BUILD_ID: BUILD_ID ?? "unversioned",
