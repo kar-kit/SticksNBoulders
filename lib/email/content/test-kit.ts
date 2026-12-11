@@ -9,6 +9,8 @@ import { str, type ContentReader, type ListOptions, type Row, type Where } from 
 export interface FakeReader extends ContentReader {
   tables: Record<string, Row[]>;
   emails: Map<string, string | null>;
+  /** `bucket/file` to the instant the file was created. */
+  files: Map<string, string>;
   calls: { addressLookups: string[]; reads: string[] };
   /** Throws on a `userEmail` for this user, as a transient API failure would. */
   failAddressFor?: string;
@@ -20,6 +22,7 @@ export function fakeReader(tables: Record<string, Row[]>, emails: Record<string,
   const reader: FakeReader = {
     tables,
     emails: new Map(Object.entries(emails)),
+    files: new Map(),
     calls: { addressLookups: [], reads: [] },
     async getRow(table, id) {
       reader.calls.reads.push(`${table}:get`);
@@ -36,6 +39,10 @@ export function fakeReader(tables: Record<string, Row[]>, emails: Record<string,
         rows = at === -1 ? [] : rows.slice(at + 1);
       }
       return rows.slice(0, options.limit);
+    },
+    async fileCreatedAt(bucketId, fileId) {
+      const at = reader.files.get(`${bucketId}/${fileId}`);
+      return at ? new Date(at) : null;
     },
     async userEmail(userId) {
       reader.calls.addressLookups.push(userId);

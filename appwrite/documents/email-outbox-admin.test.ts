@@ -77,6 +77,19 @@ describe("mutating", () => {
     expect(await store.claim(parsed, NOW)).toBe(false);
   });
 
+  it("writes a batch window's cutoff in the same update as the claim, and a retry clears it", async () => {
+    const id = await plan();
+    const store = adminOutboxStore(ctx());
+    const cutoff = new Date(NOW.getTime() - 1_000);
+    expect(await store.claim(outboxRowOf(row(id))!, NOW, cutoff)).toBe(true);
+    expect(row(id)).toMatchObject({ status: "sending", claimed_at: NOW.toISOString(), cutoff: cutoff.toISOString() });
+    // A stale-recovery release keeps it (the same window is sent again); a counted retry reads its window afresh.
+    await store.release(outboxRowOf(row(id))!);
+    expect(row(id)).toMatchObject({ status: "pending", cutoff: cutoff.toISOString() });
+    await store.finish(outboxRowOf(row(id))!, { to: "retry", attempts: 1, dueAt: new Date(NOW.getTime() + 60_000) });
+    expect(row(id).cutoff ?? null).toBeNull();
+  });
+
   it("records sent, skipped, failed and retry, and release", async () => {
     const store = adminOutboxStore(ctx());
     const a = await plan({ subjectId: "a" });

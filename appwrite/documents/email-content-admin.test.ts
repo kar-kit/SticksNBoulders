@@ -15,6 +15,7 @@ function tables(over: Partial<ContentTables> = {}): ContentTables & { listed: st
     },
     getRow: async () => ({ $id: "a" }),
     getUser: async () => ({ email: "someone@example.invalid" }),
+    getFile: async () => ({ $createdAt: "2026-12-13T17:50:00.000Z" }),
     ...over,
   };
 }
@@ -49,7 +50,14 @@ describe("the admin content reader", () => {
     expect(await adminContentReader(tables({ getUser: async () => ({}) }), "db").userEmail("u")).toBeNull();
   });
 
+  it("reads a file's creation time, null for a missing file or an unreadable date", async () => {
+    expect(await adminContentReader(tables(), "db").fileCreatedAt("set_videos", "f")).toEqual(new Date("2026-12-13T17:50:00.000Z"));
+    const missing = new AppwriteException("not found", 404, "storage_file_not_found");
+    expect(await adminContentReader(tables({ getFile: async () => { throw missing; } }), "db").fileCreatedAt("set_videos", "f")).toBeNull();
+    expect(await adminContentReader(tables({ getFile: async () => ({ $createdAt: "nope" }) }), "db").fileCreatedAt("set_videos", "f")).toBeNull();
+  });
+
   it("has no way to write: the interface offers reads only", () => {
-    expect(Object.keys(adminContentReader(tables(), "db")).sort()).toEqual(["getRow", "listRows", "userEmail"]);
+    expect(Object.keys(adminContentReader(tables(), "db")).sort()).toEqual(["fileCreatedAt", "getRow", "listRows", "userEmail"]);
   });
 });

@@ -7,7 +7,7 @@ const missingRow = Object.assign(new Error("Row with the requested ID could not 
 describe("tables that may not be applied yet", () => {
   it("names only tables the schema has, and only the newest", () => {
     for (const id of NOT_YET_APPLIED_TABLES) expect(schema.tables.map((t) => t.id)).toContain(id);
-    expect(NOT_YET_APPLIED_TABLES).toEqual(["health_holds", "email_prefs", "email_outbox"]);
+    expect(NOT_YET_APPLIED_TABLES).toEqual(["health_holds"]);
   });
 
   it("reads a missing table, under either name, and nothing else, as missing", () => {
@@ -16,6 +16,11 @@ describe("tables that may not be applied yet", () => {
     expect(isMissingTable(missingRow)).toBe(false);
     expect(isMissingTable(Object.assign(new Error("Table with the requested ID"), { code: 500 }))).toBe(false);
     expect(isMissingTable(null)).toBe(false);
+  });
+
+  it("no longer tolerates the v34 email tables, which are live", () => {
+    expect(isToleratedMissingTable("email_prefs", missingTable)).toBe(false);
+    expect(isToleratedMissingTable("email_outbox", missingTable)).toBe(false);
   });
 
   it("tolerates it for health_holds and for no other table", () => {

@@ -29,13 +29,12 @@ Two new tables, appended last, so applying it rewrites no existing row
   only: no address, no name, no text. Server-only in every direction, nobody
   stamped. Written by producers and the flusher (PR 3) with the API key.
 
-Applied live on 2026-12-11. Still to do, in a separate small change: run
-`npm run appwrite:audit` (it plans one inert outbox row and one prefs row, and
-its teardown deletes both), then remove both tables from `NOT_YET_APPLIED_TABLES`
-in `scripts/optional-tables.ts` once v34 is live everywhere. Until that entry is
-removed, backup, the DSAR export and erasure, the orphan sweep and the e2e purge
-read a missing `email_prefs` or `email_outbox` as "no rows" instead of stopping,
-exactly as they do for `health_holds`. Every outbox row the audit plans, real or
+Applied live on 2026-12-11. `npm run appwrite:audit` passes the `email_prefs` and
+`email_outbox` checks live (863 of 868 cells; the five failures are unrelated and
+known), and both tables are removed from `NOT_YET_APPLIED_TABLES`
+(`scripts/optional-tables.ts`): backup, the DSAR export and erasure, the orphan
+sweep and the e2e purge now treat a missing email table as an error, as for any
+applied table. Every outbox row the audit plans, real or
 forged, is due a year ahead, so the flusher (which claims only due rows) cannot
 act on one even if a run dies before teardown.
 
@@ -352,8 +351,6 @@ altogether, `systemctl disable --now snb-email-flush.timer`.
 - **Matching the producers to the content port's row conventions** (table above).
 - **The weekly timer.** `OnCalendar=Sun *-*-* 18:00:00 Europe/London`, with the
   producer (design D4). Test the DST edges, 2027-03-28 and 2027-10-31.
-- **Removing the v34 tolerance** from `NOT_YET_APPLIED_TABLES`, after
-  `appwrite:audit` has run against v34.
 
 ## Privacy wording for Joey's go
 

@@ -51,7 +51,7 @@ const st = (id: string, session: string, index: number, load: number, reps: numb
 });
 
 function world(over: { tables?: Record<string, Row[]>; emails?: Record<string, string | null> } = {}): FakeReader {
-  return fakeReader(
+  const reader = fakeReader(
     {
       profiles: [
         { $id: "p1", user_id: "coach1", display_name: "Casey Coach" },
@@ -84,6 +84,8 @@ function world(over: { tables?: Record<string, Row[]>; emails?: Record<string, s
     },
     { coach1: ADDR.coach, ath1: ADDR.athlete, ...over.emails },
   );
+  reader.files.set("set_videos/vid1", "2026-12-13T17:50:00.000Z");
+  return reader;
 }
 
 const portFor = (reader: FakeReader) => createContentPort({ reader, now: () => NOW });
@@ -94,7 +96,7 @@ const ROWS = {
   program_updated: row({ kind: "program_updated", recipientId: "ath1", subjectId: "prog1", refId: "wk1", since: new Date("2026-12-13T17:00:00.000Z") }),
   workout_completed: row({ kind: "workout_completed", recipientId: "coach1", subjectId: "s1" }),
   weekly_summary: row({ kind: "weekly_summary", recipientId: "ath1", subjectId: "2026-12-07" }),
-  clips_ready: row({ kind: "clips_ready", recipientId: "coach1", subjectId: "s1" }),
+  clips_ready: row({ kind: "clips_ready", recipientId: "coach1", subjectId: "s1", since: new Date("2026-12-13T17:40:00.000Z") }),
   comment: row({ id: "r-comment", kind: "thread", recipientId: "ath1", subjectId: "set-a", since: new Date("2026-12-13T17:45:00.000Z") }),
   athleteReply: row({ id: "r-reply", kind: "thread", recipientId: "coach1", subjectId: "set-a", since: new Date("2026-12-13T17:45:00.000Z") }),
 };
@@ -372,19 +374,42 @@ describe("thread windows", () => {
     expect(visibleText(email.html)).toContain("Great bar speed");
   });
 
-  it("includes a comment made exactly at `since`", async () => {
-    const r = row({ ...ROWS.comment, id: "r-edge", since: new Date("2026-12-13T17:50:00.000Z") });
-    expect(visibleText((await built(portFor(world()), r)).html)).toContain("Great bar speed");
+  it("reads the window as (since, cutoff]: a comment exactly at `since` is the previous window's, one exactly at the cutoff is this one's", async () => {
+    const at = (iso: string, over: Partial<OutboxRow> = {}) => row({ ...ROWS.comment, id: "r-edge", since: new Date(iso), ...over });
+    const port = portFor(world());
+    // The producer's opener sits one millisecond after `since`, so it is inside.
+    expect(visibleText((await built(port, at("2026-12-13T17:49:59.999Z"))).html)).toContain("Great bar speed");
+    // Only the athlete's own 17:55 comment is left in that window, and the athlete is the recipient.
+    await expect(built(portFor(world()), at("2026-12-13T17:50:00.000Z"))).rejects.toThrow("empty");
+    const bounded = await built(portFor(world()), at("2026-12-13T17:40:00.000Z", { cutoff: new Date("2026-12-13T17:50:00.000Z") }));
+    expect(visibleText(bounded.html)).toContain("Great bar speed");
+  });
+
+  it("a clip batch reads the same window over upload times, and a clip after the cutoff waits for the next one", async () => {
+    const port = portFor(world());
+    expect((await built(port, ROWS.clips_ready)).cutoff).toEqual(NOW);
+    const early = row({ ...ROWS.clips_ready, id: "r-early", cutoff: new Date("2026-12-13T17:45:00.000Z") });
+    await expect(built(portFor(world()), early)).rejects.toThrow("empty");
+    const edge = row({ ...ROWS.clips_ready, id: "r-edge", since: new Date("2026-12-13T17:50:00.000Z") });
+    await expect(built(portFor(world()), edge)).rejects.toThrow("empty");
+    // Without a file record the set's own last change places it.
+    const noFile = world({ tables: { sets: [st("set-b", "s1", 1, 160, 5, "2026-12-08T17:45:00.000Z", { video_file_id: "vid1", $updatedAt: "2026-12-13T17:55:00.000Z" })] } });
+    noFile.files.clear();
+    expect(visibleText((await built(portFor(noFile), ROWS.clips_ready)).html)).toMatch(/Squat/);
   });
 });
 
 describe("the whole engine with the real port", () => {
   function engine(reader: FakeReader, rows: OutboxRow[]) {
     const finished: Array<{ id: string; outcome: Finish }> = [];
+    const claimed: Array<{ id: string; cutoff?: Date }> = [];
     const store: OutboxStore = {
       listDue: async () => rows.map((r) => ({ $id: r.id, kind: r.kind, recipient_id: r.recipientId, subject_id: r.subjectId, ref_id: r.refId, seq: r.seq, status: "pending", due_at: r.dueAt.toISOString(), since: r.since?.toISOString() ?? null, cutoff: r.cutoff?.toISOString() ?? null, attempts: 0 })),
       listStaleSending: async () => [],
-      claim: async () => true,
+      claim: async (r, _now, cutoff) => {
+        claimed.push({ id: r.id, cutoff });
+        return true;
+      },
       release: async () => {},
       finish: async (r, outcome) => void finished.push({ id: r.id, outcome }),
       countSentSince: async () => 0,
@@ -393,7 +418,7 @@ describe("the whole engine with the real port", () => {
     };
     const logs: string[] = [];
     const sent: Array<{ to: string; html: string; text: string; headers?: Record<string, string> }> = [];
-    return { finished, logs, sent, store, reader, run: (gate: "on" | "off" | "unset", held: boolean | null) =>
+    return { finished, claimed, logs, sent, store, reader, run: (gate: "on" | "off" | "unset", held: boolean | null) =>
       flushOnce({
         store,
         prefs: async () => defaultEmailPrefs(),
@@ -416,8 +441,9 @@ describe("the whole engine with the real port", () => {
     const e = engine(reader, [ROWS.access_redeemed, ROWS.welcome, ROWS.workout_completed, ROWS.comment]);
     const report = await e.run("on", true);
     expect(report.sent).toBe(4);
-    const thread = e.finished.find((f) => f.id === "r-comment");
-    expect(thread?.outcome).toMatchObject({ to: "sent", cutoff: NOW });
+    // The window's upper bound goes with the claim, so a producer opening the next window sees it at once.
+    expect(e.claimed.find((c) => c.id === "r-comment")?.cutoff).toEqual(NOW);
+    expect(e.claimed.find((c) => c.id === "r-welcome")?.cutoff).toBeUndefined();
     expect(e.sent.every((m) => m.headers?.["List-Unsubscribe"] && m.headers["List-Unsubscribe-Post"])).toBe(true);
     const everything = e.logs.join("\n");
     for (const secret of [ADDR.coach, ADDR.athlete, "Casey", "Alex", "Great bar speed", "Winter strength", "@"]) expect(everything).not.toContain(secret);

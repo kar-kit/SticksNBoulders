@@ -29,6 +29,8 @@ export interface ContentReader {
   listRows(table: string, where: Where, options: ListOptions): Promise<Row[]>;
   /** The account's address, or null when there is none (no such user, or none on file). */
   userEmail(userId: string): Promise<string | null>;
+  /** When a stored file was created (the moment a clip finished uploading), or null when the file is not there. */
+  fileCreatedAt(bucketId: string, fileId: string): Promise<Date | null>;
 }
 
 export const str = (row: Row | null | undefined, key: string): string | null => {

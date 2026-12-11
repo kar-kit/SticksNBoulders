@@ -40,7 +40,8 @@ import { flag, listAll, num, str, when, type ContentReader, type Row } from "./r
  *   workout_completed recipient coach, subject session
  *   clips_ready      recipient coach, subject session
  *   weekly_summary   recipient athlete, subject the London Monday as YYYY-MM-DD
- *   thread           recipient the other party, subject the set, `since` to `cutoff` the window
+ *   thread           recipient the other party, subject the set, the window is (since, cutoff]
+ *                    (a batch window: the clips uploaded in (since, cutoff], by file creation time)
  */
 
 export const DEFAULT_CONTEXT: EmailContext = { assetDir: `${SITE_URL}/email`, appUrl: SITE_URL };
@@ -51,7 +52,11 @@ const SESSION_MAX = 2000;
 /** The comments of one thread read for one email. The template shows three and counts the rest. */
 const THREAD_MAX = 200;
 const NAME_MAX = 60;
+/** The quiet period the producers wait before a window is due (docs/email-producers.md): a window opened at `dueAt` began this long before. */
 const THREAD_WINDOW_FALLBACK_MS = 15 * 60_000;
+const CLIP_WINDOW_FALLBACK_MS = 10 * 60_000;
+/** The clip bucket the notify producer reads a clip's upload time from. */
+const CLIP_BUCKET = "set_videos";
 
 /** One line, no control characters, clipped. Escaping HTML is the kit's job; this keeps odd bytes and runaway length out. */
 export const clean = (text: string | null | undefined, max: number): string => {
@@ -296,6 +301,18 @@ export function createContentPort(deps: ContentPortDeps): ContentPort {
     };
   }
 
+  /** The clips on a session that uploaded inside the window `(lo, hi]`, in set order. */
+  async function clipsIn(sessionId: string, lo: Date, hi: Date): Promise<Row[]> {
+    const sets = (await listAll(reader, "sets", { session_id: sessionId }, { max: 500, orderAsc: "set_index" })).rows.filter((s) => str(s, "video_file_id") !== null);
+    const inside: Row[] = [];
+    for (const set of sets) {
+      // The producer places a clip by its file's creation time (the upload finishing), else by the set's last change.
+      const uploaded = (await reader.fileCreatedAt(CLIP_BUCKET, str(set, "video_file_id") as string)) ?? when(set, "$updatedAt") ?? when(set, "$createdAt");
+      if (uploaded !== null && uploaded.getTime() > lo.getTime() && uploaded.getTime() <= hi.getTime()) inside.push(set);
+    }
+    return inside;
+  }
+
   async function clipsReady(row: OutboxRow): Promise<Plan | Skip> {
     const found = await sessionOf(row);
     if (isSkip(found)) return found;
@@ -303,7 +320,10 @@ export function createContentPort(deps: ContentPortDeps): ContentPort {
     return {
       facts: { prefKind: "clips_ready", b2: b2Rule("clips_ready"), consentAthleteId: athleteId },
       async build() {
-        const sets = (await listAll(reader, "sets", { session_id: row.subjectId }, { max: 500, orderAsc: "set_index" })).rows.filter((s) => str(s, "video_file_id") !== null);
+        // A batch window, read as (since, cutoff] like a thread (docs/email-producers.md). Clips after the cutoff are the next window's.
+        const hi = row.cutoff ?? now();
+        const lo = row.since ?? new Date(row.dueAt.getTime() - CLIP_WINDOW_FALLBACK_MS);
+        const sets = await clipsIn(row.subjectId, lo, hi);
         if (sets.length === 0) return skip("empty");
         const shown = sets.slice(0, MAX_CLIPS);
         const clips = [];
@@ -320,6 +340,7 @@ export function createContentPort(deps: ContentPortDeps): ContentPort {
           template: "clips-ready",
           data: { athleteName: await nameOf(athleteId), athleteId, finishedAt: at.toISOString(), clipCount: sets.length, clips },
           unsubscribe: "clips_ready",
+          cutoff: hi,
         };
       },
     };
@@ -377,7 +398,8 @@ export function createContentPort(deps: ContentPortDeps): ContentPort {
     const lo = row.since ?? new Date(row.dueAt.getTime() - THREAD_WINDOW_FALLBACK_MS);
     const all = (await listAll(reader, "set_comments", { set_id: row.subjectId }, { max: THREAD_MAX, orderAsc: "created_at" })).rows.filter((c) => {
       const at = when(c, "created_at");
-      return at !== null && at.getTime() >= lo.getTime() && at.getTime() <= hi.getTime();
+      // (since, cutoff]: exclusive below, as the producer writes it (its opener sits one millisecond after `since`).
+      return at !== null && at.getTime() > lo.getTime() && at.getTime() <= hi.getTime();
     });
 
     const toAthlete = row.recipientId === athleteId;

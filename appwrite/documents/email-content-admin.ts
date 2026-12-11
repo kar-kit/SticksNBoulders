@@ -1,10 +1,10 @@
-import { AppwriteException, Client, Query, TablesDB, Users } from "node-appwrite";
+import { AppwriteException, Client, Query, Storage, TablesDB, Users } from "node-appwrite";
 import type { ContentReader, Row } from "@/lib/email/content/reader";
 
 /**
  * The content port's reader, with the API key (PR 4, docs/email-notifications.md).
  *
- * READ ONLY. It wraps `listRows`, `getRow` and `Users.get` and nothing else, so
+ * READ ONLY. It wraps `listRows`, `getRow`, `Users.get` and a file's metadata and nothing else, so
  * the flusher can build an email from live rows without a way to change one
  * (the write-helper rule, guard.test.ts, is about mutations; this file has
  * none). Every list carries a limit (the list guard).
@@ -18,15 +18,18 @@ export interface ContentTables {
   listRows(params: { databaseId: string; tableId: string; queries: string[] }): Promise<{ rows: Array<Record<string, unknown>> }>;
   getRow(params: { databaseId: string; tableId: string; rowId: string }): Promise<Record<string, unknown>>;
   getUser(userId: string): Promise<{ email?: unknown }>;
+  getFile(bucketId: string, fileId: string): Promise<{ $createdAt?: unknown }>;
 }
 
 export function adminContentTables(client: Client): ContentTables {
   const db = new TablesDB(client);
   const users = new Users(client);
+  const storage = new Storage(client);
   return {
     listRows: (params) => db.listRows(params) as unknown as Promise<{ rows: Array<Record<string, unknown>> }>,
     getRow: (params) => db.getRow(params) as unknown as Promise<Record<string, unknown>>,
     getUser: (userId) => users.get({ userId }) as unknown as Promise<{ email?: unknown }>,
+    getFile: (bucketId, fileId) => storage.getFile({ bucketId, fileId }) as unknown as Promise<{ $createdAt?: unknown }>,
   };
 }
 
@@ -55,6 +58,17 @@ export function adminContentReader(tables: ContentTables, databaseId: string): C
       try {
         const user = await tables.getUser(userId);
         return typeof user.email === "string" && user.email !== "" ? user.email : null;
+      } catch (error) {
+        if (isNotFound(error)) return null;
+        throw error;
+      }
+    },
+
+    async fileCreatedAt(bucketId, fileId) {
+      try {
+        const created = (await tables.getFile(bucketId, fileId)).$createdAt;
+        const at = typeof created === "string" ? new Date(created) : null;
+        return at && !Number.isNaN(at.getTime()) ? at : null;
       } catch (error) {
         if (isNotFound(error)) return null;
         throw error;

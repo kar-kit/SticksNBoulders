@@ -110,7 +110,7 @@ export function outboxRowOf(raw: Record<string, unknown>): OutboxRow | null {
 }
 
 export type Finish =
-  | { to: "sent"; at: Date; providerId: string | null; cutoff?: Date }
+  | { to: "sent"; at: Date; providerId: string | null }
   | { to: "skipped"; reason: SkipReason }
   | { to: "failed"; attempts: number }
   | { to: "retry"; attempts: number; dueAt: Date };
@@ -120,8 +120,12 @@ export interface OutboxStore {
   listDue(now: Date, limit: number): Promise<Array<Record<string, unknown>>>;
   /** Rows still `sending` that were claimed at or before `claimedBefore`. */
   listStaleSending(claimedBefore: Date, limit: number): Promise<Array<Record<string, unknown>>>;
-  /** Pending to sending, only if it still is pending. False when somebody else got there first. */
-  claim(row: OutboxRow, now: Date): Promise<boolean>;
+  /**
+   * Pending to sending, only if it still is pending. False when somebody else got there first.
+   * `cutoff` (a batch email's upper window bound) is written in the SAME update as the claim, so a
+   * producer that opens the next window the moment this row stops being pending sees it.
+   */
+  claim(row: OutboxRow, now: Date, cutoff?: Date): Promise<boolean>;
   /** Sending back to pending, attempts untouched. */
   release(row: OutboxRow): Promise<void>;
   finish(row: OutboxRow, outcome: Finish): Promise<void>;
@@ -143,8 +147,9 @@ export type Skip = { skip: SkipReason };
 export type BuiltForSend = BuiltEmail & {
   unsubscribe: PrefTarget | null;
   /**
-   * A thread email's upper window bound: the instant up to which it quotes. Recorded on the
-   * row at send so the next row for the thread starts just after it (design D1).
+   * A batch email's upper window bound (threads and clips): the instant up to which it reads.
+   * The window is `(since, cutoff]`. Written on the row with the claim, so the producer starts
+   * the next window at it (docs/email-producers.md).
    */
   cutoff?: Date;
 };
@@ -297,7 +302,7 @@ async function handle(row: OutboxRow, deps: FlushDeps, report: FlushReport, now:
   }
 
   // Live from here. Claim first, so a second run cannot send the same row.
-  if (!(await deps.store.claim(row, now))) return;
+  if (!(await deps.store.claim(row, now, decision.built.cutoff))) return;
   const failure = await send(row, decision.built, deps, now);
   if (failure === null) {
     report.sent += 1;
@@ -370,7 +375,7 @@ async function send(row: OutboxRow, built: BuiltForSend, deps: FlushDeps, now: D
   }
   if (!result.ok) return result.error;
   try {
-    await deps.store.finish(row, { to: "sent", at: now, providerId: result.id, ...(built.cutoff ? { cutoff: built.cutoff } : {}) });
+    await deps.store.finish(row, { to: "sent", at: now, providerId: result.id });
   } catch {
     // The send happened. A row left `sending` is recovered after ten minutes with the same key, which the provider answers with the first send.
     return null;
