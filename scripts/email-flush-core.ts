@@ -1,7 +1,7 @@
 import { flushOnce, outboxRowOf, type ConsentPort, type ContentPort, type OutboxStore } from "../lib/email/flusher";
 import { gateSettingFrom } from "../lib/email/consent-policy";
 import type { EmailPrefs } from "../lib/email/prefs";
-import { LIVE_ENV, allowlistFrom, describeAllowlist, isLive, type Env } from "../lib/email/rails";
+import { ACK_GATE_OFF_ENV, LIVE_ENV, allowlistFrom, describeAllowlist, gateOffNeedsAck, isLive, liveAllowlistProblem, type Env } from "../lib/email/rails";
 import { UNSUBSCRIBE_KEYS_ENV, parseUnsubscribeKeys, type UnsubscribeKey } from "../lib/email/unsubscribe-token";
 import { SITE_URL } from "../lib/marketing/config";
 import type { Mailer } from "../lib/marketing/email/send";
@@ -87,8 +87,16 @@ export async function runEmailFlush(options: RunOptions): Promise<number> {
     if (!isKeyShaped(env[API_KEY])) missing.push(API_KEY);
     if (keys.length === 0) missing.push(UNSUBSCRIBE_KEYS_ENV);
     if (gate === "unset") missing.push("HEALTH_CONSENT_GATE (set it to on or off, the same as the live Functions)");
+    // Who it may send to is a choice made on purpose (Mackey F3): a list of ids, or `*`. Empty or unset no longer means everyone.
+    const allowlistProblem = liveAllowlistProblem(env);
+    if (allowlistProblem) missing.push(allowlistProblem);
     if (missing.length > 0) {
       log(`email-flush: ${LIVE_ENV}=on but refusing to start. Missing: ${missing.join(", ")}`);
+      return 2;
+    }
+    // A gate declared off while production runs it on would send gated emails to athletes who withheld consent. Say so twice.
+    if (gateOffNeedsAck(gate, env)) {
+      log(`email-flush: ${LIVE_ENV}=on but HEALTH_CONSENT_GATE=off, and ${ACK_GATE_OFF_ENV} is not yes. Refusing to start. Set the gate to match the live Functions, or ${ACK_GATE_OFF_ENV}=yes if it really is off there.`);
       return 2;
     }
   } else if (gate === "unset") {

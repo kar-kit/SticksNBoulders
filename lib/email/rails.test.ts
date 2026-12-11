@@ -1,4 +1,4 @@
-import { ALLOWLIST_ENV, LIVE_ENV, allowlistFrom, describeAllowlist, isAllowed, isLive, parseAllowlist } from "./rails";
+import { ACK_GATE_OFF_ENV, ALLOWLIST_ENV, LIVE_ENV, allowlistFrom, describeAllowlist, gateOffNeedsAck, isAllowed, isLive, liveAllowlistProblem, parseAllowlist } from "./rails";
 
 describe("the live switch", () => {
   it("is on only for the exact string on", () => {
@@ -46,5 +46,33 @@ describe("the allowlist", () => {
     expect(describeAllowlist(list)).toBe("2 allowed recipient(s)");
     expect(describeAllowlist(list)).not.toContain("athlete");
     expect(describeAllowlist(allowlistFrom({}))).toBe("everyone eligible");
+  });
+});
+
+describe("live mode needs an explicit allowlist (Mackey F3)", () => {
+  it("accepts a list with a valid id, and exactly *", () => {
+    for (const raw of ["athlete_sam", "a,b", " athlete_sam ,  junk", "*", " * "]) expect(liveAllowlistProblem({ [ALLOWLIST_ENV]: raw }), raw).toBeNull();
+  });
+
+  it("rejects empty, unset, blank and a list of nothing valid, naming the variable only", () => {
+    for (const raw of [undefined, "", "   ", ",", "bad id, also bad", "**", "*,"]) {
+      const problem = liveAllowlistProblem(raw === undefined ? {} : { [ALLOWLIST_ENV]: raw });
+      expect(problem, String(raw)).toContain(ALLOWLIST_ENV);
+      if (raw) expect(problem).not.toContain(raw);
+    }
+  });
+
+  it("reads * as everyone eligible, in any mode; a * mixed with ids is not the wildcard", () => {
+    expect(parseAllowlist("*")).toEqual({ mode: "everyone" });
+    expect(parseAllowlist(" * ")).toEqual({ mode: "everyone" });
+    expect(parseAllowlist("athlete_sam,*")).toEqual({ mode: "only", ids: new Set(["athlete_sam"]) });
+  });
+
+  it("needs the second word for a gate declared off, and only then", () => {
+    expect(gateOffNeedsAck("off", {})).toBe(true);
+    for (const v of ["", "true", "YES", "no"]) expect(gateOffNeedsAck("off", { [ACK_GATE_OFF_ENV]: v })).toBe(true);
+    expect(gateOffNeedsAck("off", { [ACK_GATE_OFF_ENV]: "yes" })).toBe(false);
+    expect(gateOffNeedsAck("on", {})).toBe(false);
+    expect(gateOffNeedsAck("unset", {})).toBe(false);
   });
 });

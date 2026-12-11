@@ -26,7 +26,7 @@ The Function needs no new scope and no secret. It reads no address and holds no 
 | :-- | :-- | :-- | :-- |
 | Session updated with `finished_at` set (3) | each active coach | one row per session per coach, ever (`seq` 1, due in 10 minutes). Later updates to the session are a 409 | none: it degrades at flush, it is not dropped |
 | Set gains a clip (5) | each active coach | one window per workout per coach, due 10 minutes after the first clip | withheld stops it; unknown or an undeclared gate is planned and the flusher decides |
-| Coach comments (6, 7b) | the athlete | one window per set thread per recipient, due 15 minutes after the first comment | none: a coach's words are not gated |
+| Coach comments (6, 7b) | the athlete | one window per set thread per recipient, due 15 minutes after the first comment | an opening comment (6) degrades, so none: the flusher drops the text when consent is not open. A coach's reply (7b) is gated like 7a: withheld stops it; unknown or an undeclared gate is planned and the flusher decides |
 | Athlete replies (7a) | each active coach | as above | withheld stops it; unknown or an undeclared gate is planned and the flusher decides |
 
 A window is the newest `email_outbox` row for (kind, subject, recipient). If it is `pending` the window is open and nothing is written. Otherwise the next item opens `seq + 1`, whose `since` is the previous window's `cutoff` (so an item sits in exactly one window), or one millisecond before the item when there is none. The flusher reads a window as `(since, cutoff]`, so the opener must sit inside it.

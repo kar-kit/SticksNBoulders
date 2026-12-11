@@ -207,9 +207,25 @@ table test (every rule against every state):
 
 | Email | Rule | Gate off | Withheld | `held: null` | Held |
 | :-- | :-- | :-- | :-- | :-- | :-- |
-| 1a, 1b, 2, 4, 6, 7b | always | send | send | send | send |
+| 1a, 1b, 2, 4 | always | send | send | send | send |
 | 3 workout completed | degrade | with clip line | no clip line | no clip line | with clip line |
-| 5 clips ready, 7a athlete reply | gated | send | skip, `no-consent` | **not sent, deferred** | send |
+| 6 coach's opening comment | degrade | with the comment text | **text-free body** | **text-free body** | with the comment text |
+| 5 clips ready, 7a athlete reply, 7b coach's reply | gated | send | skip, `no-consent` | **not sent, deferred** | send |
+
+*Mackey F2, 2026-12-11.* A coach's comment can say something health related ("how is
+the knee?"), and a coach's reply can quote an athlete's reply that is withheld once
+consent is withdrawn. So the coach emails no longer sit under `always`: 7b follows
+7a, and 6 degrades the way 3 does. Only 1a, 1b, 2 and 4 are `always`.
+
+The **text-free body** (6 with consent not open and the gate on) is "A new comment from
+&lt;first name&gt;: open the app to read it", with the clip card, no comment text and no
+count (the count derives from the comments, so the template takes a `textFree` flag
+and ignores them). The subject is the fixed "&lt;name&gt; commented on your clip". A
+window that holds both an opening comment and a reply is held to the stricter (gated)
+rule; a reply that lands between the plan and the claim, with consent not open, is
+dropped from the body by the same flag (the email then says only that a coach
+commented). The producer enqueues 6 whatever the consent and 7b only when the athlete
+is not withheld, exactly as 7a.
 
 `held: null` (an outdated wording version or an unreadable consent row) is never a
 send. The row is put off a minute (then 5, then 30) with `attempts + 1`, looked at
@@ -267,7 +283,8 @@ pruned.
 | Rail | Setting | Behaviour |
 | :-- | :-- | :-- |
 | Master switch | `EMAIL_NOTIFICATIONS_LIVE` | Only the exact string `on` is on. While off the run is read-only: it evaluates and renders every due row, counts what it would do, and never claims, sends, updates, recovers or prunes. |
-| Allowlist | `EMAIL_NOTIFICATIONS_ALLOWLIST` | Comma-separated user ids. Non-empty: only those recipients. Empty or unset: everyone eligible. Set but holding no valid id: **nobody**, never everyone. |
+| Allowlist | `EMAIL_NOTIFICATIONS_ALLOWLIST` | Comma-separated user ids, or the deliberate `*` (everyone eligible). **Live refuses to start** unless it is one of those: empty, unset or a list with no valid id is not a choice (Mackey F3: a lost line must not widen to every account). A dry run is unchanged: empty reads as everyone, a list with no valid id as nobody. |
+| Gate acknowledgement | `EMAIL_ACK_GATE_OFF` | Live with `HEALTH_CONSENT_GATE=off` refuses to start unless this is exactly `yes`: a gate line that disagrees with the live Functions would send clips and athlete replies to athletes who withheld consent. With the gate on it is ignored. |
 | Consent | B2, above | Re-checked at send time. |
 | Cap | 20 per recipient per 24 hours | `skipped: capped`. |
 | Attempts | 5 definitive refusals | Then `failed`. An ambiguous failure does not count, and ages out as `late` instead. |
@@ -400,8 +417,10 @@ transient read failure throws, so the engine puts the row back five minutes
 with its attempts unchanged; it does not burn an attempt.
 
 A thread email's variant decides its switch and its B2 rule: a coach's opening
-comment is `comment`/always, a coach's reply `thread_reply`/always, an athlete's
-reply `thread_reply`/gated. The comment text is read in `build`, after B2.
+comment is `comment`/degrade, a coach's reply `thread_reply`/gated, an athlete's
+reply `thread_reply`/gated. The comment text is read in `build`, after B2. When a
+window holds comments by two linked coaches, the email credits neither by name
+("your coach"), so no coach's name sits over the other's words.
 
 The upper bound of a thread window is the row's `cutoff`, which the claim fixed
 (above). **Whose text goes in:** only a comment its author's account actually wrote
@@ -427,6 +446,75 @@ next window. Design D2's rolling quiet period would be a producer change.
 - A program edit says "a week" without naming it, because the row records no week.
 - A program with several blocks numbers a week by its `position` inside its block.
 
+## Erasure and Resend
+
+What an erasure (or an access request) reaches, and what it cannot. `docs/dsar-runbook.md`
+points here.
+
+**What we delete** (`scripts/dsar/scope.ts`, run by `npm run dsar:delete`):
+
+| Table | Matched on | Effect |
+| :-- | :-- | :-- |
+| `email_prefs` | `user_id` | deleted |
+| `email_outbox` | `recipient_id` | deleted: every email planned or sent TO the person |
+
+The outbox has no `user_id` column; the person is `recipient_id`, and other people's rows
+name them only in `subject_id` or `ref_id`. Those are **not** reached by the erasure and
+**age out with the 90-day prune** (live runs only; the prune keys on `due_at`, so a few hours
+earlier than "90 days after it was sent"). Two cases, both a bare account id with no name,
+address or text [Fact: the row conventions table in "The content port", and `signupEmailRows`, below]: an `access_redeemed`
+row (1a, the coach's) holds the athlete's id as `ref_id`, and a `welcome` row (1b, the
+athlete's) holds the coach's id. A `workout_completed` row (the coach's) names the session,
+and once the athlete's sessions are erased the flusher finds it gone and skips it as `empty`.
+
+**What we cannot reach.**
+
+- **Resend's own log.** Each sent email, with its full text, subject and recipient, is kept
+  by Resend for its retention period. [Fact: resend.com/security/gdpr, read 2026-12-11] Email
+  and log data is retained 30 days on Free, Pro and Scale plans (Enterprise is flexible).
+  [Unverified] which plan this account is on and what retention it shows in the console.
+- **The recipient's mailbox.** A coach's or an athlete's mail provider holds its own copy. Only
+  that person can delete it; the privacy page says so ("We cannot take an email back").
+- **Backups.** The same page says Resend's backups persist 7 days after deletion.
+
+**How to ask Resend to delete a sent email early.** [Fact: resend.com/security/gdpr, read
+2026-12-11] There is no API endpoint and no dashboard setting to delete an individual sent
+email; sent emails go when the retention window ends. Resend deletes specific sent emails
+earlier only to help answer a data subject's erasure request under Article 17, as its DPA
+section 7.2 describes. To ask: contact Resend **from the email address on the Resend
+account**, say it is an erasure request, and include the IDs of the emails that hold that
+person's data, copied from the Resend Emails page. Test, demo or synthetic sends, emails sent
+by mistake, and requests to clear an account's history are not deleted early. Received
+emails cannot be removed before the window ends. [Unverified] the contact route beyond that
+page (the privacy policy names `support@resend.com` for data-subject requests): confirm it
+when first needed, and the current DPA text, since the page and the DPA can drift apart.
+[SME to confirm] what Article 17(2) and Article 19 require of us for Resend's copy and for
+recipients' mailboxes (Mackey's question 6 to the solicitor).
+
+**The IDs to send.** Every sent outbox row holds Resend's message id in `provider_id`
+(a sent row only). The ids are in the DSAR export (`tables/email_outbox.json`) **before** the
+erasure deletes the rows, so the order matters:
+
+1. Run `dsar:export` for the person and keep the export (or just the `email_outbox` rows with
+   `status: "sent"`).
+2. Read each `provider_id` from it. A row with none was never sent (skipped, failed, pending),
+   and there is nothing at Resend for it.
+3. Run `dsar:delete`.
+4. If the person asked for Resend's copy to go too, send Resend the ids as above. The ids are
+   only a message reference; they hold no name or address. Keep the request and Resend's reply
+   with the DSAR record, not in the repo.
+5. Tell the person plainly what remains: their copies in other people's mailboxes, and Resend's
+   copy until it is deleted or its window ends.
+
+Emails to the person are only half of it: a coach's "workout completed", or "clips ready",
+about an athlete went to the **coach** as a row in the coach's name. It holds the athlete's
+data in Resend's log (first name, figures) under an id that is the coach's row. For an
+athlete's erasure, also list the sent outbox rows of kinds `workout_completed`, `clips_ready`
+and `thread` (7a) whose `subject_id` is one of the athlete's sessions or sets, and send those
+`provider_id`s too. Producers log user ids on a queue failure; those are in the operator log,
+not Resend [Fact: Mackey F7]. The unsubscribe token (a user id in readable base64) sits in
+Resend's stored `List-Unsubscribe` header, so it goes with the Resend copy.
+
 ## Going live (Joey's steps, in order)
 
 Nothing here has been run. Each step is Joey's call.
@@ -443,7 +531,9 @@ Nothing here has been run. Each step is Joey's call.
    `RESEND_API_KEY`, `EMAIL_UNSUBSCRIBE_KEYS`, `HEALTH_CONSENT_GATE=on` (the same
    as the live Functions), `HEALTH_CONSENT_VERSION` (as the Functions have it),
    and for the first window `EMAIL_NOTIFICATIONS_ALLOWLIST=<Joey's own user id>`.
-   Leave `EMAIL_NOTIFICATIONS_LIVE` out.
+   Live refuses to start without an allowlist line, so write one on purpose (ids,
+   or `*`). Never set `EMAIL_ACK_GATE_OFF` unless the live Functions really run
+   with the gate off. Leave `EMAIL_NOTIFICATIONS_LIVE` out.
 5. **Install the units**: copy the units in `deploy/systemd/` (the flush, weekly,
    alert and heartbeat services and their timers; see "Alerts") to
    `/etc/systemd/system/`, `systemctl daemon-reload`, then run
@@ -457,8 +547,8 @@ Nothing here has been run. Each step is Joey's call.
    (`systemctl enable --now snb-email-flush.timer`), cause one event for Joey's own
    account, and check the email, its headers (`List-Unsubscribe`,
    `List-Unsubscribe-Post`) and that the unsubscribe page works from the real message.
-8. **Widen**: clear the allowlist line (everyone eligible), after the privacy page
-   is live.
+8. **Widen**: change the allowlist line to `*` (everyone eligible), after the privacy
+   page is live. Clearing the line no longer widens anything: the job refuses to start.
 
 **Rollback**: remove `EMAIL_NOTIFICATIONS_LIVE` from the env file (the next run, at
 most a minute later, is a dry run; no restart or reload). To stop the job
@@ -498,10 +588,14 @@ and what is left open:
   with no finished session.
 - **The 90-day outbox prune.** Covered by the page's retention line; this PR ships
   the prune it describes.
-- **Open for Mackey** (already noted in `docs/health-consent-gate.md`): whether
-  emailing an athlete's reply to their coach needs the health agreement's own
-  wording (`HEALTH_COPY`) to say so. If yes, that bumps `HEALTH_CONSENT_VERSION` and
-  re-asks every grant.
+- **Decided by Mackey (F1, 2026-12-11, wiring review):** yes, the health agreement's own
+  wording (`HEALTH_COPY`, and `PRIVACY_COPY.healthHint`) must say that clip and reply
+  emails carry this to the coach through the email provider and that an email already
+  sent cannot be taken back. That bumps `HEALTH_CONSENT_VERSION`, re-asks every grant,
+  and the identical string must go into the Functions variables and `/etc/snb/email.env`
+  in the same window (a mismatch reads every grant as `held: null`, so the gated emails
+  defer and then drop: safe, but silent). **Not done in this PR** (copy and version files
+  are Joey's). Until it is, keep the allowlist to Joey-owned accounts.
 
 ## Producers and the weekly summary (route producers PR)
 

@@ -397,6 +397,12 @@ export function createContentPort(deps: ContentPortDeps): ContentPort {
       return new Set(links.filter((l) => str(l, "status") === "active" && str(l, "athlete_id") === athleteId).flatMap((l) => str(l, "coach_id") ?? []));
     });
 
+  /** One linked coach: their name. Two or more in one window: nobody's, so no coach is credited with another's words (Mackey F8). */
+  async function speakerName(comments: Row[]): Promise<string> {
+    const authors = new Set(comments.map((c) => str(c, "author_id")));
+    return authors.size === 1 ? nameOf([...authors][0]) : "";
+  }
+
   async function thread(row: OutboxRow): Promise<Plan | Skip> {
     const set = await authRow("sets", row.subjectId);
     const athleteId = str(set, "athlete_id");
@@ -430,15 +436,22 @@ export function createContentPort(deps: ContentPortDeps): ContentPort {
 
     const variant: ThreadVariant = toAthlete ? (theirs.some((c) => str(c, "parent_id") === null) ? "comment" : "coach-reply") : "athlete-reply";
     const prefKind: PrefKind = variant === "comment" ? "comment" : "thread_reply";
+    // B2 (Mackey F2): an opening coach comment (6) degrades to a text-free body; a coach's reply (7b) is gated like 7a. A window that
+    // holds both is held to the stricter rule, so a reply never rides out under the lighter one.
+    const hasReply = theirs.some((c) => str(c, "parent_id") !== null);
+    const b2Variant: ThreadVariant = variant === "athlete-reply" ? "athlete-reply" : hasReply ? "coach-reply" : "comment";
 
     return {
-      facts: { prefKind, b2: b2Rule("thread", variant), consentAthleteId: athleteId, windowed: true },
-      async build(_cleared, cutoff) {
+      facts: { prefKind, b2: b2Rule("thread", b2Variant), consentAthleteId: athleteId, windowed: true },
+      async build(cleared, cutoff) {
         // The text is read only here, after B2: it is the athlete's health data on the athlete-reply path. Read up to the cutoff the
         // claim fixed, so a comment after it is the next window's.
         const kept = theirsOf(await inWindow(cutoff ?? row.cutoff ?? now()));
         const bodies = kept.map((c) => clean(str(c, "body"), COMMENT_MAX)).filter((t) => t !== "");
         if (bodies.length === 0) return skip("no-content");
+        // A coach's words reach Resend and a mailbox only while the athlete's consent is held (or the gate is off). Otherwise the
+        // text-free body: no text and no count. `cleared.clips` is that state for every rule; a gated email is only built when it is open.
+        const textFree = variant !== "athlete-reply" && !cleared.clips;
         const exerciseId = str(set, "exercise_id");
         const sessionId = str(set, "session_id");
         const session = sessionId ? await authRow("sessions", sessionId) : null;
@@ -453,7 +466,7 @@ export function createContentPort(deps: ContentPortDeps): ContentPort {
         }
         return {
           template: "coach-commented",
-          data: { coachName: await nameOf(str(kept[0], "author_id")), ...common, comments: bodies, kind: variant === "comment" ? "comment" : "reply" },
+          data: { coachName: await speakerName(kept), ...common, comments: textFree ? [] : bodies, kind: variant === "comment" ? "comment" : "reply", ...(textFree ? { textFree: true } : {}) },
           unsubscribe: variant === "comment" ? "comment" : "thread_reply",
         };
       },

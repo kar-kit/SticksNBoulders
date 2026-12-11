@@ -12,10 +12,13 @@ import type { OutboxKind } from "./outbox";
  *
  * Three rules, per email:
  *
- *   always   1a, 1b, 2, 4, 6, 7b: nothing health related. Consent is never read.
+ *   always   1a, 1b, 2, 4: nothing health related. Consent is never read.
  *   degrade  3: a session happened (ungated), but the clip line only while consent is held.
- *   gated    5 and 7a: the email itself is gated existence. Held or gate off: send.
- *            Withheld: send nothing. Unknown: send nothing and look again.
+ *            6: a coach commented (ungated), but the comment TEXT only while consent is held or the gate is off;
+ *            otherwise the text-free "your coach commented, open the app" body (Mackey F2: coach text can infer health).
+ *   gated    5, 7a and 7b: the email itself is gated existence or carries gated words. Held or gate off: send.
+ *            Withheld: send nothing. Unknown: send nothing and look again. (7b answers a thread that quotes the athlete's
+ *            own reply, which is withheld text once consent is withdrawn.)
  *
  * The four states a gated send can find (design B1):
  *   off       the consent gate is off, so nothing is withheld
@@ -36,7 +39,8 @@ declare const CLEARED: unique symbol;
 /**
  * Proof that B2 was asked. The only way to get one is `decide` returning a
  * send, so a build step that takes a `Cleared` cannot be called for a gated
- * row that was never checked. `clips` is whether the clip line may be drawn.
+ * row that was never checked. `clips` is whether gated content may be drawn:
+ * the clip line (3) or the comment text (6).
  */
 export interface Cleared {
   readonly [CLEARED]: true;
@@ -61,7 +65,8 @@ export function b2Rule(kind: OutboxKind, variant?: ThreadVariant): B2Rule {
     case "clips_ready":
       return "gated";
     case "thread":
-      return variant === "comment" || variant === "coach-reply" ? "always" : "gated";
+      // 6 (a coach's opening comment) degrades: text only while consent is open. 7a and 7b are gated.
+      return variant === "comment" ? "degrade" : "gated";
   }
 }
 

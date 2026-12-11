@@ -209,4 +209,34 @@ describe("coach commented: no app picture", () => {
     expect(text).toContain("Back squat");
     expect(text).toContain("Set 3, 180 kg x 1, 8 Dec 2026");
   });
+
+  describe("textFree (Mackey F2: email 6 degrades)", () => {
+    const free = (over: Partial<CoachCommentedData> = {}): CoachCommentedData => ({ ...base, comments: [SECRET, `${SECRET}-2`, `${SECRET}-3`], textFree: true, ...over });
+
+    it("carries no comment text and no count anywhere, even when comments are passed", () => {
+      const mail = render(free());
+      const pre = coachCommentedTemplate.preheader(free());
+      for (const where of [mail.html, mail.text, mail.subject, pre]) {
+        expect(where).not.toContain(SECRET);
+        expect(where).not.toMatch(/\b[0-9]+ new (comments|replies)/);
+        expect(where).not.toMatch(/and \d+ more/);
+      }
+      expect(mail.html).not.toMatch(BUBBLE);
+    });
+
+    it("says a coach commented, and asks them to open the app", () => {
+      const mail = render(free());
+      expect(mail.subject).toBe("Reese commented on your clip");
+      expect(visibleText(mail.html)).toContain("A new comment from Reese");
+      expect(visibleText(mail.html)).toContain("Open the app to read it.");
+      expect(mail.text).toContain("Open the app to read it.");
+      expect(render(free({ coachName: "" })).subject).toBe("Your coach commented on your clip");
+      expect(render(free({ kind: "reply" })).subject).toBe("Reese replied on your clip");
+    });
+
+    it("renders the same with no comments at all, and the default (not textFree) is unchanged", () => {
+      expect(render(free({ comments: [] })).subject).toBe(render(free()).subject);
+      expect(render({ ...base, textFree: false }).html).toBe(render(base).html);
+    });
+  });
 });

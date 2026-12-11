@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { decide, type Cleared, type B2Rule } from "../consent-policy";
+import { decide, type Cleared, type B2Rule, type ConsentState } from "../consent-policy";
 import { ownerProof } from "@/appwrite/documents/provenance";
 import { flushOnce, type BuiltForSend, type ContentPort, type Finish, type OutboxRow, type OutboxStore } from "../flusher";
 import { OUTBOX_KINDS } from "../outbox";
@@ -125,6 +125,15 @@ const ROWS = {
   comment: row({ id: "r-comment", kind: "thread", recipientId: "ath1", subjectId: "set-a", since: new Date("2026-12-13T17:45:00.000Z") }),
   athleteReply: row({ id: "r-reply", kind: "thread", recipientId: "coach1", subjectId: "set-a", since: new Date("2026-12-13T17:45:00.000Z") }),
 };
+
+/** Runs facts then build under a given consent state, as the engine does, and returns what the engine would send (or the skip). */
+async function builtUnder(port: ContentPort, r: OutboxRow, state: ConsentState, cutoff?: Date) {
+  const facts = await port.facts(r);
+  if ("skip" in facts) return facts;
+  const verdict = decide(facts.b2, state);
+  if (verdict.action !== "send") return { skip: verdict.action } as const;
+  return port.build(r, verdict.cleared, cutoff);
+}
 
 /** Runs facts then build, as the engine does, with the right B2 proof. */
 async function built(port: ContentPort, r: OutboxRow, cutoff?: Date): Promise<BuiltForSend> {
@@ -275,11 +284,11 @@ describe("the facts the engine decides on", () => {
     expect(await facts(ROWS.workout_completed)).toEqual({ prefKind: "workout_completed", b2: "degrade", consentAthleteId: "ath1" });
     expect(await facts(ROWS.weekly_summary)).toEqual({ prefKind: "weekly_summary", b2: "always", consentAthleteId: null });
     expect(await facts(ROWS.clips_ready)).toEqual({ prefKind: "clips_ready", b2: "gated", consentAthleteId: "ath1", windowed: true });
-    expect(await facts(ROWS.comment)).toEqual({ prefKind: "comment", b2: "always", consentAthleteId: "ath1", windowed: true });
+    expect(await facts(ROWS.comment)).toEqual({ prefKind: "comment", b2: "degrade", consentAthleteId: "ath1", windowed: true });
     expect(await facts(ROWS.athleteReply)).toEqual({ prefKind: "thread_reply", b2: "gated", consentAthleteId: "ath1", windowed: true });
   });
 
-  it("a coach reply to a thread is the always-sent thread_reply, and an athlete reply is gated", async () => {
+  it("a coach reply to a thread is the gated thread_reply (7b follows 7a), and an athlete reply is gated", async () => {
     const reader = world({
       tables: {
         set_comments: [
@@ -289,7 +298,7 @@ describe("the facts the engine decides on", () => {
       },
     });
     const facts = await portFor(reader).facts(ROWS.comment);
-    expect(facts).toEqual({ prefKind: "thread_reply", b2: "always", consentAthleteId: "ath1", windowed: true });
+    expect(facts).toEqual({ prefKind: "thread_reply", b2: "gated", consentAthleteId: "ath1", windowed: true });
     const email = await built(portFor(reader), ROWS.comment);
     expect(email.unsubscribe).toBe("thread_reply");
     expect(visibleText(email.html)).toContain("Yes, good depth");
@@ -486,6 +495,143 @@ describe("a stranger cannot put words in a thread email or displace the real one
     // A squatted profile is not a name: the squatter's row does not use the athlete's id.
     const squat = world({ tables: { profiles: [{ $id: "stranger", user_id: "ath1", display_name: "SQUATTER", $permissions: ownerProof("profiles", { user_id: "stranger" }) }] } });
     expect(visibleText((await built(portFor(squat), ROWS.access_redeemed)).html)).not.toContain("SQUATTER");
+  });
+});
+
+describe("B2 for a coach's words (Mackey F2): 6 degrades, 7b is gated", () => {
+  const SECRET = "KNEE-HEALTH-TEXT-SENTINEL";
+  const base = { set_id: "set-a", athlete_id: "ath1", author_id: "coach1", parent_id: null as string | null };
+  const opening = { $id: "cm1", ...base, body: SECRET, created_at: "2026-12-13T17:50:00.000Z" };
+  const athleteReply = { $id: "cm2", set_id: "set-a", athlete_id: "ath1", author_id: "ath1", body: "My knee is sore", parent_id: "cm1", created_at: "2026-12-13T17:55:00.000Z" };
+  const coachReply = { $id: "cm3", ...base, body: `${SECRET}-REPLY`, parent_id: "cm1", created_at: "2026-12-13T17:58:00.000Z" };
+  const text = (e: { html: string; text: string; subject: string }) => e.html + e.text + e.subject;
+  const STATES: ConsentState[] = ["off", "held", "withheld", "unknown"];
+
+  it.each([
+    ["off", true],
+    ["held", true],
+    ["withheld", false],
+    ["unknown", false],
+  ] as const)("6, consent %s: text is %s", async (state, hasText) => {
+    const reader = world({ tables: { set_comments: [opening] } });
+    const mail = await builtUnder(portFor(reader), ROWS.comment, state);
+    if ("skip" in mail) throw new Error("6 is never skipped for consent");
+    expect(text(mail).includes(SECRET)).toBe(hasText);
+    expect(mail.unsubscribe).toBe("comment");
+  });
+
+  it("the text-free body says only that a coach commented: no text, no count, nothing from the comment, an open-the-app link", async () => {
+    const many = [opening, { ...opening, $id: "cm4", body: "second SECOND-SENTINEL", created_at: "2026-12-13T17:51:00.000Z" }, { ...opening, $id: "cm5", body: "third THIRD-SENTINEL", created_at: "2026-12-13T17:52:00.000Z" }];
+    const mail = await builtUnder(portFor(world({ tables: { set_comments: many } })), ROWS.comment, "withheld");
+    if ("skip" in mail) throw new Error("not skipped");
+    const all = text(mail);
+    for (const gone of [SECRET, "SECOND-SENTINEL", "THIRD-SENTINEL", "3 new comments", "new comments"]) expect(all).not.toContain(gone);
+    expect(mail.subject).toBe("Casey commented on your clip");
+    expect(visibleText(mail.html)).toContain("A new comment from Casey");
+    expect(visibleText(mail.html)).toContain("Open the app to read it.");
+    expect(mail.html).toContain("/history/clips/set-a");
+  });
+
+  it("with the consent gate on and the answer unreadable, 6 still goes, text-free (it is never deferred or dropped)", async () => {
+    for (const state of ["withheld", "unknown"] as const) {
+      const mail = await builtUnder(portFor(world({ tables: { set_comments: [opening] } })), ROWS.comment, state);
+      expect("skip" in mail).toBe(false);
+    }
+  });
+
+  it.each([
+    ["off", "send"],
+    ["held", "send"],
+    ["withheld", "skip"],
+    ["unknown", "defer"],
+  ] as const)("7b, consent %s: %s", async (state, action) => {
+    const reader = world({ tables: { set_comments: [{ ...opening, body: "opening" }, athleteReply, coachReply].map((c) => c) } });
+    // Only the reply is in this window: it starts after the opening and the athlete's words.
+    const row = { ...ROWS.comment, since: new Date("2026-12-13T17:57:00.000Z") };
+    const mail = await builtUnder(portFor(reader), row, state);
+    if (action === "send") {
+      if ("skip" in mail) throw new Error("expected an email");
+      expect(text(mail)).toContain(`${SECRET}-REPLY`);
+      expect(mail.unsubscribe).toBe("thread_reply");
+    } else {
+      expect(mail).toEqual({ skip: action });
+    }
+  });
+
+  it("a window holding an opening comment and a reply is held to the stricter rule", async () => {
+    const reader = world({ tables: { set_comments: [opening, coachReply] } });
+    const facts = await portFor(reader).facts(ROWS.comment);
+    expect(facts).toMatchObject({ b2: "gated" });
+    expect(await builtUnder(portFor(reader), ROWS.comment, "withheld")).toEqual({ skip: "skip" });
+  });
+
+  it("a reply that arrives after the plan, with consent not open, never puts its text in a degraded email", async () => {
+    // Planned as a lone opening comment (degrade, so it sends text-free under `withheld`); the reply lands before the claim's cutoff.
+    const port = portFor(world({ tables: { set_comments: [opening, coachReply] } }));
+    const facts = await port.facts({ ...ROWS.comment, cutoff: new Date("2026-12-13T17:52:00.000Z") });
+    expect(facts).toMatchObject({ b2: "degrade" });
+    const cleared = decide("degrade", "withheld");
+    if (cleared.action !== "send") throw new Error("expected send");
+    const mail = await port.build({ ...ROWS.comment, cutoff: new Date("2026-12-13T17:52:00.000Z") }, cleared.cleared, new Date("2026-12-13T17:59:00.000Z"));
+    if ("skip" in mail) throw new Error("not skipped");
+    expect(text(mail)).not.toContain(SECRET);
+  });
+
+  it("the athlete's own words (7a) are unchanged: gated, text only when open", async () => {
+    const reader = world({ tables: { set_comments: [opening, athleteReply] } });
+    for (const state of STATES) {
+      const mail = await builtUnder(portFor(reader), ROWS.athleteReply, state);
+      if (state === "withheld") expect(mail).toEqual({ skip: "skip" });
+      else if (state === "unknown") expect(mail).toEqual({ skip: "defer" });
+      else expect("skip" in mail).toBe(false);
+    }
+  });
+});
+
+describe("whose name sits over the words (Mackey F8)", () => {
+  const c = (id: string, author: string, body: string, at: string): Row => ({ $id: id, set_id: "set-a", athlete_id: "ath1", author_id: author, body, parent_id: null, created_at: at });
+
+  it("credits a lone linked coach by name", async () => {
+    const reader = world({ tables: { set_comments: [c("cm1", "coach1", "From Casey", "2026-12-13T17:50:00.000Z")] } });
+    expect((await built(portFor(reader), ROWS.comment)).subject).toContain("Casey");
+  });
+
+  it("with two linked coaches in one window, credits neither: no name sits over the other's words", async () => {
+    const reader = world({
+      tables: {
+        profiles: [
+          { $id: "coach1", user_id: "coach1", display_name: "Casey Coach" },
+          { $id: "coach2", user_id: "coach2", display_name: "Robin Second" },
+          { $id: "ath1", user_id: "ath1", display_name: "Alex Athlete" },
+        ],
+        coach_athlete_links: [
+          { $id: "l1", coach_id: "coach1", athlete_id: "ath1", status: "active", linked_at: "2026-12-05T10:00:00.000Z" },
+          { $id: "l2", coach_id: "coach2", athlete_id: "ath1", status: "active", linked_at: "2026-12-06T10:00:00.000Z" },
+        ],
+        set_comments: [c("cm1", "coach1", "Words by the first", "2026-12-13T17:50:00.000Z"), c("cm2", "coach2", "Words by the second", "2026-12-13T17:51:00.000Z")],
+      },
+    });
+    const mail = await built(portFor(reader), ROWS.comment);
+    expect(visibleText(mail.html)).toContain("Words by the first");
+    expect(visibleText(mail.html)).toContain("Words by the second");
+    expect(mail.html + mail.text + mail.subject).not.toMatch(/Casey Coach|Robin|Casey/);
+    expect(mail.subject).toContain("your coach");
+  });
+
+  it("a stranger and a revoked coach never reach the page, so cannot sit under the linked coach's name (the Tweek fix, confirmed)", async () => {
+    const reader = world({
+      tables: {
+        set_comments: [c("cm1", "coach1", "Real coach words", "2026-12-13T17:50:00.000Z"), c("cm9", "stranger", "STRANGER-WORDS", "2026-12-13T17:51:00.000Z"), c("cm8", "coach_gone", "REVOKED-WORDS", "2026-12-13T17:52:00.000Z")],
+        coach_athlete_links: [
+          { $id: "l1", coach_id: "coach1", athlete_id: "ath1", status: "active", linked_at: "2026-12-05T10:00:00.000Z" },
+          { $id: "l3", coach_id: "coach_gone", athlete_id: "ath1", status: "revoked" },
+        ],
+      },
+    });
+    const mail = await built(portFor(reader), ROWS.comment);
+    expect(mail.html + mail.text).not.toMatch(/STRANGER-WORDS|REVOKED-WORDS/);
+    expect(visibleText(mail.html)).toContain("Real coach words");
+    expect(mail.subject).toContain("Casey");
   });
 });
 

@@ -30,6 +30,12 @@ export interface CoachCommentedData {
   comments: readonly string[];
   /** "comment" for an opening comment, "reply" when it answers a thread. */
   kind: "comment" | "reply";
+  /**
+   * The text-free body (Mackey F2, email 6 degrades like email 3): no comment text and no count, because the count derives from
+   * `comments` and would still say how much the coach wrote. Sent while the athlete's health consent is not held and the gate is on.
+   * `comments` is ignored when this is true.
+   */
+  textFree?: boolean;
 }
 
 /** How many bubbles show, and how long each may be, before "and N more in the app". */
@@ -37,11 +43,13 @@ export const COMMENTS_SHOWN = 3;
 export const COMMENT_MAX = 280;
 
 function countOf(d: CoachCommentedData): number {
+  if (d.textFree === true) return 1;
   const n = (d.comments ?? []).filter((t) => typeof t === "string" && t.trim() !== "").length;
   return Math.max(1, n);
 }
 
 function noun(d: CoachCommentedData): string {
+  if (d.textFree === true) return d.kind === "reply" ? "A new reply" : "A new comment";
   const n = countOf(d);
   if (d.kind === "reply") return n === 1 ? "1 new reply" : `${n} new replies`;
   return n === 1 ? "1 new comment" : `${n} new comments`;
@@ -135,8 +143,10 @@ export const coachCommentedTemplate = defineBlockEmail<CoachCommentedData>({
       headline(`${noun(d)} from ${name || "your coach"}`),
       paragraph(`${name || "Your coach"} ${d.kind === "reply" ? "replied on" : "commented on"} your clip.`),
       clipCard({ title: d.exercise, meta: `${d.setLabel}, ${ukDate(d.sessionDate)}`, href }),
-      ...commentBubbles({ author: name || "Your coach", texts: d.comments ?? [], maxShown: COMMENTS_SHOWN, maxLength: COMMENT_MAX }),
-      button({ label: "Open the thread", href }),
+      ...(d.textFree === true
+        ? [paragraph("Open the app to read it.")]
+        : commentBubbles({ author: name || "Your coach", texts: d.comments ?? [], maxShown: COMMENTS_SHOWN, maxLength: COMMENT_MAX })),
+      button({ label: d.textFree === true ? "Open the app" : "Open the thread", href }),
       paragraph("To reply, open the app.", "muted"),
     ];
   },

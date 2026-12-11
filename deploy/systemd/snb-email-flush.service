@@ -13,13 +13,16 @@
 # drops to the service user, so the service user cannot read it). It holds,
 # by name only here, never a value:
 #   EMAIL_NOTIFICATIONS_LIVE        on, or leave the line out
-#   EMAIL_NOTIFICATIONS_ALLOWLIST   comma-separated user ids; empty means everyone eligible
+#   EMAIL_NOTIFICATIONS_ALLOWLIST   comma-separated user ids, or * for everyone eligible. REQUIRED when live: empty or unset no
+#                                   longer means everyone, the job refuses to start (a lost line must not widen the audience)
+#   EMAIL_ACK_GATE_OFF              yes, ONLY if HEALTH_CONSENT_GATE=off is true of the live Functions too. Live with the gate
+#                                   off refuses to start without it
 #   RESEND_API_KEY                  the send key
 #   EMAIL_UNSUBSCRIBE_KEYS          kid:secret[,kid:secret], each secret 32+ characters
 #   HEALTH_CONSENT_GATE             on or off, the SAME as the live Functions (production: on)
 #   HEALTH_CONSENT_VERSION          the wording the Functions judge consent against
 # Live and any of the first-listed three missing, or HEALTH_CONSENT_GATE not
-# declared, and the job refuses to start and names the variable.
+# declared, or the allowlist not an explicit choice, and the job refuses to start and names the variable.
 [Unit]
 Description=SNB email flusher (a dry run until it is switched on in /etc/snb/email.env)
 Wants=network-online.target
