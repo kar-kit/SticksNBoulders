@@ -13,13 +13,15 @@
 import { serverAppwriteConfig } from "../appwrite/env";
 import { createServerClient } from "../appwrite/server-client";
 import { dedupeSdkWarnings } from "../appwrite/dedupe-sdk-warning";
+import { adminContentReader, adminContentTables } from "../appwrite/documents/email-content-admin";
 import { adminOutboxStore, adminOutboxTables } from "../appwrite/documents/email-outbox-admin";
 import { adminEmailPrefsTables, isMissingPrefsTable, readEmailPrefs } from "../appwrite/documents/email-prefs-admin";
 import { consentHeld, restPort } from "../appwrite/documents/health-gate-fn";
 import { restTables } from "../appwrite/documents/rest-tables";
+import { createContentPort } from "../lib/email/content/port";
 import { defaultEmailPrefs } from "../lib/email/prefs";
 import { createResendMailer } from "../lib/marketing/email/send";
-import { notWiredContent, runEmailFlush, type RealPorts } from "./email-flush-core";
+import { runEmailFlush, type RealPorts } from "./email-flush-core";
 
 dedupeSdkWarnings();
 
@@ -44,7 +46,8 @@ const real = async (): Promise<RealPorts> => {
       }
     },
     held: (athleteId) => consentHeld(port, athleteId),
-    content: notWiredContent,
+    // Read-only: names, a program, a session, a comment, and the address from Users.get at send time.
+    content: createContentPort({ reader: adminContentReader(adminContentTables(client), config.databaseId), now }),
     makeMailer: (apiKey) => createResendMailer({ apiKey }),
   };
 };

@@ -70,7 +70,7 @@ export function adminOutboxStore(ctx: Ctx): OutboxStore {
       const deps = writeDeps(ctx);
       switch (outcome.to) {
         case "sent":
-          await updateEmailOutboxRow(deps, row.id, { status: "sent", sentAt: outcome.at, providerId: outcome.providerId });
+          await updateEmailOutboxRow(deps, row.id, { status: "sent", sentAt: outcome.at, providerId: outcome.providerId, ...(outcome.cutoff ? { cutoff: outcome.cutoff } : {}) });
           return;
         case "skipped":
           await updateEmailOutboxRow(deps, row.id, { status: "skipped", skipReason: outcome.reason, claimedAt: null });

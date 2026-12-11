@@ -110,7 +110,7 @@ export function outboxRowOf(raw: Record<string, unknown>): OutboxRow | null {
 }
 
 export type Finish =
-  | { to: "sent"; at: Date; providerId: string | null }
+  | { to: "sent"; at: Date; providerId: string | null; cutoff?: Date }
   | { to: "skipped"; reason: SkipReason }
   | { to: "failed"; attempts: number }
   | { to: "retry"; attempts: number; dueAt: Date };
@@ -140,7 +140,14 @@ export interface Facts {
   consentAthleteId: string | null;
 }
 export type Skip = { skip: SkipReason };
-export type BuiltForSend = BuiltEmail & { unsubscribe: PrefTarget | null };
+export type BuiltForSend = BuiltEmail & {
+  unsubscribe: PrefTarget | null;
+  /**
+   * A thread email's upper window bound: the instant up to which it quotes. Recorded on the
+   * row at send so the next row for the thread starts just after it (design D1).
+   */
+  cutoff?: Date;
+};
 
 export interface ContentPort {
   /** What is needed to decide whether to send, WITHOUT resolving an address or reading comment text. */
@@ -363,7 +370,7 @@ async function send(row: OutboxRow, built: BuiltForSend, deps: FlushDeps, now: D
   }
   if (!result.ok) return result.error;
   try {
-    await deps.store.finish(row, { to: "sent", at: now, providerId: result.id });
+    await deps.store.finish(row, { to: "sent", at: now, providerId: result.id, ...(built.cutoff ? { cutoff: built.cutoff } : {}) });
   } catch {
     // The send happened. A row left `sending` is recovered after ten minutes with the same key, which the provider answers with the first send.
     return null;

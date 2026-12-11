@@ -36,6 +36,12 @@ describe("snb-email-flush.service", () => {
     expect(directives(service)).toContain("Type=oneshot");
   });
 
+  it("says in its own words that exactly one instance may run, and why", () => {
+    expect(service).toMatch(/EXACTLY ONE FLUSHER INSTANCE MAY RUN/);
+    expect(service).toMatch(/conditional update/);
+    expect(service).toMatch(/flock/);
+  });
+
   it("runs as the service user, without new privileges", () => {
     expect(directives(service)).toContain("User=websprint-server");
     expect(directives(service)).toContain("NoNewPrivileges=true");
@@ -51,6 +57,14 @@ describe("snb-email-flush.timer", () => {
   it("runs a minute after each run ends, and starts after boot", () => {
     expect(directives(timer)).toContain("OnUnitInactiveSec=1min");
     expect(directives(timer)).toContain("OnBootSec=2min");
+  });
+
+  it("cannot overlap: one trigger only, counted from the end of the last run", () => {
+    const lines = directives(timer);
+    expect(lines.filter((l) => /^On[A-Za-z]+Sec=|^OnCalendar=/.test(l)).sort()).toEqual(["OnBootSec=2min", "OnUnitInactiveSec=1min"]);
+    expect(lines.some((l) => l.startsWith("OnActiveSec="))).toBe(false);
+    expect(timer).toMatch(/NO OVERLAP/);
+    expect(timer).toMatch(/Exactly one flusher instance/);
   });
 
   it("is not a calendar timer: the weekly summary has its own unit later", () => {

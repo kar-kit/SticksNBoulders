@@ -46,15 +46,6 @@ export interface RunOptions {
   now?: () => Date;
 }
 
-export const notWiredContent: ContentPort = {
-  async facts() {
-    throw new Error("the content builders are not wired yet (they arrive with the producer PRs)");
-  },
-  async build() {
-    throw new Error("the content builders are not wired yet");
-  },
-};
-
 const API_KEY = "RESEND_API_KEY";
 const isKeyShaped = (value: string | undefined) => !!value && value.trim() !== "" && !/\s/.test(value);
 

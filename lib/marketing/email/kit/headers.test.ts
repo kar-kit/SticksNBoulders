@@ -1,5 +1,5 @@
 import { EMAIL_TEMPLATES } from "../registry";
-import { PREF_KINDS, isPrefKind } from "@/lib/email/prefs";
+import { PREF_KINDS, isPrefKind, isPrefTarget } from "@/lib/email/prefs";
 import { UNSUBSCRIBE_TARGET, carriesUnsubscribe, listUnsubscribeHeaders } from "./headers";
 
 const URL_OK = "https://www.sticksnboulders.co.uk/unsubscribe?t=abc.def";
@@ -31,15 +31,19 @@ describe("which templates carry the one-click link", () => {
   it("names only templates that exist, and only real switches", () => {
     for (const [id, target] of Object.entries(UNSUBSCRIBE_TARGET)) {
       expect(ids, id).toContain(id);
-      expect(isPrefKind(target), `${id} -> ${target}`).toBe(true);
+      expect(isPrefTarget(target), `${id} -> ${target}`).toBe(true);
     }
   });
 
   it("covers every notification template, and every switch has a template", () => {
-    // Not notifications: the thank-you (sent once, no switch), the two early-access emails and the kit gallery.
-    const exempt = new Set(["athlete-welcome", "auto-reply", "notification", "kit-gallery"]);
+    // Not notifications: the two early-access emails and the kit gallery. The thank-you is not exempt (below).
+    const exempt = new Set(["auto-reply", "notification", "kit-gallery"]);
     for (const id of ids.filter((id) => !exempt.has(id))) expect(carriesUnsubscribe(id), id).toBe(true);
     for (const id of exempt) expect(carriesUnsubscribe(id), id).toBe(false);
-    expect(new Set(Object.values(UNSUBSCRIBE_TARGET))).toEqual(new Set(PREF_KINDS));
+    // The thank-you has no switch of its own, so it stops everything ("all"); every other target is a real switch.
+    expect(UNSUBSCRIBE_TARGET["athlete-welcome"]).toBe("all");
+    const switches = Object.entries(UNSUBSCRIBE_TARGET).filter(([id]) => id !== "athlete-welcome").map(([, target]) => target);
+    expect(new Set(switches)).toEqual(new Set(PREF_KINDS));
+    expect(switches.every(isPrefKind)).toBe(true);
   });
 });

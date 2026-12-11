@@ -124,8 +124,9 @@ email, and nothing sends until `EMAIL_NOTIFICATIONS_LIVE` is turned on.
 **The thank-you disclosure.** `athlete-welcome` carries one paragraph saying which
 emails come (program changes and comments if linked to a coach, the Sunday
 summary, clip-thread replies) and how to switch them off. It names no kind that
-goes only to a coach. It has no one-click header: it is sent once and has no
-switch.
+goes only to a coach. It has no switch of its own, but it carries the one-click
+header like every other email, with target `all` (the master switch), so the
+privacy page's "Every email has an unsubscribe link" is true of it too.
 
 ## The flusher (PR 3)
 
@@ -188,8 +189,27 @@ outdated.
 
 **What goes on the wire.** From `Sticks N Boulders <messages@sticksnboulders.co.uk>`,
 Reply-To `CONTACT_EMAIL` (never a coach's or an athlete's address), the one-click
-headers for every kind but the thank-you, no tracking. The address is resolved at
+headers on every email (the thank-you included, its target is `all`), no tracking. The address is resolved at
 send time by the content port, validated, never stored and never logged.
+
+**One flusher instance (runbook).** Exactly one flusher may run at a time. The
+claim (`pending` to `sending`) is a read, then an update: Appwrite has no
+conditional update, so two flushers racing could both claim a row and send it
+twice. The provider's idempotency key (`<row id>-<attempts>`) is the second
+defence, never the first. The rules:
+
+- Run it only from `snb-email-flush.service`. The unit is `Type=oneshot` (systemd
+  will not start it while it runs) and its `ExecStart` takes `flock -n` on
+  `/home/websprint-server/.snb-email-flush.lock`, so a hand-run
+  `systemctl start` and the timer cannot overlap. Exit 75 is "another run holds
+  the lock" and is not a failure.
+- The timer counts from the **end** of the last run (`OnUnitInactiveSec`) and has
+  no calendar or `OnActiveSec` trigger. Do not add one.
+- Never run `npm run email:flush` by hand, on forge or anywhere else, while the
+  timer is enabled: a second host or checkout takes a different lock. To try it,
+  use `-- --demo` (no network, no Appwrite) or stop the timer first.
+- A run killed by the 5 minute `TimeoutStartSec` drops the lock with the process;
+  a row it left `sending` is released after ten minutes with its attempts kept.
 
 **Logging.** One summary line per run, counts only: no address, no subject, no
 body, no row or user id.
@@ -217,9 +237,75 @@ network. It shows every outcome: sent, opted out, withheld, `held: null`
 deferred, not allowed, late, and a row planned for next year left alone.
 
 `npm run email:flush` with no switch set is the real read-only dry run against
-Appwrite (through the admin wrapper, on forge). Until the content builders land it
-reports `errors=N` for every due row, because the real content port throws and the
-row is left pending: that is deliberate, nothing is sent or burned.
+Appwrite (through the admin wrapper, on forge). It builds every due email from the
+live rows to prove it renders, then stops short of sending.
+
+## The content port (PR 4)
+
+`lib/email/content/port.ts` is the real `ContentPort`. For one outbox row it
+reads the live rows through `ContentReader` (`lib/email/content/reader.ts`, reads
+only; the admin adapter is `appwrite/documents/email-content-admin.ts`, which
+wraps `listRows`, `getRow` and `Users.get`), then calls the kit template through
+`findTemplate` with `{assetDir: https://www.sticksnboulders.co.uk/email, appUrl:
+https://www.sticksnboulders.co.uk}`. Nothing about the email is stored: a row
+carries ids and instants, so a name changed or a comment deleted after the
+enqueue is what the email says, or the email is not sent.
+
+Two calls per row. `facts(row)` gives the engine its decision inputs (which
+switch, which B2 rule, whose consent) without resolving an address and without
+reading comment text. `build(row, cleared)` runs only after B2 cleared it, and
+resolves the address last (`Users.get`, never stored, never logged).
+
+**Row conventions the producers must write** [Unverified: assumed from the design
+and not yet matched against the producer PRs; the weekly generator branch
+`email-route-producers-weekly` did not exist when this was written]:
+
+| Kind | `recipient_id` | `subject_id` | `ref_id` | Window |
+| :-- | :-- | :-- | :-- | :-- |
+| `access_redeemed` (1a) | the coach | the code row | the athlete | |
+| `welcome` (1b) | the athlete | the athlete | the coach, or null for a code that links nobody | |
+| `program_updated` (2) | the athlete | the program | the week, or null for a whole block | `since` set **only** on a publish (its presence is what says "published", not "edited") |
+| `workout_completed` (3) | the coach | the session | | |
+| `clips_ready` (5) | the coach | the session | | |
+| `weekly_summary` (4) | the athlete | the London Monday, `YYYY-MM-DD` | | |
+| `thread` (6, 7a, 7b) | the other party | the set | | `since` to `cutoff`, both inclusive; the producer starts the next row at the previous `cutoff` plus 1 ms |
+
+**What each kind reads and says.**
+
+| Kind | Reads | Skips |
+| :-- | :-- | :-- |
+| 1a | profile names, the active link (its `linked_at`) | `unlinked` (link revoked), `empty` (no athlete on the row) |
+| 1b | profile names, the link | none: the thank-you still goes when the link is gone, and then names no coach |
+| 2 | the program, the week, its days (count, dates, weekday names) | `empty` (not published, wrong athlete), `unlinked` |
+| 3 | the session, the athlete's sets (up to 5000), exercise names, earlier sessions (first-session test), clips only when B2 cleared them | `empty` (unfinished, no sets), `unlinked` |
+| 4 | the athlete's sessions and sets, run through `weeklySummaryInput`; "planned" and "next" are null | `empty` (no finished session that week, bad subject) |
+| 5 | the session's sets that have a clip, up to five listed | `empty` (no clip), `unlinked` |
+| 6, 7a, 7b | the set's comments inside the window, the other party's only; text trimmed to one line and 280 characters | `no-content` (deleted, or only blank), `empty` (every comment in the window is the recipient's own), `unlinked` |
+
+Any email without an address is `no-address` (the engine also re-validates). A
+transient read failure throws, so the engine leaves the row pending; it does not
+burn an attempt.
+
+A thread email's variant decides its switch and its B2 rule: a coach's opening
+comment is `comment`/always, a coach's reply `thread_reply`/always, an athlete's
+reply `thread_reply`/gated. The comment text is read in `build`, after B2.
+
+The upper bound of a thread window is the row's `cutoff`, else the send time.
+The port hands it back and the engine writes it on the row as it is marked sent,
+so the producer can start the next window just after it.
+
+Safety of text: names, program names and exercise names are flattened to one line
+and capped at 60 to 80 characters; comment text at 280. The kit escapes every
+field when it renders (tested with hostile names and comments).
+
+**Known gaps (not built):**
+
+- The clips quiet period (design D2: push `due_at` forward while the athlete is
+  still uploading) is not in the port: the `ContentPort` contract has no "try
+  again later" outcome. A producer that wants it sets `due_at` itself.
+- "Planned sessions" and "next session" on the weekly email have no defined source
+  (the template says so), so both are null and the email shows neither line.
+- A program with several blocks numbers a week by its `position` inside its block.
 
 ## Going live (Joey's steps, in order)
 
@@ -262,10 +348,7 @@ altogether, `systemctl disable --now snb-email-flush.timer`.
 - **Producers.** Nothing writes `email_outbox` rows: the notify Function's new
   events, `POST /api/signup`, `POST /api/program` via `after()`, the weekly
   summary job (design C3, D1 to D5). One small PR each.
-- **The real content port.** Reading a row's recipient, address (admin `Users.get`),
-  link status, comments and sets and rendering the kit template. It must supply
-  `Facts` (`prefKind`, `b2`, whose consent) and `build`. The B2 rule per email is
-  `b2Rule(kind, variant)`.
+- **Matching the producers to the content port's row conventions** (table above).
 - **The weekly timer.** `OnCalendar=Sun *-*-* 18:00:00 Europe/London`, with the
   producer (design D4). Test the DST edges, 2027-03-28 and 2027-10-31.
 - **Removing the v34 tolerance** from `NOT_YET_APPLIED_TABLES`, after
@@ -287,11 +370,11 @@ and what is left open:
   the athlete-reply consent rule, "checked again at the moment of sending" and
   "we cannot take an email back". The flusher implements exactly that.
 - **The unsubscribe link and settings.** Covered: "Every email has an unsubscribe
-  link", Me then Email, switches re-checked at send time. **Mismatch to settle:**
-  the thank-you carries the footer's "Manage email notifications" link and the
-  disclosure line but **no one-click unsubscribe header** (it has no switch).
-  Either change the page to "every notification email", or give the thank-you a
-  one-click link that switches everything off (`target: "all"`). Mackey's call.
+  link", Me then Email, switches re-checked at send time. **Settled in PR 4:** the
+  thank-you carries the footer's "Manage email notifications" link, the
+  disclosure line and a one-click unsubscribe header whose target is `all`
+  (`UNSUBSCRIBE_TARGET["athlete-welcome"]`), so the sentence is true without
+  changing the page.
 - **The weekly summary.** Covered: on by default, Sunday evening, none for a week
   with no finished session.
 - **The 90-day outbox prune.** Covered by the page's retention line; this PR ships

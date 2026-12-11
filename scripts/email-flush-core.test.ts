@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { runEmailFlush, notWiredContent, type RealPorts } from "./email-flush-core";
+import { runEmailFlush, type RealPorts } from "./email-flush-core";
 import { runDemo, demoScenarios } from "./email-flush-demo";
 import { defaultEmailPrefs } from "../lib/email/prefs";
 import type { OutboxStore } from "../lib/email/flusher";
@@ -102,12 +102,12 @@ describe("--demo", () => {
     }
     expect(report).toMatchObject({ sent: 6, deferred: 1, ignored: 1 });
     expect(sent).toHaveLength(6);
-    // Every address is undeliverable, every email came from the real templates, and the thank-you has no one-click header.
+    // Every address is undeliverable, every email came from the real templates, and every one carries the one-click headers, the thank-you included.
     for (const email of sent) {
       expect(email.to).toMatch(/@example\.invalid$/);
       expect(email.html.length).toBeGreaterThan(1000);
     }
-    expect(sent.filter((e) => !e.headers).length).toBe(1);
+    expect(sent.filter((e) => !e.headers?.["List-Unsubscribe"] || !e.headers?.["List-Unsubscribe-Post"])).toHaveLength(0);
     expect(text).toContain("Nothing is sent");
   });
 
@@ -197,11 +197,17 @@ describe("a real run with the switch on refuses to start unless everything is de
   });
 });
 
-describe("the content port that is not wired yet", () => {
-  it("throws, so a row is left pending rather than sent or burned", async () => {
-    await expect(notWiredContent.facts({} as never)).rejects.toThrow("not wired");
+describe("a content port that throws", () => {
+  it("leaves the row pending rather than sent or burned", async () => {
     const p = ports([due()]);
-    p.real.content = notWiredContent;
+    p.real.content = {
+      async facts() {
+        throw new Error("boom");
+      },
+      async build() {
+        throw new Error("boom");
+      },
+    };
     const { logs } = await run([], { EMAIL_NOTIFICATIONS_LIVE: "on", EMAIL_UNSUBSCRIBE_KEYS: `1:${"u".repeat(40)}`, RESEND_API_KEY: "r".repeat(30), HEALTH_CONSENT_GATE: "on" }, p);
     expect(p.calls).not.toContain("claim");
     expect(p.calls).not.toContain("finish");
