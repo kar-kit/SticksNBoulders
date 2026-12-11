@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { escapeHtml } from "../escape";
 import { estimateOneRepMax } from "@/lib/strength/e1rm";
-import { HOSTILE, MANAGE_CLAIM, PROMOTIONAL, TEST_CTX, urlsIn, visibleText, withoutLogo } from "../kit/testing";
+import { HOSTILE, MANAGE_CLAIM, PROMOTIONAL, TEST_CTX, urlsIn, visibleText, withoutBrandPictures } from "../kit/testing";
 import { formatChange, formatKgTotal, formatLoad, formatTonnes, weekRange, weeklySummaryTemplate, type WeeklySummaryData } from "./weekly-summary";
 
 const t = weeklySummaryTemplate;
@@ -313,7 +313,7 @@ describe("weekly summary: no app picture", () => {
   it("has no screenshot and no example caption, and no promotional phrasing", () => {
     for (const s of t.samples) {
       const full = t.render(s.data, TEST_CTX);
-      expect(withoutLogo(full.html), s.id).not.toMatch(/<img\b/i);
+      expect(withoutBrandPictures(full.html), s.id).not.toMatch(/<img\b/i);
       expect(full.html, s.id).not.toContain("/email/app/");
       expect(visibleText(full.html), s.id).not.toContain("Example from the app");
       expect(visibleText(full.html), s.id).not.toMatch(PROMOTIONAL);

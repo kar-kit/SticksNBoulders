@@ -1,5 +1,5 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
-import { TEST_CTX, HOSTILE, MANAGE_CLAIM, urlsIn, visibleText, withoutLogo } from "../kit/testing";
+import { TEST_CTX, HOSTILE, MANAGE_CLAIM, urlsIn, visibleText, withoutBrandPictures } from "../kit/testing";
 import { programUpdatedTemplate as template, type ProgramUpdatedData } from "./program-updated";
 
 const SAMPLE = (id: string) => template.samples.find((s) => s.id === id)!.data as ProgramUpdatedData;
@@ -151,7 +151,7 @@ describe("program-updated: what it says", () => {
 });
 
 describe("program-updated: one button, no tokens, no tracking", () => {
-  const buttons = (html: string) => [...new Set(urlsIn(withoutLogo(html)))].filter((u) => u.startsWith(TEST_CTX.appUrl) && !u.startsWith(TEST_CTX.assetDir) && !u.endsWith("/me"));
+  const buttons = (html: string) => [...new Set(urlsIn(withoutBrandPictures(html)))].filter((u) => u.startsWith(TEST_CTX.appUrl) && !u.startsWith(TEST_CTX.assetDir) && !u.endsWith("/me"));
 
   it("sends Open today when the first day is today, and See your week otherwise", () => {
     const today = render(SAMPLE("week-published"));
@@ -166,7 +166,7 @@ describe("program-updated: one button, no tokens, no tracking", () => {
 
   it("builds every address from the app origin, with no query, fragment or per-person part", () => {
     for (const s of template.samples) {
-      for (const url of urlsIn(withoutLogo(render(s.data as ProgramUpdatedData).html))) {
+      for (const url of urlsIn(withoutBrandPictures(render(s.data as ProgramUpdatedData).html))) {
         if (!url.startsWith(TEST_CTX.appUrl) || url.startsWith(TEST_CTX.assetDir)) continue;
         expect(url, url).toMatch(/^https:\/\/www\.sticksnboulders\.co\.uk\/(today|today\/program|me)$/);
       }
@@ -176,7 +176,7 @@ describe("program-updated: one button, no tokens, no tracking", () => {
   it("loads nothing but the fonts: no app picture, no example caption", () => {
     for (const s of template.samples) {
       const full = render(s.data as ProgramUpdatedData);
-      expect(withoutLogo(full.html), s.id).not.toMatch(/<img\b/i);
+      expect(withoutBrandPictures(full.html), s.id).not.toMatch(/<img\b/i);
       expect(full.html, s.id).not.toContain("/email/app/");
       expect(visibleText(full.html), s.id).not.toContain("Example from the app");
     }

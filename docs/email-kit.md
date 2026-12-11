@@ -185,6 +185,11 @@ workout-completed, clips-ready, coach-commented, athlete-replied), drawn by
 (Chromium and ImageMagick, the same pipeline as the early-access hero) into
 `public/email/motion/<name>.gif`, `<name>-still.png` and `manifest.json`.
 
+All eight templates wire their band as the first block (`motion({ name: "<template id>" })`).
+Two overlap in meaning with a picture further down and are worth a second look: `clips-ready`
+(the band's play button, then a poster-backed clip card) and `coach-athlete-joined` (a roster
+animation, then the real roster screenshot).
+
 The rules every band keeps, and the tests hold:
 
 - **Generic, shapes only.** No text, no recipient data, no figure. Nothing in a band can

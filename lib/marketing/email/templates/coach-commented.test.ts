@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HOSTILE, MANAGE_CLAIM, TEST_CTX, urlsIn, visibleText, withoutLogo } from "../kit/testing";
+import { HOSTILE, MANAGE_CLAIM, TEST_CTX, urlsIn, visibleText, withoutBrandPictures } from "../kit/testing";
 import { coachCommentedTemplate, type CoachCommentedData } from "./coach-commented";
 
 const base = coachCommentedTemplate.samples[0].data as CoachCommentedData;
@@ -160,7 +160,7 @@ describe("coach-commented", () => {
   it("carries no tracking: no pixel, no script, only fonts and the site's own addresses", () => {
     const mail = render(base);
     expect(mail.html).not.toMatch(/<script|width="1"|height="1"|\btrack/i);
-    expect(withoutLogo(mail.html).match(/<img\b[^>]*>/gi) ?? []).toHaveLength(0); // no app picture: Joey's review, 2026-12-11
+    expect(withoutBrandPictures(mail.html).match(/<img\b[^>]*>/gi) ?? []).toHaveLength(0); // no app picture: Joey's review, 2026-12-11
     for (const url of urlsIn(mail.html)) expect(url.startsWith(TEST_CTX.assetDir) || url.startsWith(TEST_CTX.appUrl), url).toBe(true);
   });
 
@@ -198,7 +198,7 @@ describe("coach commented: no app picture", () => {
   it("has no app picture and no example caption, in any sample", () => {
     for (const s of coachCommentedTemplate.samples) {
       const mail = render(s.data as CoachCommentedData);
-      expect(withoutLogo(mail.html), s.id).not.toMatch(/<img\b/i);
+      expect(withoutBrandPictures(mail.html), s.id).not.toMatch(/<img\b/i);
       expect(mail.html, s.id).not.toContain("/email/app/app-");
       expect(visibleText(mail.html), s.id).not.toContain(CAPTION);
     }

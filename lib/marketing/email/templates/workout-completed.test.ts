@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HOSTILE, TEST_CTX, urlsIn, visibleText, withoutLogo } from "../kit/testing";
+import { HOSTILE, TEST_CTX, urlsIn, visibleText, withoutBrandPictures } from "../kit/testing";
 import { workoutCompletedTemplate, type WorkoutCompletedData } from "./workout-completed";
 
 const sample = (id: string) => workoutCompletedTemplate.samples.find((s) => s.id === id)!.data as WorkoutCompletedData;
@@ -139,7 +139,7 @@ describe("workout completed: no app picture", () => {
   it("has no screenshot and no example caption in any sample, record list or not", () => {
     for (const s of workoutCompletedTemplate.samples) {
       const { html } = render(s.data as WorkoutCompletedData);
-      expect(withoutLogo(html), s.id).not.toMatch(/<img\b/i);
+      expect(withoutBrandPictures(html), s.id).not.toMatch(/<img\b/i);
       expect(html, s.id).not.toContain("/email/app/");
       expect(visibleText(html), s.id).not.toContain("Example from the app");
     }

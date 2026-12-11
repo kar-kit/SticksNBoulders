@@ -1,4 +1,4 @@
-import { button, clipCard, defineBlockEmail, firstName, headline, paragraph, summaryCard, ukDate } from "../kit";
+import { button, clipCard, defineBlockEmail, firstName, headline, motion, paragraph, summaryCard, ukDate } from "../kit";
 import { coachClipPath, COACH_REVIEW_PATH } from "@/lib/push/links";
 
 /**
@@ -123,6 +123,7 @@ export const clipsReadyTemplate = defineBlockEmail<ClipsReadyData>({
     const single = total === 1 && ID.test(d.athleteId) && ID.test(first.setId);
     const href = `${ctx.appUrl}${single ? coachClipPath(d.athleteId, first.setId) : COACH_REVIEW_PATH}`;
     return [
+      motion({ name: "clips-ready" }),
       headline(total === 1 ? `${who} sent a clip from their session` : `${who} sent ${total} clips from their session`),
       paragraph(`Session finished ${ukDate(d.finishedAt)}.`, "muted"),
       // The poster card for the first clip: it opens that clip for one, the review queue for several (then the

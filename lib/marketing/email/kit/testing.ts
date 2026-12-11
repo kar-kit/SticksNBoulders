@@ -44,6 +44,15 @@ export function withoutLogo(html: string): string {
   return html.replace(/<a href="[^"]*"[^>]*><img src="[^"]*\/brand\/snb-mark\.png"[^>]*><\/a>/, "");
 }
 
+/**
+ * The page without the layout's header logo and without the animated header band (`motion`): the two
+ * brand pictures that are not "a picture a template adds". Template tests that say a template loads no
+ * app picture, or at most one, use this.
+ */
+export function withoutBrandPictures(html: string): string {
+  return withoutLogo(html).replace(/<img src="[^"]*\/email\/motion\/[^"]*"[^>]*>/g, "");
+}
+
 /** Every src, href, background attribute and url() in a page. */
 export function urlsIn(html: string): string[] {
   return [...html.matchAll(/(?:src|href|background)="([^"]*)"|url\(([^)]*)\)/g)].map((m) => m[1] ?? m[2]);

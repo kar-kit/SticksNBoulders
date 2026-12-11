@@ -201,3 +201,37 @@ describe("the animated header bands", () => {
     }
   });
 });
+
+describe("the eight templates wire their own band", () => {
+  const WIRED = ["athlete-welcome", "coach-athlete-joined", "program-updated", "weekly-summary", "workout-completed", "clips-ready", "coach-commented", "athlete-replied"];
+
+  it.each(WIRED)("%s: every sample carries its own band, once, as the only animation, under the logo and above the headline", (id) => {
+    const t = EMAIL_TEMPLATES.find((x) => x.id === id)!;
+    expect(t, id).toBeDefined();
+    for (const s of t.samples) {
+      const html = t.render(s.data, TEST_CTX).html;
+      expect(html.match(/\.gif/gi) ?? [], `${id} / ${s.id}: one animation, counting every picture`).toHaveLength(1);
+      expect(html).toContain(`src="${TEST_CTX.assetDir}/${MOTION_DIR}/${id}.gif"`);
+      const logoAt = html.indexOf(`/${BRAND_DIR}/${BRAND_MARK.file}`);
+      const bandAt = html.indexOf(`/${MOTION_DIR}/${id}.gif`);
+      expect(logoAt).toBeGreaterThan(-1);
+      expect(bandAt).toBeGreaterThan(logoAt);
+      expect(bandAt).toBeLessThan(html.indexOf("<h1"));
+      // Nothing but the logo's table sits between the two: the band is the first block.
+      expect(html.slice(logoAt, bandAt)).not.toMatch(/<h1|<p\b/);
+    }
+  });
+
+  it.each(WIRED)("%s: with animations off no GIF is sent, and the words and plain text do not change", (id) => {
+    const t = EMAIL_TEMPLATES.find((x) => x.id === id)!;
+    for (const s of t.samples) {
+      const on = t.render(s.data, TEST_CTX);
+      const off = t.render(s.data, NO_ANIMATION);
+      expect(off.html, `${id} / ${s.id}`).not.toMatch(/\.gif/i);
+      expect(off.html).toContain(`/${MOTION_DIR}/${id}-still.png`);
+      expect(off.text).toBe(on.text);
+      expect(visibleText(off.html)).toBe(visibleText(on.html));
+    }
+  });
+});
+
