@@ -1,4 +1,4 @@
-import { hashLabel } from "./appwrite-outbox";
+import { hashLabel } from "./hash-label";
 import type { EmailOutbox, Log, OutboxRowInput } from "./ports";
 
 /**

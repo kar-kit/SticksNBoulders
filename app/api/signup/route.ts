@@ -17,7 +17,7 @@ import { createRateLimiter } from "@/lib/auth/rate-limit";
 import { looksLikeEmail, normaliseEmail } from "@/lib/auth/method-hint";
 import { MINIMUM_PASSWORD_LENGTH } from "@/lib/auth/errors";
 import { afterResponse } from "@/lib/email/producers/after";
-import { adminEmailOutbox } from "@/lib/email/producers/appwrite-outbox";
+import { adminEmailOutbox } from "@/appwrite/documents/email-outbox-producer-admin";
 import { emailProducersOn } from "@/lib/email/producers/flag";
 import { enqueueSignupEmails } from "@/lib/email/producers/signup-events";
 import { callerKey } from "./caller-key";

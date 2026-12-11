@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { outboxRowId } from "./appwrite-outbox";
+import { outboxRowId } from "@/lib/email/outbox-id";
 import { memoryOutbox } from "./memory-outbox";
 import { enqueueSignupEmails, signupEmailRows, type SignupCreatedEvent } from "./signup-events";
 
@@ -60,7 +60,7 @@ describe("enqueueSignupEmails", () => {
     expect(outbox.rows.size).toBe(2);
     const subject = signupEmailRows(base)[0].subjectId;
     expect([...outbox.rows.keys()].sort()).toEqual(
-      [outboxRowId("welcome", subject, "u_new", 1), outboxRowId("access_redeemed", subject, "u_coach", 1)].sort(),
+      [outboxRowId({ kind: "welcome", subjectId: subject, recipientId: "u_new", seq: 1 }), outboxRowId({ kind: "access_redeemed", subjectId: subject, recipientId: "u_coach", seq: 1 })].sort(),
     );
     expect([...outbox.rows.values()].every((r) => r.status === "pending")).toBe(true);
   });

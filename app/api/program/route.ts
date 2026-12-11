@@ -4,7 +4,7 @@ import { serverAppwriteConfig } from "@/appwrite/env";
 import { createServerClient } from "@/appwrite/server-client";
 import { adminProgramTables, runProgramOp } from "@/appwrite/documents/program-admin";
 import { afterResponse } from "@/lib/email/producers/after";
-import { adminEmailOutbox } from "@/lib/email/producers/appwrite-outbox";
+import { adminEmailOutbox } from "@/appwrite/documents/email-outbox-producer-admin";
 import { emailProducersOn } from "@/lib/email/producers/flag";
 import { classifyProgramOp, enqueueProgramUpdate, readProgramFacts } from "@/lib/email/producers/program-events";
 import { readProgramOp } from "@/lib/programming/program";

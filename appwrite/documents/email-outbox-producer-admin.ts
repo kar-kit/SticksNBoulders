@@ -1,27 +1,18 @@
-import { createHash } from "node:crypto";
 import { Query, TablesDB, type Client } from "node-appwrite";
-import type { EmailOutbox, OutboxKind, OutboxRowInput, OutboxRowStored, OutboxStatus } from "./ports";
+import { EMAIL_OUTBOX_TABLE } from "@/lib/email/outbox";
+import { outboxRowId } from "@/lib/email/outbox-id";
+import type { EmailOutbox, OutboxRowInput, OutboxRowStored, OutboxStatus } from "@/lib/email/producers/ports";
 
 /**
  * The outbox over Appwrite, written against the row shape in design D0
  * (schema v34, `email_outbox`). Server only: every call carries the API key,
  * and the table has no session permissions.
  *
- * The id is `eo_` plus 30 hex of sha256(kind|subject|recipient|seq), 33
- * characters, the same trick as `ea_` and `h_`. A create with an existing id is
- * a 409, read here as "already enqueued".
+ * The row id is `outboxRowId` from lib/email/outbox-id.ts (the foundation's own
+ * derivation, so a row this writes and a row the flusher or another producer
+ * computes for the same batch are the same row). A create with an existing id
+ * is a 409, read here as "already enqueued".
  */
-
-export const OUTBOX_TABLE = "email_outbox";
-
-export function outboxRowId(kind: OutboxKind, subjectId: string, recipientId: string, seq: number): string {
-  return `eo_${createHash("sha256").update(`${kind}|${subjectId}|${recipientId}|${seq}`).digest("hex").slice(0, 30)}`;
-}
-
-/** A stable 32-hex label for a value that must not be stored as typed (an access code). */
-export function hashLabel(namespace: string, value: string): string {
-  return createHash("sha256").update(`${namespace}|${value}`).digest("hex").slice(0, 32);
-}
 
 const isConflict = (error: unknown): boolean => (error as { code?: number } | null)?.code === 409;
 
@@ -42,8 +33,8 @@ export function adminEmailOutbox(client: Client, databaseId: string): EmailOutbo
       try {
         await db.createRow({
           databaseId,
-          tableId: OUTBOX_TABLE,
-          rowId: outboxRowId(row.kind, row.subjectId, row.recipientId, row.seq),
+          tableId: EMAIL_OUTBOX_TABLE,
+          rowId: outboxRowId(row),
           data,
           permissions: [],
         });
@@ -56,7 +47,7 @@ export function adminEmailOutbox(client: Client, databaseId: string): EmailOutbo
     async newest(kind, subjectId, recipientId) {
       const { rows } = await db.listRows({
         databaseId,
-        tableId: OUTBOX_TABLE,
+        tableId: EMAIL_OUTBOX_TABLE,
         queries: [
           Query.equal("kind", kind),
           Query.equal("subject_id", subjectId),
@@ -81,7 +72,7 @@ export function adminEmailOutbox(client: Client, databaseId: string): EmailOutbo
     async reschedule(id, patch) {
       const data: Record<string, unknown> = { due_at: patch.dueAt.toISOString() };
       if (patch.refId !== undefined) data.ref_id = patch.refId;
-      await db.updateRow({ databaseId, tableId: OUTBOX_TABLE, rowId: id, data });
+      await db.updateRow({ databaseId, tableId: EMAIL_OUTBOX_TABLE, rowId: id, data });
     },
   };
 }

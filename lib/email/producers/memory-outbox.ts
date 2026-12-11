@@ -1,4 +1,4 @@
-import { outboxRowId } from "./appwrite-outbox";
+import { outboxRowId } from "@/lib/email/outbox-id";
 import type { EmailOutbox, OutboxKind, OutboxRowInput, OutboxRowStored } from "./ports";
 
 /**
@@ -19,7 +19,7 @@ export function memoryOutbox(): MemoryOutbox {
     failWith: null,
     async create(row: OutboxRowInput) {
       if (outbox.failWith) throw outbox.failWith;
-      const id = outboxRowId(row.kind, row.subjectId, row.recipientId, row.seq);
+      const id = outboxRowId(row);
       if (rows.has(id)) return "exists";
       rows.set(id, { ...row, refId: row.refId ?? null, id, status: "pending" });
       return "created";

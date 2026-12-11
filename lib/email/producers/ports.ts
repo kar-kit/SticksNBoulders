@@ -10,14 +10,9 @@
  * that knows the table's column names.
  */
 
-export type OutboxKind =
-  | "access_redeemed"
-  | "welcome"
-  | "program_updated"
-  | "workout_completed"
-  | "weekly_summary"
-  | "clips_ready"
-  | "thread";
+import type { OutboxKind, OutboxStatus } from "@/lib/email/outbox";
+
+export type { OutboxKind, OutboxStatus };
 
 /** One planned email, as a producer states it. */
 export interface OutboxRowInput {
@@ -33,8 +28,6 @@ export interface OutboxRowInput {
   /** Not before. */
   dueAt: Date;
 }
-
-export type OutboxStatus = "pending" | "sending" | "sent" | "skipped" | "failed";
 
 export interface OutboxRowStored extends OutboxRowInput {
   id: string;
