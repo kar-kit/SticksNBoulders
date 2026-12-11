@@ -37,9 +37,10 @@ describe("coach: athlete joined", () => {
     for (const u of urls) expect(u).not.toMatch(/[?&]/);
   });
 
-  it("does not carry the athlete's address, and has no image", () => {
+  it("does not carry the athlete's address, and loads at most the one app picture", () => {
     expect(visibleText(mail.html)).not.toMatch(/@/);
-    expect(mail.html).not.toMatch(/<img\b/i);
+    expect(mail.html.match(/<img\b/gi) ?? []).toHaveLength(1);
+    expect(template.render(DATA, { ...TEST_CTX, appImages: false }).html).not.toMatch(/<img\b/i);
     expect(mail.text).not.toMatch(/@/);
   });
 
@@ -85,5 +86,32 @@ describe("coach: athlete joined", () => {
   it("never puts anything but the first name in the subject, and no name in the inbox line", () => {
     expect(mail.subject).toBe("Sam has joined using your code");
     expect(template.preheader(DATA)).not.toContain("Sam");
+  });
+});
+
+describe("coach: athlete joined: the app picture", () => {
+  const mail = render(DATA);
+  const caption = "Example from the app, with invented data.";
+
+  it("shows the coach Roster with the manifest's alt text, captioned as an example, linked to the roster", () => {
+    const html = mail.html;
+    expect(html).toContain(`src="${TEST_CTX.assetDir}/app/app-coach-roster.png"`);
+    expect(html).toContain('alt="The coach&#39;s Roster: who needs attention first, then every athlete&#39;s sessions, sets, bodyweight and block week."');
+    expect(visibleText(html)).toContain(caption);
+    expect(urlsIn(html).filter((u) => u === `${TEST_CTX.appUrl}/coach/roster`).length).toBeGreaterThanOrEqual(2);
+    for (const u of urlsIn(html).filter((x) => x.includes("/email/app/"))) expect(u).not.toMatch(/[?#]/);
+  });
+
+  it("is whole without the picture: same words, same plain text, no picture", () => {
+    const bare = template.render(DATA, { ...TEST_CTX, appImages: false });
+    expect(bare.html).not.toContain("/email/app/");
+    expect(bare.text).toBe(mail.text);
+    expect(flat(visibleText(bare.html))).toBe(flat(visibleText(mail.html).replace(caption, "")));
+    expect(mail.text).not.toContain("Roster:");
+  });
+
+  it("does not let the picture's invented athletes into the subject or the plain text", () => {
+    expect(mail.text).not.toMatch(/Aiden|Leah|Marcus|Priya|Sofia|Tomas/);
+    expect(mail.subject).toBe("Sam has joined using your code");
   });
 });
