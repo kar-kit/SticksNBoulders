@@ -87,8 +87,8 @@ export function demoScenarios(): Scenario[] {
 
 class MemoryStore implements OutboxStore {
   constructor(readonly rows: Array<Record<string, unknown>>) {}
-  async listDue() {
-    return this.rows.filter((r) => r.status === "pending");
+  async listDue(_now?: Date, _limit?: number, kinds?: readonly string[]) {
+    return this.rows.filter((r) => r.status === "pending" && (!kinds || kinds.includes(String(r.kind))));
   }
   async listStaleSending() {
     return [];
@@ -110,6 +110,9 @@ class MemoryStore implements OutboxStore {
   }
   async countSentSince() {
     return 0;
+  }
+  async countAllSentSince() {
+    return this.rows.filter((r) => r.status === "sent").length;
   }
   async listExpired() {
     return [];

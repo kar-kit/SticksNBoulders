@@ -22,7 +22,7 @@ import { deleteEmailOutboxRow, updateEmailOutboxRow, type WriteDeps } from "./wr
  */
 
 export interface OutboxTables {
-  listRows(params: { databaseId: string; tableId: string; queries: string[] }): Promise<{ rows: Array<Record<string, unknown>> }>;
+  listRows(params: { databaseId: string; tableId: string; queries: string[] }): Promise<{ rows: Array<Record<string, unknown>>; total?: number }>;
   getRow(params: { databaseId: string; tableId: string; rowId: string }): Promise<Record<string, unknown>>;
   writer: RowWriter;
 }
@@ -30,7 +30,7 @@ export interface OutboxTables {
 export function adminOutboxTables(client: Client): OutboxTables {
   const db = new TablesDB(client);
   return {
-    listRows: (params) => db.listRows(params) as unknown as Promise<{ rows: Array<Record<string, unknown>> }>,
+    listRows: (params) => db.listRows(params) as unknown as Promise<{ rows: Array<Record<string, unknown>>; total?: number }>,
     getRow: (params) => db.getRow(params) as unknown as Promise<Record<string, unknown>>,
     writer: {
       createRow: (params) => db.createRow(params),
@@ -49,8 +49,14 @@ const list = async (ctx: Ctx, queries: string[]) =>
 
 export function adminOutboxStore(ctx: Ctx): OutboxStore {
   return {
-    listDue: (now, limit) =>
-      list(ctx, [Query.equal("status", "pending"), Query.lessThanEqual("due_at", now.toISOString()), Query.orderAsc("due_at"), Query.limit(limit)]),
+    listDue: (now, limit, kinds) =>
+      list(ctx, [
+        Query.equal("status", "pending"),
+        ...(kinds && kinds.length > 0 ? [Query.equal("kind", [...kinds])] : []),
+        Query.lessThanEqual("due_at", now.toISOString()),
+        Query.orderAsc("due_at"),
+        Query.limit(limit),
+      ]),
 
     listStaleSending: (claimedBefore, limit) =>
       list(ctx, [Query.equal("status", "sending"), Query.lessThanEqual("claimed_at", claimedBefore.toISOString()), Query.limit(limit)]),
@@ -98,6 +104,18 @@ export function adminOutboxStore(ctx: Ctx): OutboxStore {
     async countSentSince(recipientId, since) {
       const rows = await list(ctx, [Query.equal("recipient_id", recipientId), Query.equal("status", "sent"), Query.greaterThanEqual("sent_at", since.toISOString()), Query.limit(100)]);
       return rows.length;
+    },
+
+    async countAllSentSince(since) {
+      // `total` counts every match, not the page; the page is one row. A store that cannot say how many is an error, never zero:
+      // the budget must not read "nothing sent today" when it does not know.
+      const result = await ctx.tables.listRows({
+        databaseId: ctx.databaseId,
+        tableId: EMAIL_OUTBOX_TABLE,
+        queries: [Query.equal("status", "sent"), Query.greaterThanEqual("sent_at", since.toISOString()), Query.limit(1)],
+      });
+      if (typeof result.total !== "number") throw new Error("email outbox: no total in the count");
+      return result.total;
     },
 
     listExpired: async (before, limit) => {

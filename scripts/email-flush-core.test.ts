@@ -28,6 +28,10 @@ function recordingStore(rows: Array<Record<string, unknown>>) {
     release: note("release"),
     finish: note("finish"),
     countSentSince: async () => 0,
+    countAllSentSince: async () => {
+      calls.push("countAllSentSince");
+      return 0;
+    },
     listExpired: async () => {
       calls.push("listExpired");
       return [];
@@ -120,7 +124,7 @@ describe("a real run with the switch off (the default)", () => {
   it("is a dry run: it reads, and claims, sends, writes and prunes nothing, and builds no mailer", async () => {
     const { code, logs, p } = await run([], {});
     expect(code).toBe(0);
-    expect(p.calls).toEqual(["listDue"]);
+    expect(p.calls).toEqual(["listDue", "listDue"]);
     expect(p.mailers).toEqual([]);
     expect(logs.join("\n")).toContain("dry run (nothing is sent or written)");
     expect(logs.join("\n")).toContain("wouldSend=1");
@@ -129,7 +133,7 @@ describe("a real run with the switch off (the default)", () => {
 
   it.each(["true", "ON", "1", "yes", " on", ""])("treats %j as off", async (value) => {
     const { p } = await run([], { EMAIL_NOTIFICATIONS_LIVE: value, RESEND_API_KEY: "k".repeat(20) });
-    expect(p.calls).toEqual(["listDue"]);
+    expect(p.calls).toEqual(["listDue", "listDue"]);
     expect(p.mailers).toEqual([]);
   });
 
@@ -148,7 +152,7 @@ describe("a real run with the switch off (the default)", () => {
 describe("a real run with the switch on refuses to start unless everything is declared", () => {
   const LIVE = { EMAIL_NOTIFICATIONS_LIVE: "on" };
   const KEYS = { EMAIL_UNSUBSCRIBE_KEYS: `1:${"u".repeat(40)}` };
-  const FULL = { ...LIVE, ...KEYS, RESEND_API_KEY: "r".repeat(30), HEALTH_CONSENT_GATE: "on", EMAIL_NOTIFICATIONS_ALLOWLIST: "athlete_sam" };
+  const FULL = { ...LIVE, ...KEYS, RESEND_API_KEY: "r".repeat(30), HEALTH_CONSENT_GATE: "on", EMAIL_NOTIFICATIONS_ALLOWLIST: "athlete_sam", EMAIL_DAILY_BUDGET: "100" };
 
   it("names the missing variable and touches nothing", async () => {
     const cases: Array<[Record<string, string>, string]> = [
@@ -197,7 +201,7 @@ describe("a real run with the switch on refuses to start unless everything is de
     for (const env of [{}, { EMAIL_NOTIFICATIONS_ALLOWLIST: "" }, { EMAIL_NOTIFICATIONS_ALLOWLIST: "*" }] as Array<Record<string, string>>) {
       const { code, logs, p } = await run([], env);
       expect(code).toBe(0);
-      expect(p.calls).toEqual(["listDue"]);
+      expect(p.calls).toEqual(["listDue", "listDue"]);
       expect(logs.join("\n")).toContain("everyone eligible");
     }
   });
@@ -222,6 +226,36 @@ describe("a real run with the switch on refuses to start unless everything is de
   it("does not ask for the acknowledgement when the gate is on, or in a dry run with the gate off", async () => {
     expect((await run([], FULL)).code).toBe(0);
     expect((await run([], { HEALTH_CONSENT_GATE: "off" })).code).toBe(0);
+  });
+
+  // The send budget: the provider's daily quota is shared with every other email the team sends, so live must say how many it may use.
+  it.each([[undefined], [""], ["0"], ["-5"], ["1.5"], ["100/day"], ["unlimited"], ["1e3"], [" "]])("refuses to start live with EMAIL_DAILY_BUDGET %j, naming it, and touches nothing", async (value) => {
+    const env: Record<string, string> = { ...FULL };
+    if (value === undefined) delete env.EMAIL_DAILY_BUDGET;
+    else env.EMAIL_DAILY_BUDGET = value;
+    const { code, logs, p } = await run([], env);
+    expect(code).toBe(2);
+    expect(logs.join("\n")).toContain("EMAIL_DAILY_BUDGET");
+    expect(p.calls).toEqual([]);
+    expect(p.mailers).toEqual([]);
+  });
+
+  it("starts live with a whole-number budget, reads today's count once, and reports the budget in the summary", async () => {
+    const { code, logs, p } = await run([], { ...FULL, EMAIL_DAILY_BUDGET: " 250 " });
+    expect(code).toBe(0);
+    expect(p.calls.filter((c) => c === "countAllSentSince")).toHaveLength(1);
+    expect(logs.join("\n")).toContain("daily budget=250 pace=5/s");
+    expect(logs.join("\n")).toContain("budget=1/250");
+  });
+
+  it("a dry run needs no budget, and applies one when it is given", async () => {
+    const none = await run([], {});
+    expect(none.code).toBe(0);
+    expect(none.p.calls).not.toContain("countAllSentSince");
+    expect(none.logs.join("\n")).toContain("daily budget=none");
+    const some = await run([], { EMAIL_DAILY_BUDGET: "7" });
+    expect(some.p.calls).toContain("countAllSentSince");
+    expect(some.logs.join("\n")).toContain("budget=1/7");
   });
 
   it("refuses a malformed key list without echoing it", async () => {
@@ -256,7 +290,7 @@ describe("a real run with the switch on refuses to start unless everything is de
   });
 });
 
-const LIVE_ENV = { EMAIL_NOTIFICATIONS_LIVE: "on", EMAIL_NOTIFICATIONS_ALLOWLIST: "*", EMAIL_UNSUBSCRIBE_KEYS: `1:${"u".repeat(40)}`, RESEND_API_KEY: "r".repeat(30), HEALTH_CONSENT_GATE: "on" };
+const LIVE_ENV = { EMAIL_NOTIFICATIONS_LIVE: "on", EMAIL_NOTIFICATIONS_ALLOWLIST: "*", EMAIL_DAILY_BUDGET: "100", EMAIL_UNSUBSCRIBE_KEYS: `1:${"u".repeat(40)}`, RESEND_API_KEY: "r".repeat(30), HEALTH_CONSENT_GATE: "on" };
 
 describe("a content port that throws", () => {
   it("is never sent or burned: the row goes back five minutes with its attempts untouched, and the run exits 1", async () => {
