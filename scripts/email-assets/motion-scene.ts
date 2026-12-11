@@ -16,6 +16,7 @@
  *
  * Pure: no I/O. The build script owns the browser.
  */
+import { PLATE_STEPS, loadedSide } from "./barbell";
 import { TOKENS } from "./hero-scene";
 
 /** CSS pixels. The email displays the band at exactly this width, inside the card's 36px padding. */
@@ -113,33 +114,55 @@ function plate(x: number, w: number, h: number, base: string, light: string): st
   ].join("");
 }
 
-/** athlete-welcome: plates slide onto both ends of a barbell. */
+/** Colours of the plates, inside to outside: the same order as PLATE_STEPS in barbell.ts. */
+const PLATE_COLOURS = [
+  { base: C.accentLine, light: C.copperLight },
+  { base: C.steel, light: C.steelLight },
+  { base: C.accentFill, light: C.copperLight },
+  { base: C.steelDark, light: C.steelLight },
+];
+
+/** Where the sleeve's shoulder is on each side: the inside plate sits against it. */
+const SHOULDER_INSET = 178;
+
+/**
+ * athlete-welcome: plates slide onto both ends of a barbell, biggest first. The largest sits on the
+ * inside, against the sleeve's shoulder, and each next one is smaller and goes on outside it, then
+ * the collars lock on the outside of the stack (barbell.ts has the rule; the scene test holds it).
+ * The data-plate and data-side attributes are only there so that test can read the order back.
+ */
 function barbell(p: number): string {
   const cy = BAND_HEIGHT / 2;
   const W = BAND_WIDTH;
-  // Inner to outer: big copper, mid steel, small copper. Positions are for the left side; the right mirrors.
-  const plates = [
-    { x: 96, w: 22, h: 152, base: C.accentLine, light: C.copperLight },
-    { x: 120, w: 17, h: 120, base: C.steel, light: C.steelLight },
-    { x: 139, w: 13, h: 88, base: C.accentFill, light: C.copperLight },
-  ];
   const parts: string[] = [];
+  const sleeveStart = 62;
   // Bar and sleeves.
   parts.push(rect(12, cy - 4, W - 24, 8, C.steelDark, 4));
   parts.push(rect(12, cy - 4, W - 24, 3, C.steelLight, 1.5, ' opacity="0.7"'));
-  parts.push(rect(80, cy - 7, 96, 14, C.steel, 3));
-  parts.push(rect(W - 176, cy - 7, 96, 14, C.steel, 3));
+  parts.push(rect(sleeveStart, cy - 7, SHOULDER_INSET - sleeveStart + 6, 14, C.steel, 3));
+  parts.push(rect(W - SHOULDER_INSET - 6, cy - 7, SHOULDER_INSET - sleeveStart + 6, 14, C.steel, 3));
   parts.push(rect(W / 2 - 44, cy - 6, 88, 12, C.steelLight, 3, ' opacity="0.8"'));
-  plates.forEach((pl, k) => {
-    const t = easeOut(seg(p, 0.04 + k * 0.2, 0.34 + k * 0.2));
-    const slide = (1 - t) * 180;
-    const left = group(plate(pl.x, pl.w, pl.h, pl.base, pl.light), `translate(${n(-slide)} 0)`, clamp(t * 3));
-    const right = group(plate(W - pl.x - pl.w, pl.w, pl.h, pl.base, pl.light), `translate(${n(slide)} 0)`, clamp(t * 3));
-    parts.push(left, right);
+  const sides = [
+    { dir: -1 as const, name: "left", shoulder: SHOULDER_INSET },
+    { dir: 1 as const, name: "right", shoulder: W - SHOULDER_INSET },
+  ].map((s) => ({ ...s, load: loadedSide({ shoulder: s.shoulder, dir: s.dir, cy, plateWidth: 26, maxHeight: 150, gap: 2.5, collarWidth: 8 }) }));
+  // Plate 0, the largest and innermost, goes on first; each later plate is smaller and goes on outside it.
+  PLATE_STEPS.forEach((_, k) => {
+    const t = easeOut(seg(p, 0.04 + k * 0.17, 0.3 + k * 0.17));
+    const slide = (1 - t) * 190;
+    for (const side of sides) {
+      const r = side.load.plates[k];
+      const colour = PLATE_COLOURS[k];
+      const inner = plate(r.x, r.width, r.height, colour.base, colour.light);
+      parts.push(`<g data-plate="${k}" data-side="${side.name}" transform="translate(${n(side.dir * slide)} 0)"${t < 0.999 ? ` opacity="${clamp(t * 3).toFixed(2)}"` : ""}>${inner}</g>`);
+    }
   });
-  // Collars lock on at the end.
+  // The collars lock on last, outside the outermost plate.
   const lock = easeBack(seg(p, 0.86, 0.98));
-  for (const x of [156, W - 156 - 8]) parts.push(rect(x, cy - 12 * lock, 8, 24 * lock, C.pr, 3));
+  for (const side of sides) {
+    const c = side.load.collar;
+    parts.push(rect(c.x, cy - (c.height / 2) * lock, c.width, c.height * lock, C.pr, 3, ` data-collar="${side.name}"`));
+  }
   return parts.join("");
 }
 

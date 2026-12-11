@@ -202,6 +202,11 @@ The rules every band keeps, and the tests hold:
 - **528 by 176 CSS pixels** (the card's content width), drawn at 2x so it stays sharp on a phone,
   under the 400 KB animation budget (`ANIMATION_BUDGET_BYTES`; each is far smaller, see the manifest).
   Alt text comes from the manifest.
+- **A barbell is loaded the right way round.** Largest plate inside, against the sleeve shoulder, stepping
+  down going out, collar outermost, mirrored; and loaded biggest first. `scripts/email-assets/barbell.ts`
+  draws every barbell (the athlete-welcome band, the clip poster in `capture-app.mts`, the dashboard's
+  `admin/email-fixtures/poster.jpg` via `build-fixture-poster.mts`), and `barbell.test.ts` holds the order in
+  every frame.
 - **Dark-mode safe.** The band has its own dark ground and a 1px border in the scheme's border
   colour, so it sits on the light and the dark card alike.
 - **One animation an email.** The kit allows one large picture, and a band is the animation.
