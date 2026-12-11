@@ -94,6 +94,24 @@ describe("app pictures in every template", () => {
   });
 });
 
+describe("which emails carry an app picture", () => {
+  // Joey's review, 2026-12-11: the example screenshot stays in the coach's "athlete joined" email only.
+  const EXAMPLE_CAPTION = /Example from the app/i;
+  const ONLY = "coach-athlete-joined";
+
+  it.each(cases)("$name: renders an appScreenshot or the example caption only in coach-athlete-joined", ({ t, s }) => {
+    const mail = t.render(s.data, TEST_CTX);
+    if (t.id === ONLY) {
+      expect(appImgTags(mail.html), "the one email that keeps its picture").toHaveLength(1);
+      expect(visibleText(mail.html)).toMatch(EXAMPLE_CAPTION);
+    } else {
+      expect(appImgTags(mail.html), "no app picture").toHaveLength(0);
+      expect(visibleText(mail.html)).not.toMatch(EXAMPLE_CAPTION);
+      expect(mail.text).not.toMatch(EXAMPLE_CAPTION);
+    }
+  });
+});
+
 describe("the picture catalog", () => {
   const manifest = JSON.parse(readFileSync(path.join(APP_DIR, "manifest.json"), "utf8")) as {
     assets: Array<{ name: string; file: string; density: number; kind: string; displayWidth: number; width: number; height: number; alt: string; showsFigures: boolean }>;

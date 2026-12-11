@@ -392,6 +392,23 @@ export function commentBubble(options: { author: string; text: string; when?: st
   );
 }
 
+/**
+ * A batch of comments as bubbles, oldest first: the latest `maxShown` (3 by default), each clipped to
+ * `maxLength` (280), then "and N more in the app" for the older ones. Blank entries are dropped.
+ * Returns no blocks at all for an empty batch, never an empty bubble or "and 0 more".
+ * Body only, like `commentBubble`: never feed it into a subject or preheader.
+ */
+export function commentBubbles(options: { author: string; texts: readonly string[]; maxShown?: number; maxLength?: number }): Block[] {
+  const texts = options.texts.filter((t) => typeof t === "string" && t.trim() !== "");
+  const maxShown = Math.max(1, options.maxShown ?? 3);
+  const shown = texts.slice(-maxShown);
+  const older = texts.length - shown.length;
+  return [
+    ...shown.map((text) => commentBubble({ author: options.author, text, maxLength: options.maxLength ?? 280 })),
+    ...(older > 0 ? [paragraph(`and ${older} more in the app`, "muted")] : []),
+  ];
+}
+
 // --- Charts ----------------------------------------------------------------
 
 export interface WeekDay {

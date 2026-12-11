@@ -15,6 +15,7 @@ export {
   clip,
   clipCard,
   commentBubble,
+  commentBubbles,
   divider,
   headline,
   image,
