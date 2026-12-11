@@ -399,3 +399,60 @@ describe("refusalOf", () => {
     expect(refusalOf(error)).toBeNull();
   });
 });
+
+describe("performSignup: the notification hook", () => {
+  const seen = () => {
+    const events: Array<Parameters<NonNullable<SignupDeps["onCreated"]>>[0]> = [];
+    return { events, onCreated: (event: (typeof events)[number]) => void events.push(event) };
+  };
+
+  it("is told the new user, the coach, the code and how the link ended", async () => {
+    const { events, onCreated } = seen();
+    const { deps } = world({ onCreated }, COACH);
+    expect(await performSignup(deps, INPUT)).toEqual({ status: "created", linked: true });
+    expect(events).toEqual([{ userId: "user_1", coachId: COACH, code: CODE, linkStatus: "linked" }]);
+  });
+
+  it("reports linked-not-visible as its own status, which the boolean result hides", async () => {
+    const { events, onCreated } = seen();
+    const { deps } = world({ onCreated, link: async () => ({ status: "linked-not-visible" }) }, COACH);
+    expect(await performSignup(deps, INPUT)).toEqual({ status: "created", linked: true, linkStatus: "linked-not-visible" });
+    expect(events[0].linkStatus).toBe("linked-not-visible");
+  });
+
+  it("reports a null status when the link threw, and when the code names no coach", async () => {
+    const thrown = seen();
+    const a = world({ onCreated: thrown.onCreated, link: async () => { throw new Error("down"); } }, COACH);
+    expect(await performSignup(a.deps, INPUT)).toEqual({ status: "created", linked: false });
+    expect(thrown.events[0]).toMatchObject({ coachId: COACH, linkStatus: null });
+
+    const none = seen();
+    const b = world({ onCreated: none.onCreated });
+    await performSignup(b.deps, INPUT);
+    expect(none.events[0]).toMatchObject({ coachId: null, linkStatus: null });
+  });
+
+  it("an unrecognised link status is passed through, and the result is still linked: false", async () => {
+    const { events, onCreated } = seen();
+    const { deps } = world({ onCreated, link: async () => ({ status: "other-coach" }) }, COACH);
+    expect(await performSignup(deps, INPUT)).toEqual({ status: "created", linked: false });
+    expect(events[0].linkStatus).toBe("other-coach");
+  });
+
+  it.each([
+    ["throws", () => { throw new Error("outbox down"); }],
+    ["rejects", async () => { throw new Error("outbox down"); }],
+  ])("a hook that %s never fails the signup, and is logged", async (_label, onCreated) => {
+    const { w, deps } = world({ onCreated }, COACH);
+    expect(await performSignup(deps, INPUT)).toEqual({ status: "created", linked: true });
+    expect(w.codes.get(CODE)?.claimedBy).toBe("user_1");
+    expect(w.logs.some((line) => line.includes("notification hook failed"))).toBe(true);
+  });
+
+  it("is not called for a refused signup", async () => {
+    const { events, onCreated } = seen();
+    const { deps } = world({ onCreated });
+    await performSignup(deps, { ...INPUT, code: "EA-NOSUCHCD" });
+    expect(events).toEqual([]);
+  });
+});

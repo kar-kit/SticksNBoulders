@@ -1,0 +1,35 @@
+# Queues the Sunday "Your week" emails (docs/email-notifications.md, "Weekly
+# summary"): one outbox row per athlete who finished a session that week. It
+# never sends anything; the email flusher does that, and only when it is live.
+# Install on forge, where the app checkout and the admin-key wrapper live. NOT
+# installed by the repo: copy it to /etc/systemd/system by hand, and only when
+# Joey says go.
+#
+# A dry run by default: it prints counts and writes nothing. It queues rows only
+# when /etc/snb/email-weekly.env sets SNB_EMAIL_WEEKLY_ENABLE=yes (the
+# EnvironmentFile line below; the file is optional and absent means dry run).
+# A run more than 12 hours after Sunday 18:00 London queues nothing (a Persistent
+# catch-up after downtime), so a Monday email never says "Sunday".
+[Unit]
+Description=SNB weekly summary generator (dry run unless SNB_EMAIL_WEEKLY_ENABLE=yes)
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+User=websprint-server
+# The production checkout, as snb-clip-proxies.service uses.
+WorkingDirectory=/home/websprint-server/personal/SticksNBoulders
+# Node comes from nvm, the API key from with-snb-env.sh (decrypted in memory,
+# never on disk, and every use logged to admin-access.log). The generator needs
+# no Resend key and none is given to it.
+Environment=PATH=/home/websprint-server/.nvm/versions/node/v26.5.1/bin:/usr/local/bin:/usr/bin:/bin
+Environment=SNB_REASON=email-weekly-systemd
+EnvironmentFile=-/etc/snb/email-weekly.env
+# $$ is a literal $ for the shell; systemd would otherwise expand it.
+ExecStart=/bin/sh -c 'if [ "$$SNB_EMAIL_WEEKLY_ENABLE" = "yes" ]; then exec /home/websprint-server/personal/snb-ops/with-snb-env.sh npm run email:weekly -- --yes; else exec /home/websprint-server/personal/snb-ops/with-snb-env.sh npm run email:weekly -- --dry-run; fi'
+NoNewPrivileges=true
+PrivateTmp=true
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=30min

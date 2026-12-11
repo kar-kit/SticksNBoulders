@@ -1,0 +1,20 @@
+# Runs snb-email-weekly.service at 18:00 every Sunday, London time. Install with
+# the service, then `systemctl enable --now snb-email-weekly.timer`. NOT
+# installed by the repo.
+#
+# One entry covers both clock changes: systemd reads the zone, so the same line
+# elapses at 18:00 GMT in winter and 18:00 BST (17:00 UTC) in summer. Check it
+# before enabling: `systemd-analyze calendar --iterations=6 'Sun *-*-* 18:00:00 Europe/London'`.
+[Unit]
+Description=Queue the SNB weekly summaries on Sunday at 18:00 London
+
+[Timer]
+OnCalendar=Sun *-*-* 18:00:00 Europe/London
+# A missed run (the host was down at 18:00) fires at boot. The generator refuses
+# one that is more than 12 hours late, so a catch-up never sends a stale email.
+Persistent=true
+# Minute accuracy, no randomised delay: the point of the email is Sunday evening.
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

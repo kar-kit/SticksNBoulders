@@ -3,6 +3,11 @@ import { NextResponse } from "next/server";
 import { serverAppwriteConfig } from "@/appwrite/env";
 import { createServerClient } from "@/appwrite/server-client";
 import { adminProgramTables, runProgramOp } from "@/appwrite/documents/program-admin";
+import { afterResponse } from "@/lib/email/producers/after";
+import { adminEmailOutbox } from "@/appwrite/documents/email-outbox-producer-admin";
+import { emailProducersOn } from "@/lib/email/producers/flag";
+import { classifyProgramOp, enqueueProgramUpdate, readProgramFacts } from "@/lib/email/producers/program-events";
+import { readProgramOp } from "@/lib/programming/program";
 
 /**
  * Every write to a program: create, edit, reorder, remove a line. Order 19.
@@ -46,13 +51,25 @@ export async function POST(request: Request) {
 
   const config = serverAppwriteConfig();
   try {
-    const result = await runProgramOp(
-      adminProgramTables(createServerClient(config)),
-      config.databaseId,
-      callerId,
-      body,
-      { newId: () => ID.unique(), now: () => new Date() },
-    );
+    const admin = createServerClient(config);
+    const tables = adminProgramTables(admin);
+
+    // Notification email (design 2). Off unless EMAIL_OUTBOX_PRODUCERS=on. The
+    // write is judged on the state before it ran, so the facts are read first,
+    // and an unreadable state means no email, never a failed write.
+    const parsed = emailProducersOn() ? readProgramOp(body) : null;
+    const facts = parsed?.ok ? await readProgramFacts(tables, config.databaseId, parsed.op) : null;
+
+    const result = await runProgramOp(tables, config.databaseId, callerId, body, { newId: () => ID.unique(), now: () => new Date() });
+
+    if (result.status === "ok" && parsed?.ok && facts) {
+      const decision = classifyProgramOp(parsed.op, facts, callerId);
+      if ("send" in decision) {
+        const outbox = adminEmailOutbox(admin, config.databaseId);
+        const log = (message: string, error?: unknown) => (error === undefined ? console.error(message) : console.error(message, error));
+        await afterResponse(() => enqueueProgramUpdate(outbox, decision.send, new Date(), log));
+      }
+    }
     switch (result.status) {
       case "invalid":
         return NextResponse.json({ error: "invalid", reason: result.reason }, { status: 400 });

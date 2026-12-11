@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { routeRequest } from "../route-test-kit";
+import { appwrite, resetAppwrite, routeRequest } from "../route-test-kit";
 
 /**
  * POST /api/signup, the route itself: the flag, the body checks, the rate
@@ -49,6 +49,8 @@ vi.mock("@/lib/auth/rate-limit", async (actual) => {
 
 vi.mock("node-appwrite", async (actual) => ({
   ...(await actual<object>()),
+  // The outbox writes through TablesDB; the kit's fake applies what it is sent.
+  TablesDB: (await import("@/app/api/route-test-kit")).fakeNodeAppwrite(await actual<object>()).TablesDB,
   Users: class {
     async create(input: { userId: string; email: string; password: string; name: string }) {
       if (state.createError) {
@@ -69,7 +71,7 @@ vi.mock("node-appwrite", async (actual) => ({
   },
 }));
 vi.mock("@/appwrite/env", async () => (await import("@/app/api/route-test-kit")).fakeEnv);
-vi.mock("@/appwrite/server-client", () => ({ createServerClient: () => ({}) }));
+vi.mock("@/appwrite/server-client", () => ({ createServerClient: () => ({ key: "server-key" }) }));
 vi.mock("@/appwrite/documents/access-code-admin", () => ({
   adminAccessTables: () => ({}),
   claimAccessCode: async (_t: unknown, _db: string, typed: string) => {
@@ -113,6 +115,8 @@ const post = (body: unknown, ip?: string) => POST(routeRequest("/api/signup", { 
 let errors: ReturnType<typeof vi.spyOn>;
 
 beforeEach(() => {
+  resetAppwrite();
+  delete process.env.EMAIL_OUTBOX_PRODUCERS;
   // Unset on purpose: the gate is on by default (lib/access/flag.ts).
   delete process.env.NEXT_PUBLIC_ACCESS_CODE_GATE;
   state.codes = new Map([[CODE, { uses: 0, coachId: null, claimedBy: null }]]);
@@ -130,6 +134,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   delete process.env.NEXT_PUBLIC_ACCESS_CODE_GATE;
+  delete process.env.EMAIL_OUTBOX_PRODUCERS;
   vi.restoreAllMocks();
 });
 
@@ -457,5 +462,89 @@ describe("rate limits", () => {
     for (let n = 0; n < 30; n++) await post({ ...BODY, email: "not-an-address" }, "203.0.113.77");
     for (let n = 0; n < 30; n++) await post({ ...BODY, name: "a@b.co" }, "203.0.113.77");
     expect((await post({ ...BODY, email: freshEmail() }, "203.0.113.77")).status).toBe(200);
+  });
+});
+
+describe("notification emails (design 1a and 1b)", () => {
+  const rows = () => appwrite.tables.email_outbox ?? [];
+
+  it("queues nothing, and touches no table, while EMAIL_OUTBOX_PRODUCERS is not on", async () => {
+    state.codes.set(CODE, { uses: 0, coachId: COACH, claimedBy: null });
+    expect((await post({ ...BODY, email: freshEmail() })).status).toBe(200);
+    expect(appwrite.writes).toEqual([]);
+    expect(rows()).toEqual([]);
+  });
+
+  it("with it on, a coach's code queues the thank-you and the coach's email, as ids only", async () => {
+    process.env.EMAIL_OUTBOX_PRODUCERS = "on";
+    state.codes.set(CODE, { uses: 0, coachId: COACH, claimedBy: null });
+    const email = freshEmail();
+    const response = await post({ ...BODY, email });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ status: "created", linked: true });
+    expect(rows().map((r) => [r.kind, r.recipient_id, r.status])).toEqual([
+      ["welcome", state.created[0].userId, "pending"],
+      ["access_redeemed", COACH, "pending"],
+    ]);
+    // No address, name or code anywhere in what was stored.
+    const stored = JSON.stringify(appwrite.writes);
+    expect(stored).not.toContain(email);
+    expect(stored).not.toContain("Joey");
+    expect(stored).not.toContain("4F7K2X9M");
+    // Server-only rows: no permissions for any session.
+    expect(appwrite.writes.every((w) => (w.permissions ?? []).length === 0)).toBe(true);
+  });
+
+  it("the response body is unchanged: no user id and no coach id leak to the client", async () => {
+    process.env.EMAIL_OUTBOX_PRODUCERS = "on";
+    state.codes.set(CODE, { uses: 0, coachId: COACH, claimedBy: null });
+    const body = await (await post({ ...BODY, email: freshEmail() })).json();
+    expect(Object.keys(body).sort()).toEqual(["linked", "status"]);
+  });
+
+  it("a code that names no coach queues only the thank-you", async () => {
+    process.env.EMAIL_OUTBOX_PRODUCERS = "on";
+    await post({ ...BODY, email: freshEmail() });
+    expect(rows().map((r) => r.kind)).toEqual(["welcome"]);
+  });
+
+  it("linked:false (the link failed) queues the thank-you only", async () => {
+    process.env.EMAIL_OUTBOX_PRODUCERS = "on";
+    state.codes.set(CODE, { uses: 0, coachId: COACH, claimedBy: null });
+    state.linkStatus = "self";
+    const body = await (await post({ ...BODY, email: freshEmail() })).json();
+    expect(body).toEqual({ status: "created", linked: false });
+    expect(rows().map((r) => r.kind)).toEqual(["welcome"]);
+  });
+
+  it("linked-not-visible queues the thank-you only: the coach cannot see the athlete yet", async () => {
+    process.env.EMAIL_OUTBOX_PRODUCERS = "on";
+    state.codes.set(CODE, { uses: 0, coachId: COACH, claimedBy: null });
+    state.linkStatus = "linked-not-visible";
+    await post({ ...BODY, email: freshEmail() });
+    expect(rows().map((r) => r.kind)).toEqual(["welcome"]);
+  });
+
+  it("an outbox that fails (v34 not applied) never fails the signup, and logs it", async () => {
+    process.env.EMAIL_OUTBOX_PRODUCERS = "on";
+    state.codes.set(CODE, { uses: 0, coachId: COACH, claimedBy: null });
+    const original = appwrite.tables;
+    // The kit's fake has no table to refuse a create on, so make the write throw.
+    const { TablesDB } = (await import("node-appwrite")) as unknown as { TablesDB: { prototype: { createRow: () => Promise<never> } } };
+    const spy = vi.spyOn(TablesDB.prototype, "createRow").mockRejectedValue(Object.assign(new Error("table not found"), { code: 404 }));
+    const response = await post({ ...BODY, email: freshEmail() });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ status: "created", linked: true });
+    expect(state.created).toHaveLength(1);
+    expect(state.codes.get(CODE)?.claimedBy).toBe(state.created[0].userId);
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(errors.mock.calls.flat().filter((m: unknown) => typeof m === "string" && m.includes("could not queue"))).toHaveLength(2);
+    expect(appwrite.tables).toBe(original);
+  });
+
+  it("a refused signup queues nothing", async () => {
+    process.env.EMAIL_OUTBOX_PRODUCERS = "on";
+    expect((await post({ ...BODY, email: freshEmail(), code: "EA-ZZZZZZZZ" })).status).toBe(200);
+    expect(rows()).toEqual([]);
   });
 });
