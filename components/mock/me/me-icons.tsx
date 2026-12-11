@@ -225,6 +225,26 @@ export const CopyIcon = (props: IconProps) => (
 
 export const TokenIcon = KeyIcon;
 
+export const ArrowLeftIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M16 10H4M9 4.5 3.5 10 9 15.5" />
+  </Icon>
+);
+
+export const ImageIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <rect x="2.5" y="3.5" width="15" height="13" rx="2" />
+    <circle cx="7" cy="8" r="1.5" />
+    <path d="m3 15 4.5-4.5L11 14l2-2 4 4" />
+  </Icon>
+);
+
+export const SparkIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M10 2.5v3M10 14.5v3M2.5 10h3M14.5 10h3M5 5l2 2M13 13l2 2M15 5l-2 2M7 13l-2 2" />
+  </Icon>
+);
+
 /** The small rounded tile a row's icon sits in. `danger` turns the glyph red. */
 export function IconTile({
   children,

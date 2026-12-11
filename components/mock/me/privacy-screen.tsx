@@ -36,6 +36,13 @@ export function PrivacyScreen() {
           hint="Used to run your programme and show your coach."
           checked={consent}
           onChange={setConsent}
+          status={
+            consent ? (
+              <span className="text-success">On · Consent given {ME_DOCS.terms.replace("Accepted ", "")}</span>
+            ) : (
+              <span className="text-danger-line">Off · Consent withdrawn</span>
+            )
+          }
         />
       </Group>
 

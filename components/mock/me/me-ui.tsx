@@ -1,12 +1,21 @@
 "use client";
 
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { cn } from "@/lib/cn";
 import { ClipboardIcon } from "@/components/mock/shell/mock-icons";
-import { IconTile } from "./me-icons";
+import { ArrowLeftIcon, IconTile } from "./me-icons";
+import { useMeState } from "./me-state";
 
 /** Shared pieces for the mock Me screens. Static, token-styled, 44px+ targets. */
+
+/**
+ * Press feedback for a full-width row: a tint and a 1% give, in at 90ms and out
+ * at 120ms, ease-out. Scale is motion-gated by `press-wide`; the tint still
+ * answers under reduced motion.
+ */
+const ROW_PRESS =
+  "transition-control press-wide active:bg-surface-2 [-webkit-tap-highlight-color:transparent]";
 
 export function Chevron({ className }: { className?: string }) {
   return (
@@ -32,7 +41,7 @@ export function CoachChip() {
   return (
     <Link
       href="/mock/coach-mode"
-      className="athlete:tap flex h-[44px] flex-none items-center gap-2 rounded-chip border border-border px-3 text-ui text-muted"
+      className="athlete:tap active:bg-surface flex h-[44px] flex-none items-center gap-2 rounded-chip border border-border px-3 text-ui text-muted"
     >
       <ClipboardIcon width={16} height={16} />
       Coach mode
@@ -50,17 +59,25 @@ export function MeTitle({ title, right }: { title: string; right?: ReactNode }) 
   );
 }
 
-/** Sub-page header: back chevron to /mock/me and a title. */
+/** The one back button every Me sub-page uses: 44x44, arrow, labelled, with a press state. */
+export function BackButton({ href = "/mock/me", label = "Back to Me" }: { href?: string; label?: string }) {
+  const { withState } = useMeState();
+  return (
+    <Link
+      href={withState(href)}
+      aria-label={label}
+      className="athlete:tap -ml-3 flex size-11 flex-none items-center justify-center rounded-full text-muted active:bg-surface-2 active:text-foreground"
+    >
+      <ArrowLeftIcon />
+    </Link>
+  );
+}
+
+/** Sub-page header: the shared back button and a title. */
 export function SubHeader({ title }: { title: string }) {
   return (
     <header className="-mt-2 flex min-h-[44px] items-center gap-1">
-      <Link
-        href="/mock/me"
-        aria-label="Back to Me"
-        className="athlete:tap -ml-3 flex size-11 flex-none items-center justify-center text-muted"
-      >
-        <Chevron className="rotate-180" />
-      </Link>
+      <BackButton />
       <h1 className="m-0 text-display font-semibold">{title}</h1>
     </header>
   );
@@ -109,6 +126,7 @@ export function NavRow({
   icon?: ReactNode;
   danger?: boolean;
 }) {
+  const { withState } = useMeState();
   const inner = (
     <>
       {icon ? <IconTile danger={danger}>{icon}</IconTile> : null}
@@ -119,7 +137,7 @@ export function NavRow({
   );
   if (href) {
     return (
-      <Link href={href} className={cn(ROW, "athlete:tap active:bg-surface-2")}>
+      <Link href={withState(href)} className={cn(ROW, ROW_PRESS)}>
         {inner}
       </Link>
     );
@@ -129,7 +147,7 @@ export function NavRow({
       type="button"
       onClick={onClick}
       aria-expanded={expanded}
-      className={cn(ROW, "athlete:tap active:bg-surface-2")}
+      className={cn(ROW, ROW_PRESS)}
     >
       {inner}
     </button>
@@ -163,18 +181,24 @@ export function Switch({
       aria-checked={checked}
       aria-label={label}
       onClick={() => onChange(!checked)}
-      className="athlete:tap -m-2 flex h-11 w-[60px] flex-none items-center justify-center"
+      className="group -m-2 flex h-11 w-[60px] flex-none items-center justify-center [-webkit-tap-highlight-color:transparent]"
     >
+      {/* Colour, and a knob that moves by transform only: 150ms ease-out. The
+          global reduced-motion floor zeroes the duration. Pressed: the knob
+          stretches toward the side it is about to travel to. */}
       <span
         className={cn(
-          "relative h-[28px] w-[46px] rounded-full border transition-colors",
+          "relative h-[28px] w-[46px] rounded-full border transition-colors duration-150 ease-out motion-reduce:transition-none",
+          "group-active:brightness-90",
           checked ? "border-accent-fill bg-accent-fill" : "border-border bg-surface-2",
         )}
       >
         <span
           className={cn(
-            "absolute top-[3px] size-5 rounded-full transition-all",
-            checked ? "left-[21px] bg-on-accent" : "left-[3px] bg-muted",
+            "absolute left-[3px] top-[3px] size-5 rounded-full",
+            "transition-[translate,scale,background-color] duration-150 ease-out motion-reduce:transition-none",
+            "group-active:scale-x-[1.25]",
+            checked ? "translate-x-[18px] bg-on-accent origin-right" : "translate-x-0 bg-muted origin-left",
           )}
         />
       </span>
@@ -189,12 +213,15 @@ export function SwitchRow({
   checked,
   onChange,
   icon,
+  status,
 }: {
   label: string;
   hint?: string;
   checked: boolean;
   onChange: (next: boolean) => void;
   icon?: ReactNode;
+  /** A clearly worded on/off line under the hint, for settings where the state matters. */
+  status?: ReactNode;
 }) {
   return (
     <div className={cn(ROW, "py-2.5")}>
@@ -202,6 +229,7 @@ export function SwitchRow({
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="text-body">{label}</span>
         {hint ? <span className="text-caption text-muted">{hint}</span> : null}
+        {status ? <span className="mt-0.5 font-mono text-label uppercase">{status}</span> : null}
       </span>
       <Switch checked={checked} onChange={onChange} label={label} />
     </div>
@@ -232,7 +260,7 @@ export function Segmented<T extends string>({
             aria-checked={active}
             onClick={() => onChange(option)}
             className={cn(
-              "athlete:tap h-11 min-w-[60px] rounded-chip px-3 text-ui",
+              "athlete:tap h-11 min-w-[60px] rounded-chip px-3 text-ui active:brightness-90",
               active ? "bg-accent-fill font-semibold text-on-accent" : "text-muted",
             )}
           >
@@ -268,5 +296,85 @@ export function IconRow({
       )}
       <span className="flex min-w-0 flex-1 justify-end">{children}</span>
     </div>
+  );
+}
+
+/** A bottom sheet inside the phone column: scrim, rise-in, Escape and scrim tap close it. */
+export function BottomSheet({
+  open,
+  onClose,
+  title,
+  children,
+}: {
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  children: ReactNode;
+}) {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
+  if (!open) return null;
+  return (
+    <div className="fixed inset-0 z-50">
+      <button
+        type="button"
+        aria-label="Close"
+        tabIndex={-1}
+        onClick={onClose}
+        className="absolute inset-0 bg-background/70 motion-safe:animate-fade-in"
+      />
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        className="absolute inset-x-0 bottom-0 mx-auto flex w-full max-w-[430px] flex-col gap-2 rounded-t-card border border-b-0 border-border bg-surface px-4 pt-4 pb-[max(16px,env(safe-area-inset-bottom))] motion-safe:animate-sheet-in"
+      >
+        <h2 className="m-0 font-mono text-label uppercase text-muted-2">{title}</h2>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/** A full-width sheet action: 52px, press state, optional icon and danger tone. */
+export function SheetAction({
+  label,
+  icon,
+  danger = false,
+  onClick,
+  selected,
+  note,
+}: {
+  label: string;
+  icon?: ReactNode;
+  danger?: boolean;
+  onClick: () => void;
+  selected?: boolean;
+  note?: string;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={selected}
+      className={cn(
+        "flex min-h-[52px] w-full items-center gap-3 rounded-control border px-3.5 py-2 text-left",
+        ROW_PRESS,
+        selected ? "border-accent-line bg-surface-2" : "border-border bg-surface",
+      )}
+    >
+      {icon ? <IconTile danger={danger}>{icon}</IconTile> : null}
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className={cn("text-body", danger && "font-semibold text-danger-line")}>{label}</span>
+        {note ? <span className="text-caption text-muted">{note}</span> : null}
+      </span>
+    </button>
   );
 }

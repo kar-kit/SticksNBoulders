@@ -41,3 +41,6 @@ export const ME_DOCS = {
   privacy: "Accepted 14 Sep 2026",
   age: "Confirmed 18 or over",
 };
+
+/** The athlete-side code box on the "no coach" state. Not a real code. */
+export const ME_CODE_HINT = "SNB-XXXXXX";
