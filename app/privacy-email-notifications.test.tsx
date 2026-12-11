@@ -98,9 +98,9 @@ describe("the privacy page describes the email notifications (Joey's approved wo
     expect(text).not.toMatch(/—/);
   });
 
-  it("moves PRIVACY_VERSION only: the health consent screen text is unchanged", () => {
+  it("pins the versions: the health consent wording moved to 2026-12-12 with the email sentence (Mackey F1); PRIVACY_VERSION is already 2026-12-12 and the Terms are untouched", () => {
     expect(PRIVACY_VERSION).toBe("2026-12-12");
-    expect(HEALTH_CONSENT_VERSION).toBe("2026-12-11");
+    expect(HEALTH_CONSENT_VERSION).toBe("2026-12-12");
     expect(TERMS_VERSION).toBe("2026-12-09");
   });
 });
