@@ -212,7 +212,7 @@ export function FeedbackScreen() {
   return (
     <div className="pt-8 flex flex-1 flex-col gap-5 pb-6">
       <header className="flex flex-col items-start gap-1">
-        <Button variant="ghost" size="sm" onClick={() => router.back()} aria-label="Back">
+        <Button variant="ghost" size="sm" className="min-h-11" onClick={() => router.back()} aria-label="Back">
           ← Back
         </Button>
         <h1 className="m-0 text-display font-semibold">Coach feedback</h1>

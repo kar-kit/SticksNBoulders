@@ -442,7 +442,7 @@ export function SessionDetail({ sessionId }: { sessionId: string }) {
   return (
     <div className="pt-8 flex flex-1 flex-col gap-5 pb-6">
       <header className="flex flex-col items-start gap-1">
-        <Button variant="ghost" size="sm" onClick={() => router.push("/history")} aria-label="Back to History">
+        <Button variant="ghost" size="sm" className="min-h-11" onClick={() => router.push("/history")} aria-label="Back to History">
           ← History
         </Button>
         <div className="flex w-full items-start justify-between gap-3">

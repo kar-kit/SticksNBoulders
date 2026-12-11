@@ -92,7 +92,9 @@ export function LoadCell({
       aria-label={label}
       aria-describedby={marker ? markerId : undefined}
       className={cn(
-        "relative flex h-12 items-center rounded-chip border bg-surface",
+        // `tap`: the cell gives under the thumb (scale 0.97) and the fill
+        // steps to surface-2 while held, so a tap that opens the pad is seen.
+        "tap relative flex h-12 items-center rounded-chip border bg-surface active:bg-surface-2",
         align === "left" ? "px-2.5" : "px-1",
         focused ? "border-accent-line" : "border-border",
         "focus-visible:border-accent-line focus-visible:outline-none",

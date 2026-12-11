@@ -134,4 +134,12 @@ describe("NumberPad on a cardio row (F23)", () => {
     expect(screen.queryByRole("switch")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Decimal point" })).toBeEnabled();
   });
+  it("gives Done, Next and the keys the athlete press", () => {
+    setup();
+    for (const name of ["Done", "Reps", "5", "Backspace", "Warm-up"]) {
+      expect(screen.getByRole(name === "Warm-up" ? "switch" : "button", { name }), name).toHaveClass("tap");
+    }
+    expect(screen.getByRole("button", { name: "Reps" })).toHaveClass("active:bg-accent-pressed");
+    expect(screen.getByRole("button", { name: "Done" })).toHaveClass("active:bg-surface-2");
+  });
 });
