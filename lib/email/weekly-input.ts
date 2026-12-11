@@ -67,6 +67,11 @@ export interface WeeklyInput {
   historyComplete?: boolean;
   /** Every exercise a set refers to. */
   exercises: ReadonlyMap<string, WeeklyExerciseInfo>;
+  /**
+   * [Unverified source] Where "planned" comes from is not defined. The wiring PR decides (for example
+   * the training days in that week's published program) and must check the program is published. Pass
+   * null when there is no defined source: the email then shows no "of N planned" at all.
+   */
   sessionsPlanned: number | null;
   next: { day: WeeklyDay; name: string } | null;
 }

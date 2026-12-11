@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { escapeHtml } from "../escape";
-import { HOSTILE, TEST_CTX, urlsIn, visibleText } from "../kit/testing";
+import { estimateOneRepMax } from "@/lib/strength/e1rm";
+import { HOSTILE, MANAGE_CLAIM, PROMOTIONAL, TEST_CTX, urlsIn, visibleText } from "../kit/testing";
 import { formatChange, formatKgTotal, formatLoad, formatTonnes, weekRange, weeklySummaryTemplate, type WeeklySummaryData } from "./weekly-summary";
 
 const t = weeklySummaryTemplate;
@@ -37,9 +38,40 @@ describe("weekly summary: samples", () => {
       expect(text, s.id).toContain(`Sets: ${d.sets}`);
       expect(text, s.id).toContain(`Tonnage: ${formatKgTotal(d.tonnageKg)}`);
       expect(text, s.id).toContain("Open your week:");
-      expect(text, s.id).toContain("Manage notifications:");
       expect(visibleText(html), s.id).toContain("Open your week");
     }
+  });
+});
+
+// Wendy Wrong 3: the sample showed "Estimated max 226.5 kg" for 205 x 3, a figure the app's helper cannot
+// produce. The RPE a sample implies is listed here, and the test below calls the real helper for it.
+const SAMPLE_E1RM_RPE: Readonly<Record<string, number>> = { "strong-week/Deadlift": 8.5 };
+
+describe("weekly summary: every sample estimated max is what the app's own helper produces", () => {
+  const e1rmPrs = t.samples.flatMap((s) => (s.data as WeeklySummaryData).prs.filter((p) => p.kind === "e1rm").map((p) => ({ id: s.id, pr: p })));
+
+  it("has at least one estimated-max record to check, so the test is not empty", () => {
+    expect(e1rmPrs.length).toBeGreaterThan(0);
+  });
+
+  it.each(e1rmPrs.map((x) => [`${x.id}/${x.pr.lift}`, x.pr] as const))("%s: e1rmKg equals estimateOneRepMax at the sample's RPE", (key, pr) => {
+    const rpe = SAMPLE_E1RM_RPE[key];
+    expect(rpe, `${key} needs its implied RPE in SAMPLE_E1RM_RPE`).toBeTypeOf("number");
+    expect(pr.e1rmKg).toBe(estimateOneRepMax({ loadKg: pr.loadKg, reps: pr.reps, rpe, isWarmup: false }));
+  });
+
+  it("the strong-week deadlift is 227.1 kg at RPE 8.5 (and the 226.5 the council found cannot be produced)", () => {
+    expect(estimateOneRepMax({ loadKg: 205, reps: 3, rpe: 8.5 })).toBe(227.1);
+    const produced = [6, 6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10].map((rpe) => estimateOneRepMax({ loadKg: 205, reps: 3, rpe }));
+    expect(produced).not.toContain(226.5);
+  });
+});
+
+describe("weekly summary: the samples are three different athletes", () => {
+  it("none shares a name, so a prior-week comparison in one never contradicts another", () => {
+    const names = t.samples.map((s) => (s.data as WeeklySummaryData).athleteName);
+    expect(new Set(names).size).toBe(names.length);
+    expect(names.join(" ")).not.toMatch(/Sam Example|Rory Example/);
   });
 });
 
@@ -50,7 +82,7 @@ describe("weekly summary: the strong week", () => {
     expect(text).toContain("Sessions: 4 (of 4 planned)");
     expect(text).toContain("Tonnage: 24,350 (+12% on last week)");
     expect(text).toContain("PR: Squat, 180 kg x 3 (Heaviest yet)");
-    expect(text).toContain("PR: Deadlift, 205 kg x 3 (Estimated max 226.5 kg)");
+    expect(text).toContain("PR: Deadlift, 205 kg x 3 (Estimated max 227.1 kg)");
     expect(text).toContain("Squat: 180 kg x 3");
     expect(text).toContain("Bench: 112.5 kg x 2");
     expect(text).toContain("Mon 5.4t, Tue 0, Wed 7.2t, Thu 0, Fri 8.7t, Sat 3.1t, Sun 0");
@@ -60,13 +92,15 @@ describe("weekly summary: the strong week", () => {
   it("links the button to the app, the same for everyone", () => {
     const hrefs = urlsIn(html).filter((u) => u.startsWith(TEST_CTX.appUrl));
     expect(hrefs).toContain(`${TEST_CTX.appUrl}/log`);
-    expect(hrefs).toContain(`${TEST_CTX.appUrl}/me`);
+    expect(hrefs).not.toContain(`${TEST_CTX.appUrl}/me`);
     for (const u of urlsIn(html)) expect(u).not.toMatch(/[?#]/);
   });
 
-  it("has the manage-notifications footer and no promotion", () => {
-    expect(visibleText(html)).toContain("Manage notifications");
-    expect(visibleText(html)).not.toMatch(/upgrade|offer|discount|invite a friend|refer|subscribe|premium|% off|free trial|new feature/i);
+  it("promises no way to switch it off or manage it (none exists yet), and carries no promotion", () => {
+    expect(visibleText(html)).not.toMatch(MANAGE_CLAIM);
+    expect(text.replace(/\s+/g, " ")).toContain("You are getting this because you logged training this week. It comes on Sunday evenings.");
+    expect(visibleText(html)).not.toMatch(PROMOTIONAL);
+    expect(visibleText(html)).not.toMatch(/% off/i);
   });
 
   it("draws the heaviest day in the accent and carries the chart title", () => {
@@ -179,7 +213,7 @@ describe("the date range", () => {
     expect(weekRange("last week", "2026-12-13")).toBeNull();
     expect(weekRange("2026-13-01", "2026-12-13")).toBeNull();
     const { text } = render({ ...strong, weekStart: "nonsense" });
-    expect(text).toContain("Your week, Sam");
+    expect(text).toContain("Your week, Priya");
   });
 });
 
@@ -194,8 +228,8 @@ describe("subject and preheader", () => {
         expect(where).not.toMatch(/kg|tonne|PR\b|%|squat|bench|deadlift/i);
       }
     }
-    expect(render(strong).subject).toBe("Your week, Sam");
-    expect(t.preheader(strong)).toBe("Sam, your sessions, sets, tonnage and any records from the week.");
+    expect(render(strong).subject).toBe("Your week, Priya");
+    expect(t.preheader(strong)).toBe("Priya, your sessions, sets, tonnage and any records from the week.");
   });
 
   it("do not change with the week's numbers, comments, or session name", () => {

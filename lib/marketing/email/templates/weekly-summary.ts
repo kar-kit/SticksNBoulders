@@ -40,7 +40,14 @@ export interface WeeklySummaryData {
   weekEnd: string;
   /** Finished sessions that week. A week with none is never sent. */
   sessions: number;
-  /** Sessions the program planned for the week. Null when unknown (no program, or no plan for that week). */
+  /**
+   * Sessions the program planned for the week. Null when unknown (no program, or no plan for that week).
+   *
+   * [Unverified source] Nothing defines where "planned" comes from yet. The tiles show "of N planned"
+   * and the summary line says "You did 1 of 3 planned sessions", so a wrong N is a wrong claim to the
+   * athlete. The wiring PR must define it (for example the training days in that week's published
+   * program, `docs/programs.md`) and check the program was published, or pass null so neither line appears.
+   */
   sessionsPlanned: number | null;
   /** Working sets, warm-ups excluded, the way the rollups count them. */
   sets: number;
@@ -133,13 +140,13 @@ export const weeklySummaryTemplate = defineBlockEmail<WeeklySummaryData>({
   title: "Your week",
   audience: "athlete",
   sentTo: "An athlete, every Sunday at 18:00 UK time, when they finished at least one session that week.",
-  note: "Sessions, sets, tonnage by day, personal records and the heaviest set per lift, for a Monday to Sunday week in London time. A week with zero sessions sends nothing, so it has no sample: the generator skips it (lib/email/weekly-input.ts returns null). No notes, bodyweight, comment text or clip data, and no promotion, so it stays a service message. Subject and preheader are fixed words and a first name.",
+  note: "Sessions, sets, tonnage by day, personal records and the heaviest set per lift, for a Monday to Sunday week in London time. A week with zero sessions sends nothing, so it has no sample: the generator skips it (lib/email/weekly-input.ts returns null). No notes, bodyweight, comment text or clip data, and no promotion, so it stays a service message. Subject and preheader are fixed words and a first name. The planned count (of N planned) has no defined source yet [Unverified]. The three samples are three different athletes, so their figures never contradict each other.",
   samples: [
     {
       id: "strong-week",
       label: "Strong week with PRs",
       data: {
-        athleteName: "Sam Example",
+        athleteName: "Priya Sample",
         weekStart: "2026-12-07",
         weekEnd: "2026-12-13",
         sessions: 4,
@@ -152,7 +159,7 @@ export const weeklySummaryTemplate = defineBlockEmail<WeeklySummaryData>({
         prs: [
           { lift: "Squat", loadKg: 180, reps: 3, kind: "weight" },
           { lift: "Bench press", loadKg: 100, reps: 6, kind: "reps" },
-          { lift: "Deadlift", loadKg: 205, reps: 3, kind: "e1rm", e1rmKg: 226.5 },
+          { lift: "Deadlift", loadKg: 205, reps: 3, kind: "e1rm", e1rmKg: 227.1 },
         ],
         topSets: { squat: { loadKg: 180, reps: 3 }, bench: { loadKg: 112.5, reps: 2 }, deadlift: { loadKg: 205, reps: 3 } },
         next: { day: "Monday", name: "Squat and accessories" },
@@ -162,7 +169,7 @@ export const weeklySummaryTemplate = defineBlockEmail<WeeklySummaryData>({
       id: "light-week",
       label: "Light week",
       data: {
-        athleteName: "Sam Example",
+        athleteName: "Dana Fixture",
         weekStart: "2026-11-30",
         weekEnd: "2026-12-06",
         sessions: 1,
@@ -205,7 +212,7 @@ export const weeklySummaryTemplate = defineBlockEmail<WeeklySummaryData>({
     const name = firstName(d.athleteName, "");
     return `${name === "" ? "Your" : `${name}, your`} sessions, sets, tonnage and any records from the week.`;
   },
-  reason: () => "You are getting this because you logged training this week. It comes on Sunday evenings, and you can turn it off under Manage notifications.",
+  reason: () => "You are getting this because you logged training this week. It comes on Sunday evenings.",
   blocks: (d, ctx) => {
     const name = firstName(d.athleteName, "");
     const range = weekRange(d.weekStart, d.weekEnd);
