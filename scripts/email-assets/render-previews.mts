@@ -1,20 +1,22 @@
 /**
- * Renders the two emails to files and screenshots, for looking at without the
- * dashboard and for handing to someone else.
+ * Renders every registered email (lib/marketing/email/registry.ts) to files and
+ * screenshots, for looking at without the dashboard and for handing to someone
+ * else.
  *
  *   npx tsx scripts/email-assets/render-previews.mts [outDir]
  *
- * Default outDir is ~/personal/snb-live-notes/w7-previews. Needs Playwright's
+ * Default outDir is ~/personal/snb-live-notes/w8-previews. Needs Playwright's
  * Chromium (a dev dependency) and ImageMagick's `convert`; installs nothing.
  *
  * Offline and send-free: it serves the output folder on a loopback port for the
  * screenshots, reads public/email for the hero and fonts, and sends nothing.
  *
- * Writes, per email, the HTML (assets by relative path, so it opens from disk
- * or from a static server), the plain-text part, and desktop and phone
- * screenshots, light and dark where the template has both. Also the hero's
- * first frame and a strip of frames, and an approximation of Outlook for
- * Windows (outlook-approximation.ts: an approximation, not Outlook).
+ * Writes, per template and sample, the HTML (assets by relative path, so it
+ * opens from disk or from a static server), the plain-text part, and desktop
+ * and phone screenshots, light and dark where the template has both. Also the
+ * hero's first frame and a strip of frames, and an approximation of Outlook for
+ * Windows per template (outlook-approximation.ts: an approximation, not
+ * Outlook).
  */
 import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -22,18 +24,21 @@ import { createServer } from "node:http";
 import { homedir, tmpdir } from "node:os";
 import { extname, join, resolve, sep } from "node:path";
 import { chromium } from "playwright";
-import { renderAutoReply } from "../../lib/marketing/email/auto-reply";
-import { renderNotification } from "../../lib/marketing/email/notification";
-import { SAMPLE_LEAD, SAMPLE_REPLY_TO, forceScheme } from "../../lib/marketing/email/previews";
+import { SITE_URL } from "../../lib/marketing/config";
+import type { EmailContext } from "../../lib/marketing/email/kit";
+import { forceScheme } from "../../lib/marketing/email/previews";
+import { EMAIL_TEMPLATES } from "../../lib/marketing/email/registry";
 import { outlookWindowsApproximation } from "./outlook-approximation";
 
 const root = resolve(import.meta.dirname, "..", "..");
-const out = resolve(process.argv[2] ?? join(homedir(), "personal/snb-live-notes/w7-previews"));
+const out = resolve(process.argv[2] ?? join(homedir(), "personal/snb-live-notes/w8-previews"));
 const shots = join(out, "screenshots");
 mkdirSync(shots, { recursive: true });
 
 // --- Assets, next to the HTML, referenced relatively ----------------------
 cpSync(join(root, "public/email"), join(out, "assets"), { recursive: true });
+// Pictures that only the previews use (admin/email-fixtures), under assets/fixtures like the dashboard serves them.
+cpSync(join(root, "admin/email-fixtures"), join(out, "assets/fixtures"), { recursive: true });
 const hero = join(out, "assets/hero.gif");
 const frame0 = join(out, "assets/hero-frame0.png");
 
@@ -57,8 +62,7 @@ try {
 execFileSync("convert", [frame0, "-resize", "600x", join(shots, "hero-first-frame.png")]);
 
 // --- The HTML and text ------------------------------------------------------
-const autoReply = renderAutoReply({ assetDir: "assets", replyTo: SAMPLE_REPLY_TO });
-const notification = renderNotification(SAMPLE_LEAD);
+const ctx: EmailContext = { assetDir: "assets", appUrl: SITE_URL };
 
 interface Variant {
   name: string;
@@ -66,23 +70,40 @@ interface Variant {
   /** Wait for the fade-up (about 1.1s) before the screenshot. */
   animated: boolean;
   note: string;
+  /** The plain-text file for this email, linked from the index; set on one variant per template and sample. */
+  textFile?: string;
 }
 
-const variants: Variant[] = [
-  { name: "auto-reply", html: autoReply.html, animated: true, note: "As sent. Dark only. Apple Mail-style: web fonts, fade-up, animated hero." },
-  {
-    name: "auto-reply-outlook-windows-approx",
-    html: outlookWindowsApproximation(autoReply.html),
-    animated: false,
-    note: "APPROXIMATION of Outlook for Windows, made in Chromium: no web fonts, no fade-up, still first frame, Arial, square corners. Not Outlook itself.",
-  },
-  { name: "notification-light", html: forceScheme(notification.html, "light"), animated: false, note: "Notification, light scheme." },
-  { name: "notification-dark", html: forceScheme(notification.html, "dark"), animated: false, note: "Notification, dark scheme." },
-];
+const variants: Variant[] = [];
+for (const template of EMAIL_TEMPLATES) {
+  template.samples.forEach((sample) => {
+    const mail = template.render(sample.data, ctx);
+    const base = template.samples.length > 1 ? `${template.id}-${sample.id}` : template.id;
+    const animated = mail.html.includes("ea-rise");
+    const textFile = `${base}.txt`;
+    writeFileSync(join(out, textFile), mail.text);
+    template.schemes.forEach((scheme, i) => {
+      const name = template.schemes.length > 1 ? `${base}-${scheme}` : base;
+      variants.push({
+        name,
+        html: forceScheme(mail.html, scheme),
+        animated,
+        textFile: i === 0 ? textFile : undefined,
+        note: `${template.title}${template.samples.length > 1 ? `, sample "${sample.label}"` : ""}, ${template.schemes.length > 1 ? `${scheme} scheme` : `${scheme} only`}. For: ${template.sentTo}.`,
+      });
+    });
+    // The Windows Outlook picture, of the first scheme the template has: its default design.
+    const first = template.schemes[0];
+    variants.push({
+      name: `${base}-outlook-windows-approx`,
+      html: outlookWindowsApproximation(forceScheme(mail.html, first)).replace("</head>", "<style>* { background-image: none !important; }</style>\n</head>"),
+      animated: false,
+      note: `APPROXIMATION of Outlook for Windows, made in Chromium: no web fonts, no fade-up, still first frame, no background pictures, Arial, square corners. Not Outlook itself.`,
+    });
+  });
+}
 
 for (const v of variants) writeFileSync(join(out, `${v.name}.html`), v.html);
-writeFileSync(join(out, "auto-reply.txt"), autoReply.text);
-writeFileSync(join(out, "notification.txt"), notification.text);
 
 // --- Screenshots, from a loopback static server ---------------------------
 const TYPES: Record<string, string> = {
@@ -129,15 +150,15 @@ try {
 const rows = variants
   .map(
     (v) => `<section><h2>${v.name}</h2><p>${v.note}</p>
-<p><a href="${v.name}.html">HTML</a>${v.name.startsWith("auto-reply") && !v.name.includes("outlook") ? ' · <a href="auto-reply.txt">plain text</a>' : ""}${v.name.startsWith("notification-light") ? ' · <a href="notification.txt">plain text</a>' : ""}</p>
+<p><a href="${v.name}.html">HTML</a>${v.textFile ? ` · <a href="${v.textFile}">plain text</a>` : ""}</p>
 <p><img src="screenshots/${v.name}-desktop.png" alt="${v.name}, desktop" width="380"> <img src="screenshots/${v.name}-phone.png" alt="${v.name}, phone" width="190"></p></section>`,
   )
   .join("\n");
 writeFileSync(
   join(out, "index.html"),
-  `<!doctype html><meta charset="utf-8"><title>SNB early-access email previews</title>
+  `<!doctype html><meta charset="utf-8"><title>SNB email previews</title>
 <style>body{font:15px/1.5 system-ui,sans-serif;max-width:900px;margin:24px auto;padding:0 16px}img{border:1px solid #ccc;vertical-align:top}</style>
-<h1>SNB early-access email previews</h1>
+<h1>SNB email previews</h1>
 <p>Rendered by <code>scripts/email-assets/render-previews.mts</code> in headless Chromium. Chromium is not an email client: see README.md for what this does and does not show.</p>
 <section><h2>Hero</h2><p>${frameCount} frames, about ${(totalMs / 1000).toFixed(1)}s. Frame 0 is the finished scene, which is all Outlook for Windows shows.</p>
 <p><img src="screenshots/hero-frames-strip.png" alt="Six frames from the hero animation, in order" width="860"></p></section>
@@ -146,11 +167,11 @@ ${rows}`,
 
 writeFileSync(
   join(out, "README.md"),
-  `# Early-access email previews
+  `# Email previews
 
 Made by \`npx tsx scripts/email-assets/render-previews.mts\` from the real templates with sample data. Nothing was sent.
 
-**What these are:** Chromium renders of the two emails at 760px and 375px wide, light and dark where the template has both, plus the hero's frames and the plain-text parts.
+**What these are:** Chromium renders of every registered email (${EMAIL_TEMPLATES.length}) at 760px and 375px wide, light and dark where the template has both, plus the hero's frames and the plain-text parts.
 
 **What they are not:** a test in any email client. Chromium reads every CSS feature the templates use, so these show the best case. The Outlook for Windows file is an approximation (see \`scripts/email-assets/outlook-approximation.ts\`), not Outlook, which has its own layout engine. Gmail, Apple Mail and Outlook have not been tried. [Unverified] until each is sent a real test message.
 
@@ -160,4 +181,4 @@ Files: \`index.html\` (open this), \`*.html\` (the emails, assets under \`assets
 `,
 );
 
-console.log(`Wrote ${variants.length} emails, ${written.length} screenshots, hero stills and index to ${out}`);
+console.log(`Wrote ${variants.length} variants of ${EMAIL_TEMPLATES.length} templates, ${written.length} screenshots, hero stills and index to ${out}`);

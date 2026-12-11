@@ -1,0 +1,318 @@
+# Email kit
+
+The shared base for transactional emails (the ones the app sends to athletes
+and coaches, and the two early-access ones). A template is one file. The
+layout, light and dark designs, footer, plain-text part, dashboard preview and
+the generic tests come from the kit.
+
+Nothing here sends anything. Wiring a template to a trigger and to Resend is a
+separate step (`lib/marketing/email/deliver.ts` and `send.ts` are the sender for
+the early-access pair). Previewing is read only: no send button, no network.
+
+## Where things are
+
+| What | Where |
+| :-- | :-- |
+| Blocks, layout, helpers (import from here only) | `lib/marketing/email/kit/index.ts` |
+| One template per file | `lib/marketing/email/templates/<id>.ts` |
+| The list of templates | `lib/marketing/email/registry.ts` |
+| Every block on one page, with invented data | `templates/kit-gallery.ts` (id `kit-gallery`) |
+| Checks every template gets for free | `lib/marketing/email/registry.test.ts` |
+| Dashboard preview (Tailscale only) | `admin/emails.html`, `admin/email-previews.ts`, route `/emails` |
+| Offline renders and screenshots | `npx tsx scripts/email-assets/render-previews.mts [outDir]` |
+| Preview-only pictures (a clip poster) | `admin/email-fixtures/`, served as `/emails/assets/fixtures/<name>` |
+
+## Add a template
+
+1. Write `lib/marketing/email/templates/<id>.ts` and export one definition
+   (below). The id is lowercase letters, digits and hyphens: it is part of a
+   dashboard URL.
+2. Add its import and its entry to `registry.ts`. Put both in file-name order,
+   at their own place in the list, not at the end. Two people adding templates
+   then touch different lines and git merges them. If it does conflict, keep
+   both lines.
+3. Write `templates/<id>.test.ts` for what is particular to it: its escaping,
+   its subject, the facts its text part states. Use `HOSTILE` and `TEST_CTX`
+   from `kit/testing.ts`.
+4. Run `npx vitest run lib/marketing/email admin`. The registry test already
+   checks your template in every sample and scheme (see "What is checked for
+   free"). Open `/emails` on the dashboard, or run the render script, and look
+   at light, dark, desktop and phone.
+
+The dashboard, the render script and the registry test all read `registry.ts`.
+Nothing else needs to know the template exists.
+
+### The usual shape
+
+```ts
+import { button, defineBlockEmail, firstName, headline, paragraph } from "../kit";
+
+interface Data { athleteName: string }
+
+export const myTemplate = defineBlockEmail<Data>({
+  id: "my-template",
+  title: "My template",
+  audience: "athlete",              // "athlete" | "coach" | "prospect" | "owner": groups the dashboard list
+  sentTo: "An athlete who ...",     // in words, for the dashboard
+  note: "What is particular about it.",
+  samples: [
+    { id: "default", label: "Default", data: { athleteName: "Sam Example" } },
+    { id: "long-name", label: "Long name", data: { athleteName: "Alexandria-Josephine" } },
+  ],
+  subject: () => "A fixed subject",
+  preheader: (d) => `${firstName(d.athleteName, "there")}, the inbox line.`,
+  reason: () => "You are getting this because ...",   // first line of the footer
+  blocks: (d, ctx) => [
+    headline(`Hi ${firstName(d.athleteName, "there")}`),
+    paragraph("Body."),
+    button({ label: "Open the app", href: `${ctx.appUrl}/today` }),
+  ],
+});
+```
+
+`schemes` defaults to `["light", "dark"]`: the design adapts to the reader's
+setting. `["dark"]` is the product's own look, dark only. The manage-notifications
+line is off kit-wide today (see "What the layout adds"); `manage: false` leaves it out
+of one template once the kit switch is on, for an email that is not a notification.
+
+A template that needs a layout the kit does not have writes its own `render` and
+calls `defineEmail` directly. `templates/auto-reply.ts` and
+`templates/notification.ts` do this: they predate the kit and keep their own
+layouts, so those files only register them.
+
+## The definition
+
+| Field | Meaning |
+| :-- | :-- |
+| `id`, `title` | URL-safe id; the button label on the dashboard |
+| `audience` | Dashboard group. Order is in `AUDIENCES` (`kit/types.ts`) |
+| `sentTo`, `note` | Words for the dashboard: who gets it; what is special |
+| `schemes` | `["light","dark"]` (adaptive) or `["dark"]` |
+| `samples` | At least one. The first is the dashboard default. A second one makes the "Sample data" switch appear |
+| `subject(data)`, `preheader(data)` | See "Subjects and preheaders" |
+| `render(data, ctx)` | Returns `{ subject, html, text }`. `defineBlockEmail` builds it from `blocks` |
+
+`ctx` is `{ assetDir, appUrl, appImages? }`: where fonts and shared images are served from,
+the app origin for buttons, and an optional switch that leaves the app pictures out. Both come from configuration, never from a
+person. In the preview `assetDir` is `/emails/assets` (served by the dashboard)
+and `appUrl` is the site.
+
+## Blocks
+
+Each returns a `Block`: one table row and its plain-text twin. A template is a
+list of blocks, so it cannot forget the text part. Everything a person typed is
+escaped by the block; no block takes HTML.
+
+| Block | Call | Text part |
+| :-- | :-- | :-- |
+| headline | `headline(text)` | the text |
+| paragraph | `paragraph(text, tone?)`, tone `"normal"` (default), `"muted"`, `"small"`. Line breaks kept | the text |
+| link paragraph | `linkParagraph({ before, label, href, after? }, tone?)`. A sentence with one inline link | the sentence, with the address spelled out (a mailto shows its label) |
+| signoff | `signoff(name, role?)` | name and role |
+| button | `button({ label, href })`. Bulletproof table button, square in Outlook | `Label: url` |
+| stat tiles | `statTiles([{ label, value, note? }])`, one to four. Four stack on a phone | `Label: value (note)` per line |
+| PR badges | `prBadges([{ lift, result, note? }])`. `result` carries its unit | `PR: Squat, 180 kg (note)` |
+| summary card | `summaryCard([{ label, value }])` | `Label: value` per line |
+| steps | `steps([{ title, body? }])`. Numbered | `1. Title` and indented body |
+| clip card | `clipCard({ title, meta?, href, poster? })`. Play badge over a poster; plain dark tile with the badge when there is none | title, meta, `Watch: url` |
+| comment bubble | `commentBubble({ author, text, when?, maxLength? })`. Clipped at 400 characters by default | `Author, when:` then quoted lines |
+| week chart | `weekChart({ title?, days: [{ label, value, display?, highlight? }], image? })`, two to seven days. Bars are table cells; `image` swaps in a rendered picture | `Mon 5.4t, Tue 0, ...` |
+| image | `image({ src, alt, width, height })`. `alt` is required | `[alt]` |
+| app picture | `appScreenshot({ name, href? })`. A real-app capture from `public/email/app` by its manifest name (`"app-today"`). Alt, size and the 2x file come from the manifest; a picture with fixture figures always gets the fixed example caption; `ctx.appImages === false` leaves it out | nothing |
+| divider, spacer | `divider()`, `spacer(px?)` | nothing |
+
+An `ImageRef` is `{ asset: "path/under/assetDir.png" }` or `{ url: "https://..." }`.
+Addresses go through `safeUrl`: https or mailto, no credentials, no quotes or
+spaces. A bad one throws at render, because it is a bug in the template that its
+test should catch.
+
+Helpers (same import): `firstName(name, fallback)`, `subjectLine(text)`,
+`ukDate(iso)`, `ukTime(iso)`, `safeUrl(url)`, `renderEmail(options)` for a
+hand-built block list, `controllerLine()`.
+
+### What the layout adds
+
+A preheader, a wordmark header, your blocks, and a footer with: the `reason`
+sentence and the controller line built from `LEGAL` in `lib/marketing/config.ts`,
+the same constant the legal pages print. The plain text ends with the same footer
+after a `--` line.
+
+**The manage-notifications line is a wiring gate, not a live feature.** The layout
+can render "You can change which notifications you get in the app. Manage
+notifications", but `MANAGE_NOTIFICATIONS_LIVE` in `kit/layout.ts` is `false`, so
+it renders nowhere (html, text), and no template's `reason` or body may say a
+person can change, manage or turn off what they are sent. The reason: the control
+does not exist. `/me` is **not** where email settings live today. Me shows
+coach-side push switches only (`components/profile/notification-settings.tsx`,
+rendered for coaches only in `app/(athlete)/me/me-panel.tsx`), an athlete sees no
+notification section, and `email_prefs`, the settings section and the unsubscribe
+route are future PRs (`Email Notifications Design.md` E1 to E3). `MANAGE_PATH`
+(`/me`) is a placeholder for where the preferences page will be, not a statement
+that it is there. To switch the line on: ship the preferences page, set
+`MANAGE_PATH` to its real address, flip the constant, and invert the two guard
+tests (`kit.test.ts` "manage line GUARD" and "WIRING GATE", and the "promises no way
+to change" test in `registry.test.ts`) in the same PR. A test fails today if the
+claim renders while the switch is off.
+
+## The rules
+
+These are the early-access emails' principles (header of `auto-reply.ts`), kept.
+
+- **Worst client first.** Nested tables, inline styles, `bgcolor`, a ghost table
+  so Outlook for Windows gets 600px, a fluid max-width elsewhere. No flex, grid,
+  float or positioning. The light design works with the `<style>` block dropped.
+- **Light and dark.** Light colours are inline. Dark is a class override in a
+  `<style>` block (`prefers-color-scheme: dark`, plus `[data-ogsc]`/`[data-ogsb]`
+  for Outlook.com). Gmail and Yahoo ignore both and show light. Dark-only
+  templates have the dark colours inline. A block colours itself only through
+  palette slots (`kit/theme.ts`) and their classes; `kit.test.ts` checks it.
+- **No tracking.** No pixel, no script, no per-recipient URL. An address in an
+  email is the same for everyone, with one exception: a button never carries a
+  per-recipient token or an email address, but a stable athlete id in a
+  coach-side path (`/coach/athletes/<id>`, design row 3) is allowed. It is an id
+  the coach already sees in the app, not a token, and a test pins that the link
+  has no query string or fragment. The one-clip link in `clips-ready` (design D2,
+  `coachClipPath`) is the other: the same athlete id plus the set id in a `?clip=`
+  query, the same address for every coach of that athlete, and the only query a
+  test allows. The web fonts are the only asset requests, and
+  they are one address for all. [Inference] Joey should confirm this rule when he
+  answers G5, which relaxes the same principle for the signed unsubscribe link.
+- **Images are slots with alt text.** A clip poster is decoration (the title
+  carries the meaning) and must be a stable, public address with no token. With
+  none, the tile still shows.
+- **App pictures** (`appScreenshot`, from `public/email/app`, see
+  `docs/email-media.md`): the real UI over invented data, never a real athlete,
+  coach or clip frame. One large picture an email, counting a poster-backed clip
+  card. The picture is declared by its manifest name only: the alt text, the size
+  and the 2x file are read from `manifest.json` (`kit/app-images.ts`), so a template
+  cannot mistype them. Any picture with `showsFigures` gets the fixed caption
+  "Example from the app, with invented data." that no template can change, because a
+  fixture figure beside live text must never read as the recipient's own result. The
+  address is `${ctx.assetDir}/app/<file>`: https, the same for everyone, no query or
+  token. The picture is an optional slot: set `ctx.appImages` to false (a send before
+  the files are deployed) and every email renders without it, with an identical
+  plain-text part, which never carries a picture. `media.test.ts` runs these checks
+  on every template and sample.
+- **Escape everything a person typed.** The blocks do. A name in a subject or
+  preheader goes through `firstName` and `subjectLine`.
+- **Words.** British spelling, plain direct voice, no em or en dashes anywhere
+  (use a comma, colon or full stop; "to" for ranges), none of the banned words
+  (the list is in `registry.test.ts`). Athlete and coach screens say "Not
+  training", never "Sick".
+
+### Subjects and preheaders
+
+Fixed words and, at most, a first name. **Never** put a comment, a sick-day (not
+training) note, a bodyweight or any health value in a subject or preheader: they
+show on lock screens, banners and shared devices. The same goes for the first
+line of the body that a client may use as a preview. `subjectLine` keeps a
+subject to one line of at most 100 characters without angle brackets or control
+characters; it cannot know what you put in it.
+
+## What is checked for free
+
+`registry.test.ts` runs for every template, sample and scheme it declares:
+a one-line subject of at most 100 characters; the declared preheader in the page;
+`prefers-color-scheme` present exactly when light and dark are both declared; no
+script, form, link tag, import, pixel or `track`; every address https or mailto,
+on our asset directory or app origin, with no personal query key; every image on
+our own origins; a font on every paragraph and heading; no em or en dash, banned
+word, American spelling or "Sick" in the page, text, subject and preheader; a
+plain-text part with no markup and no line of words over 72 characters (a long
+address on its own line is kept whole); and a clean render
+through the preview.
+
+`kit.test.ts` covers the kit itself: contrast of both palettes, escaping in every
+block, the palette-class rule, the layout's meta tags, footer and text.
+
+Add your own tests for: your fields under `HOSTILE` (the output must have the
+same tags as for a harmless value), the exact subject, and the facts in the text
+part.
+
+## Previews
+
+- Dashboard (tailnet only): `/emails`. Templates are grouped by audience. Colour,
+  width (desktop 760, phone 375), plain-text view, and a sample switch when a
+  template has more than one sample. The URLs are
+  `/emails/frame/<id>/<light|dark>[/<sample>]` and `/emails/text/<id>[/<sample>]`.
+- Offline: `npx tsx scripts/email-assets/render-previews.mts [outDir]` writes the
+  HTML, text, desktop and phone screenshots (light and dark where declared) and
+  an Outlook-for-Windows approximation for every template and sample, plus an
+  `index.html`. Needs Playwright's Chromium and ImageMagick; installs nothing.
+- Browser check of the dashboard page: `npx tsx admin/ui-check.mts`.
+
+## Gates before wiring or sending
+
+None of these is done on this branch. The templates are renderers and nothing
+more.
+
+- **The support address is a placeholder.** The welcome prints `CONTACT_EMAIL`
+  from `lib/marketing/config.ts`, which is Joey's personal address and carries a
+  `TODO(Joey)` to swap in a project address. **Pre-send gate:** create a monitored
+  project-domain address and change the constant once, so the footer, the legal
+  pages and the welcome move together. Until then no template may be sent to a
+  real recipient (Mackey 6, Kyle Tier C 13). Left untouched here on purpose.
+- **Manage notifications** is off (above). A sender must not turn it on before the
+  preferences page and the unsubscribe route exist.
+- **Consent.** A pure send, degrade or skip function and a consent-cleared input
+  type for the gated kinds belong in the wiring PR (Mackey 3).
+- **Resend, the privacy page, a verified sender domain, Reply-To, and Resend's own
+  open and click tracking** are all open (see the PR descriptions and the council
+  reports). [Unverified: Resend open and click tracking is not checked in the
+  console]. No email makes a "no tracking" claim to a recipient before then.
+
+## Not verified
+
+None of this has been opened in a real mail client. Chromium renders the
+previews, and it reads every feature used. [Unverified] until a test message is
+opened in Apple Mail, Gmail (web and app) and Outlook for Windows. The clip
+card's poster is a background image, so Outlook for Windows shows the dark tile
+and the play badge without the picture; that is by design.
+
+## The access-code sign-up emails: what the system knows
+
+Two templates exist for early-access sign-up, **not wired to anything**:
+`athlete-welcome` (to the athlete) and `coach-athlete-joined` (to the coach the
+code was issued under). Where the trigger belongs, and what it has in hand:
+
+- **The trigger.** `performSignup` in `app/api/signup/signup.ts`, after the
+  result is `created`. At that moment the route has, in memory: the normalised
+  code, the athlete's email address (as typed, normalised), the display name they
+  chose (required, NFKC-folded, no `@`), the new user id, the claimed code's
+  `coachId` (or null), and whether linking worked (`linked`, `linkStatus`).
+  Sending must not fail the sign-up: the account and the claim are already real,
+  so a send error is logged and swallowed, never turned into a 500.
+- **The `access_codes` row** (`appwrite/documents/access-code-admin.ts`) holds:
+  `coach_id` (null if the code links nobody), `label` (the issuer's note, a first
+  name or initials, never an email), `created_at`, `expires_at`, `status`
+  (`active` or `revoked`), `uses`, `claimed_by` (user id) and `claimed_at`. There
+  is no "issued by" column: Joey is the only issuer, from the dashboard.
+- **Not stored on the code:** the athlete's email and name (they live on the
+  Appwrite account and profile), and the coach's name and email (the account
+  and profile of `coach_id`; the dashboard already resolves a coach name).
+- **"Codes left"** is not a stored quota. It is derivable: the number of rows
+  with this `coach_id` that `deriveAccessStatus` calls active (unclaimed,
+  unexpired, not revoked). [Inference] it counts codes Joey has issued under the
+  coach, not an allowance the coach has. **The coach email no longer shows it**
+  (council review, Wendy 8). Reinstating it would mean wording it "Unused codes
+  under your name: N" and a decision by Joey.
+- **Privacy.** The `label` is Joey's note and can name someone other than the
+  person who redeemed it. No coach can read access codes today (`permissions: []`),
+  so showing the label in the coach's email would be a new disclosure of Joey's own
+  note. **The coach email no longer shows it** (Mackey 2). Reinstating it needs
+  Mackey's conditions: Joey decides labels are written for the coach's eyes, the
+  dashboard field is relabelled, and the email copy goes in the DSAR note.
+  [SME to confirm]
+- **Only a linked athlete is announced.** Design row 1a sends the coach email only
+  when the link status is `linked`. `linked-not-visible` (the coach sees nothing yet)
+  and any failed link send nothing, so the template has no "link did not complete"
+  variant. Joey learns of a failed link from the signup log. [Unverified: whether he
+  wants an alert to himself when a code redeems without a link; that is a note to
+  him, not an email to the coach.]
+- **The welcome's coach line.** "You are linked to <coach>, so they can see the
+  sessions you log" is true only for `linked` and `already-linked`, so the template
+  takes the link status and shows it for those two. The same goes for "Today shows
+  what is planned for you", which needs a coach.
+- **Sending needs** the coach's email address, which is on the coach's account
+  (admin `Users.get`), not on anything the route holds. The athlete's address is
+  in hand. Sending uses `deliver.ts` and Resend, which this branch does not touch.

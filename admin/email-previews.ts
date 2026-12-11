@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
-import { PREVIEW_TEMPLATES, isPreviewId, renderPreview } from "../lib/marketing/email/previews";
+import { fileURLToPath } from "node:url";
+import { appImageFiles } from "../lib/marketing/email/kit/app-images";
+import { PREVIEW_GROUPS, PREVIEW_TEMPLATES, isPreviewId, isPreviewSample, renderPreview } from "../lib/marketing/email/previews";
 import type { EmailPreviews } from "./handler";
 
 /**
@@ -14,19 +16,38 @@ export const EMAIL_ASSET_TYPES: Readonly<Record<string, string>> = {
   "hero.gif": "image/gif",
   "fonts/archivo-var.woff2": "font/woff2",
   "fonts/plexmono-500.woff2": "font/woff2",
+  // The real-app pictures (public/email/app): every file the manifest lists, and nothing else.
+  ...Object.fromEntries(appImageFiles().map((f) => [f.path, f.type])),
 };
 
-export function createEmailPreviews(options: { html: string; assetDir: string }): EmailPreviews {
+/**
+ * Pictures that only the preview uses (a clip poster for the sample data). They
+ * live in admin/email-fixtures, not public/, so they are never served by the
+ * site. Same closed-list rule as above.
+ */
+export const EMAIL_FIXTURE_TYPES: Readonly<Record<string, string>> = {
+  "fixtures/poster.jpg": "image/jpeg",
+};
+
+export function createEmailPreviews(options: { html: string; assetDir: string; fixtureDir?: string }): EmailPreviews {
   const assetDir = options.assetDir.endsWith("/") ? options.assetDir : `${options.assetDir}/`;
+  const fixtureSource = options.fixtureDir ?? fileURLToPath(new URL("./email-fixtures/", import.meta.url));
+  const fixtureDir = fixtureSource.endsWith("/") ? fixtureSource : `${fixtureSource}/`;
   return {
     html: options.html,
     templates: PREVIEW_TEMPLATES,
-    render: (id, scheme) => (isPreviewId(id) ? renderPreview(id, scheme) : null),
+    groups: PREVIEW_GROUPS,
+    render: (id, scheme, sample) => {
+      if (!isPreviewId(id)) return null;
+      if (sample !== undefined && !isPreviewSample(id, sample)) return null;
+      return renderPreview(id, scheme, sample ?? null);
+    },
     asset: (name) => {
-      const type = Object.hasOwn(EMAIL_ASSET_TYPES, name) ? EMAIL_ASSET_TYPES[name] : undefined;
+      const fixture = Object.hasOwn(EMAIL_FIXTURE_TYPES, name);
+      const type = fixture ? EMAIL_FIXTURE_TYPES[name] : Object.hasOwn(EMAIL_ASSET_TYPES, name) ? EMAIL_ASSET_TYPES[name] : undefined;
       if (!type) return null;
       try {
-        return { type, bytes: readFileSync(`${assetDir}${name}`) };
+        return { type, bytes: readFileSync(fixture ? `${fixtureDir}${name.slice("fixtures/".length)}` : `${assetDir}${name}`) };
       } catch {
         return null;
       }

@@ -8,6 +8,31 @@ Product pictures for the emails. Every one is the real app rendered from invente
 
 Outlook for Windows shows only an animation's first frame, so `app-clips-ready.gif` opens on the whole queue.
 
+## Using a picture in a template
+
+One block: `appScreenshot({ name: "app-today", href })` from `lib/marketing/email/kit`, `name` being the manifest `name` with no density or extension. The kit reads `manifest.json` itself (`kit/app-images.ts`), so the alt text, the display size and the 2x file are the manifest's and nothing is declared twice. The address is `${ctx.assetDir}/app/<file>`, that is `https://www.sticksnboulders.co.uk/email/app/<file>` when sent; `href` (optional) makes the picture a link to the template's own button address.
+
+What the block does for you, and what a template must not undo:
+
+- A picture with `showsFigures: true` (every one but the poster) always prints "Example from the app, with invented data." under it. Do not put a fixture figure in a template's own words.
+- One large picture an email. A poster-backed clip card counts as one.
+- Optional slot: `ctx.appImages: false` leaves it out and nothing else changes. The plain-text part never carries it.
+- Dark: the app has one theme, so the picture is the same in both. A 1px border in the palette's border slot sets it off from the card in light and dark.
+- Coach screens are desktop captures (up to 600 wide). On a phone they shrink to the column, so their small print is small; use them for the coach's desktop emails, not as a way to read a table.
+
+The manifest's `emails` names are the capture script's, not template ids. Where they go:
+
+| Manifest `emails` | Template ids |
+| :-- | :-- |
+| `access-code-welcome` | `athlete-welcome`, `coach-athlete-joined` |
+| `program-updated` | `program-updated` |
+| `workout-summary` | `workout-completed` |
+| `weekly-summary` | `weekly-summary` |
+| `clips-ready` | `clips-ready` |
+| `comment` | `coach-commented`, `athlete-replied` |
+
+`lib/marketing/email/media.test.ts` holds every template and sample to the rules above (alt, caption, address, file on disk, one picture, a render that is complete without it). `kit/app-screenshot.test.ts` holds the block. The byte budgets stay in `scripts/email-assets/app-assets.test.ts`.
+
 ## Regenerate
 
 ```

@@ -56,7 +56,16 @@
   td { padding: 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
   tr:last-child td { border-bottom: 0; }
   .tag { color: var(--muted); font-size: 12px; }
+  .bar .wide { flex-basis: 100%; align-items: flex-start; }
+  #seg-template { display: flex; flex-direction: column; gap: 10px; }
+  .tgroup { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
+  .tgroup > span { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; min-width: 170px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chips button { font: inherit; color: var(--text); background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; min-height: 40px; cursor: pointer; }
+  .chips button:hover { border-color: #3b4250; }
+  .chips button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #1a1405; font-weight: 600; }
   @media (max-width: 760px) {
+    .tgroup > span { min-width: 100%; }
     header { flex-wrap: wrap; }
     .stage { padding: 8px; }
     dl { grid-template-columns: 1fr; }
@@ -82,7 +91,8 @@
   <section aria-labelledby="preview-h">
     <h2 id="preview-h">Preview</h2>
     <div class="bar">
-      <div class="group"><span>Template</span><div class="seg" id="seg-template" role="group" aria-label="Template"></div></div>
+      <div class="group wide"><span>Template</span><div id="seg-template" role="group" aria-label="Template"></div></div>
+      <div class="group" id="group-sample" hidden><span>Sample data</span><div class="seg" id="seg-sample" role="group" aria-label="Sample data"></div></div>
       <div class="group"><span>Width</span><div class="seg" id="seg-width" role="group" aria-label="Width"></div></div>
       <div class="group"><span>Colours</span><div class="seg" id="seg-scheme" role="group" aria-label="Colours"></div></div>
       <div class="group"><span>Show</span><div class="seg" id="seg-view" role="group" aria-label="Show"></div></div>
@@ -151,6 +161,29 @@
         </tbody>
       </table>
     </details>
+    <details>
+      <summary>Athlete and coach emails (the shared kit)</summary>
+      <table>
+        <thead><tr><th>Client</th><th>What they see</th><th>Basis</th></tr></thead>
+        <tbody>
+          <tr>
+            <td data-label="Client">Apple Mail, Samsung Email, Outlook apps and Outlook.com</td>
+            <td data-label="What they see">Light or dark to match the reader's setting. The text and background colours swap; the accent button and PR badges stay the same in both.</td>
+            <td data-label="Basis" class="tag">[Inference] same prefers-color-scheme support as the notification above; Outlook.com also gets attribute-selector rules. [Unverified] in a real client</td>
+          </tr>
+          <tr>
+            <td data-label="Client">Gmail and Yahoo</td>
+            <td data-label="What they see">The light design. Gmail's own dark mode may re-colour it, which the design allows for by setting every colour inline.</td>
+            <td data-label="Basis" class="tag">[Fact] caniemail: prefers-color-scheme not supported in Gmail or Yahoo, as above</td>
+          </tr>
+          <tr>
+            <td data-label="Client">Outlook for Windows (classic)</td>
+            <td data-label="What they see">The light design in Arial, square corners, 600px held by a table. A clip card shows its dark tile and play badge without the poster behind it.</td>
+            <td data-label="Basis" class="tag">[Inference] from the Word engine's lack of border-radius and background images. [Unverified] in a real client</td>
+          </tr>
+        </tbody>
+      </table>
+    </details>
   </section>
 </main>
 <script>
@@ -162,7 +195,7 @@
   var VIEWS = [["email", "Email"], ["text", "Plain text"]];
   var SCHEMES = [["light", "Light"], ["dark", "Dark"]];
 
-  var state = { templates: [], id: null, width: "desktop", scheme: "light", view: "email" };
+  var state = { templates: [], groups: [], id: null, sample: null, width: "desktop", scheme: "light", view: "email" };
 
   function el(tag, text) {
     var node = document.createElement(tag);
@@ -183,17 +216,47 @@
     });
   }
 
+  // The template list, one labelled row of buttons per audience group, in the order the server sent them.
+  function templatePicker(container, onPick) {
+    container.textContent = "";
+    var groups = state.groups.length ? state.groups : [{ id: "", label: "Templates" }];
+    groups.forEach(function (g) {
+      var members = state.templates.filter(function (t) { return (t.group || "") === g.id; });
+      if (!members.length) return;
+      var row = el("div");
+      row.className = "tgroup";
+      row.appendChild(el("span", g.label));
+      var chips = el("div");
+      chips.className = "chips";
+      members.forEach(function (t) {
+        var b = el("button", t.title);
+        b.type = "button";
+        b.setAttribute("aria-pressed", String(t.id === state.id));
+        b.addEventListener("click", function () { onPick(t.id); });
+        chips.appendChild(b);
+      });
+      row.appendChild(chips);
+      container.appendChild(row);
+    });
+  }
+
   function current() {
     for (var i = 0; i < state.templates.length; i++) if (state.templates[i].id === state.id) return state.templates[i];
     return null;
   }
 
+  function currentSample(t) {
+    var list = t.samples || [];
+    for (var i = 0; i < list.length; i++) if (list[i].id === state.sample) return list[i];
+    return list[0] || null;
+  }
+
   function flash(message) { $("flash").textContent = message || ""; }
 
-  async function loadText(id) {
+  async function loadText(url) {
     $("plain").textContent = "Loading...";
     try {
-      var res = await fetch("/emails/text/" + encodeURIComponent(id));
+      var res = await fetch(url);
       if (!res.ok) throw new Error("HTTP " + res.status);
       $("plain").textContent = await res.text();
     } catch (e) {
@@ -214,6 +277,13 @@
     } catch (e) { /* cross-origin: keep the default height */ }
   }
 
+  function selectTemplate(id) {
+    state.id = id;
+    var t = current();
+    state.sample = t && t.samples && t.samples.length ? t.samples[0].id : null;
+    render();
+  }
+
   function render() {
     var t = current();
     if (!t) return;
@@ -222,7 +292,14 @@
     // A template with no design for a scheme does not get a button that pretends otherwise.
     if (t.schemes.indexOf(state.scheme) === -1) state.scheme = t.schemes[0];
 
-    segment($("seg-template"), state.templates.map(function (x) { return [x.id, x.title]; }), state.id, function () { return false; }, function (id) { state.id = id; render(); });
+    var samples = t.samples || [];
+    var sample = currentSample(t);
+    // The sample is part of the URL only when there is a choice, so a one-sample template keeps its short address.
+    var variant = samples.length > 1 && sample ? "/" + encodeURIComponent(sample.id) : "";
+
+    templatePicker($("seg-template"), selectTemplate);
+    $("group-sample").hidden = samples.length < 2;
+    segment($("seg-sample"), samples.map(function (x) { return [x.id, x.label]; }), sample ? sample.id : null, function () { return false; }, function (id) { state.sample = id; render(); });
     segment($("seg-width"), WIDTHS, state.width, function () { return state.view === "text"; }, function (w) { state.width = w; render(); });
     segment($("seg-scheme"), SCHEMES, state.scheme, function (s) { return t.schemes.indexOf(s) === -1 || state.view === "text"; }, function (s) { state.scheme = s; render(); });
     segment($("seg-view"), VIEWS, state.view, function () { return false; }, function (v) { state.view = v; render(); });
@@ -231,11 +308,12 @@
       ? t.title + " is " + t.schemes[0] + " only. " + t.note
       : t.note;
     $("m-audience").textContent = t.audience;
-    $("m-subject").textContent = t.subject;
-    $("m-preheader").textContent = t.preheader;
+    $("m-subject").textContent = (sample && sample.subject) || t.subject;
+    $("m-preheader").textContent = (sample && sample.preheader) || t.preheader;
 
-    var path = "/emails/frame/" + encodeURIComponent(t.id) + "/" + state.scheme;
-    $("newtab").href = state.view === "text" ? "/emails/text/" + encodeURIComponent(t.id) : path;
+    var path = "/emails/frame/" + encodeURIComponent(t.id) + "/" + state.scheme + variant;
+    var textPath = "/emails/text/" + encodeURIComponent(t.id) + variant;
+    $("newtab").href = state.view === "text" ? textPath : path;
 
     var frame = $("frame");
     $("replay").disabled = state.view === "text";
@@ -243,7 +321,7 @@
     frame.hidden = state.view === "text";
     $("plain").hidden = state.view !== "text";
     if (state.view === "text") {
-      loadText(t.id);
+      loadText(textPath);
     } else if (frame.getAttribute("data-src") !== path) {
       frame.setAttribute("data-src", path);
       frame.src = path;
@@ -269,10 +347,10 @@
       if (!res.ok) throw new Error("HTTP " + res.status);
       var data = await res.json();
       state.templates = data.templates;
+      state.groups = data.groups || [];
       if (!state.templates.length) { flash("No templates are registered."); return; }
-      state.id = state.templates[0].id;
       state.scheme = state.templates[0].schemes[0];
-      render();
+      selectTemplate(state.templates[0].id);
     } catch (e) {
       flash("Could not load the templates: " + e.message);
     }

@@ -240,6 +240,12 @@ try {
   emailPage.on("response", (r) => { if (r.status() >= 400) failedRequests.push(`${r.status()} ${r.url()}`); });
   await emailPage.goto(`http://127.0.0.1:${port}/emails`);
   await emailPage.waitForSelector("#seg-template button");
+  // Templates are grouped by audience, so which one opens first depends on what is registered: pick the auto-reply.
+  const groupLabels = await emailPage.locator("#seg-template .tgroup > span").allTextContents();
+  check("templates are listed in labelled audience groups", groupLabels.length >= 2 && groupLabels.includes("Early-access requests"), groupLabels.join(" | "));
+  await emailPage.locator("#seg-template button", { hasText: "Auto-reply" }).click();
+  await emailPage.waitForFunction((subject) => document.getElementById("m-subject")?.textContent === subject, AUTO_REPLY.subject);
+  await emailPage.waitForFunction(() => (document.getElementById("frame") as HTMLIFrameElement).getAttribute("data-src")?.endsWith("/auto-reply/dark") === true);
   await emailPage.waitForFunction(() => (document.getElementById("frame") as HTMLIFrameElement | null)?.contentDocument?.querySelector("h1") != null);
 
   const frame = emailPage.frameLocator("#frame");
@@ -291,6 +297,40 @@ try {
   const darkBg = await frame.locator("body").evaluate((b) => getComputedStyle(b).backgroundColor);
   check("the notification's Light and Dark really differ", lightBg !== darkBg, `${lightBg} vs ${darkBg}`);
   await emailPage.screenshot({ path: `${shots}/emails-notification-dark.png`, fullPage: true });
+
+  // --- The kit gallery: every block, light and dark, two samples ---------
+  await emailPage.locator("#seg-template button", { hasText: "Kit gallery" }).click();
+  await emailPage.waitForFunction(() => document.getElementById("m-subject")?.textContent === "Kit gallery: every block");
+  check("a template with variants shows the sample switch", !(await emailPage.locator("#group-sample").isHidden()) && (await emailPage.locator("#seg-sample button").count()) === 2);
+  await emailPage.locator("#seg-scheme button", { hasText: "Light" }).click();
+  await emailPage.waitForFunction(() => (document.getElementById("frame") as HTMLIFrameElement).getAttribute("data-src")?.endsWith("/kit-gallery/light/default") === true);
+  await emailPage.waitForFunction(() => (document.getElementById("frame") as HTMLIFrameElement).contentDocument?.querySelector("h1") != null);
+  const posterOk = await frame.locator("td[background]").first().evaluate((n) => getComputedStyle(n).backgroundImage.includes("/emails/assets/fixtures/poster.jpg"));
+  check("the clip card's poster comes from the dashboard's own fixture route", posterOk);
+  await emailPage.waitForTimeout(300);
+  const galleryLight = await frame.locator("body").evaluate((b) => getComputedStyle(b).backgroundColor);
+  await emailPage.screenshot({ path: `${shots}/emails-gallery-light.png`, fullPage: true });
+  await emailPage.locator("#seg-scheme button", { hasText: "Dark" }).click();
+  await emailPage.waitForFunction(() => (document.getElementById("frame") as HTMLIFrameElement).getAttribute("data-src")?.endsWith("/kit-gallery/dark/default") === true);
+  await emailPage.waitForTimeout(400);
+  const galleryDark = await frame.locator("body").evaluate((b) => getComputedStyle(b).backgroundColor);
+  check("the gallery's light and dark designs really differ", galleryLight !== galleryDark, `${galleryLight} vs ${galleryDark}`);
+  await emailPage.screenshot({ path: `${shots}/emails-gallery-dark.png`, fullPage: true });
+  await emailPage.locator("#seg-sample button", { hasText: "Long text" }).click();
+  await emailPage.waitForFunction(() => (document.getElementById("frame") as HTMLIFrameElement).getAttribute("data-src")?.endsWith("/kit-gallery/dark/long-text") === true);
+  await emailPage.waitForFunction(() => (document.getElementById("frame") as HTMLIFrameElement).contentDocument?.querySelector("h1") != null);
+  check("choosing a sample changes what is shown", ((await frame.locator("h1").textContent()) ?? "").includes("Alexandria-Josephine"));
+  await emailPage.locator("#seg-width button", { hasText: "Phone" }).click();
+  await emailPage.waitForTimeout(400);
+  const galleryOverflow = await frame.locator("html").evaluate((h) => h.scrollWidth - h.clientWidth);
+  check("the gallery does not scroll sideways at phone width", galleryOverflow <= 0, `overflow ${galleryOverflow}px`);
+  await emailPage.screenshot({ path: `${shots}/emails-gallery-phone-dark.png`, fullPage: true });
+  await emailPage.locator("#seg-width button", { hasText: "Desktop" }).click();
+  await emailPage.locator("#seg-template button", { hasText: "Notification" }).click();
+  await emailPage.waitForFunction(() => document.getElementById("m-subject")?.textContent === "New early access request");
+  check("the sample switch disappears again for a one-sample template", await emailPage.locator("#group-sample").isHidden());
+  await emailPage.locator("#seg-scheme button", { hasText: "Dark" }).click();
+  await emailPage.waitForFunction(() => (document.getElementById("frame") as HTMLIFrameElement).getAttribute("data-src")?.endsWith("/notification/dark") === true);
 
   const href = await emailPage.getAttribute("#newtab", "href");
   check("the 'open in its own tab' link points at the framed email for the chosen colours", href === "/emails/frame/notification/dark", String(href));

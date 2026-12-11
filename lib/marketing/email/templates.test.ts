@@ -240,8 +240,9 @@ describe("notification", () => {
 });
 
 describe("previews", () => {
-  it("lists both templates and says which schemes each was designed for", () => {
-    expect(PREVIEW_TEMPLATES.map((t) => [t.id, t.schemes])).toEqual([
+  it("lists both early-access templates and says which schemes each was designed for", () => {
+    // Other templates are registered too (registry.test.ts covers them all); these two are the ones this file is about.
+    expect(PREVIEW_TEMPLATES.filter((t) => t.id === "auto-reply" || t.id === "notification").map((t) => [t.id, t.schemes])).toEqual([
       ["auto-reply", ["dark"]],
       ["notification", ["light", "dark"]],
     ]);

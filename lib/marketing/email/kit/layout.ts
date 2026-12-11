@@ -1,0 +1,193 @@
+import { LEGAL } from "../../config";
+import { escapeHtml, plain } from "../escape";
+import { FONT_FILES, MONO, SANS } from "../tokens";
+import { wrap } from "../text";
+import { blocksText } from "./blocks";
+import { safeUrl, subjectLine } from "./format";
+import { ACCENT_FILL, CLASS, DARK, LIGHT, darkStyles } from "./theme";
+import type { Block, EmailContext, RenderedEmail } from "./types";
+
+/**
+ * The shell every kit email sits in: preheader, a wordmark header, the
+ * template's blocks, and a footer with the reason the person is getting it and
+ * the controller's details. A manage-notifications line sits between them once
+ * a preferences page exists (MANAGE_NOTIFICATIONS_LIVE, below). Today it does not.
+ *
+ * Built for the worst client first, like auto-reply.ts: nested tables with
+ * inline styles and bgcolor attributes, a ghost table so Outlook for Windows
+ * gets its 600px, a fluid max-width everywhere else, no <style> dependence for
+ * the light design. Two schemes:
+ *
+ *   "adaptive"  light inline, dark by class override in a <style> block for
+ *               clients that pass on prefers-color-scheme (and Outlook.com's
+ *               attribute selectors). Gmail and Yahoo show the light design.
+ *   "dark"      the product's own look, dark inline, told not to be re-coloured.
+ *
+ * No tracking pixel, no per-recipient URL, no script. The two asset requests an
+ * email can make (the web fonts) are the same address for everyone.
+ */
+
+export type LayoutScheme = "adaptive" | "dark";
+
+export interface LayoutOptions {
+  subject: string;
+  /** The hidden line after the subject in the inbox. Fixed words and, at most, a first name. */
+  preheader: string;
+  scheme: LayoutScheme;
+  ctx: EmailContext;
+  blocks: readonly Block[];
+  /** Why this person is getting it, one sentence, shown first in the footer. */
+  reason?: string;
+  /**
+   * The manage-notifications line. A template may leave it out even when the kit
+   * switch is on (an email that is not a notification). It never renders while
+   * MANAGE_NOTIFICATIONS_LIVE is false, whatever this says.
+   */
+  manage?: boolean;
+  /**
+   * Test seam for the kit switch. Production code never passes it, and
+   * defineBlockEmail does not forward it. It exists so a test can show what turning
+   * the switch on does.
+   */
+  manageLive?: boolean;
+  /** Load Archivo and IBM Plex Mono from the asset directory. On by default; the fallback stacks cover a client that cannot. */
+  webFonts?: boolean;
+}
+
+/**
+ * The kit-level switch for the footer's manage-notifications line. OFF.
+ *
+ * The line promises a control, and no control exists: Me (`/me`) holds coach-side
+ * push switches only (components/profile/notification-settings.tsx), an athlete
+ * sees no notification section, and the email preferences, the settings section
+ * and the unsubscribe route are future work (docs/email-kit.md, design E1 to E3).
+ * Turning this on is a wiring gate: do it in the PR that ships the preferences
+ * page, point MANAGE_PATH at where that page really is, and invert the guard test
+ * in kit.test.ts in the same PR. Until then no email says a person can change or
+ * turn off what they are sent, in the footer or in a template's `reason`.
+ */
+export const MANAGE_NOTIFICATIONS_LIVE = false;
+
+/**
+ * Where the manage-notifications link goes once MANAGE_NOTIFICATIONS_LIVE is on.
+ * Placeholder: `/me` is NOT where email settings live today. Re-point it at the
+ * real preferences page in the PR that builds it.
+ */
+export const MANAGE_PATH = "/me";
+
+const PREHEADER_FILLER = "&zwnj;&nbsp;".repeat(60);
+
+/** The controller line, from the same constant the legal pages print. */
+export function controllerLine(): string {
+  const name = LEGAL.entityName ?? "Sticks N Boulders";
+  const address = LEGAL.address ? ` ${LEGAL.address}.` : "";
+  const ico = LEGAL.icoNumber && LEGAL.icoNumber !== "pending" ? ` ICO registration ${LEGAL.icoNumber}.` : "";
+  return `${name}.${address}${ico}`;
+}
+
+export function renderEmail(options: LayoutOptions): RenderedEmail {
+  const { ctx, scheme } = options;
+  const p = scheme === "dark" ? DARK : LIGHT;
+  const subject = subjectLine(options.subject);
+  const dir = escapeHtml(ctx.assetDir);
+  const manageHref = safeUrl(`${ctx.appUrl}${MANAGE_PATH}`);
+  const showManage = (options.manageLive ?? MANAGE_NOTIFICATIONS_LIVE) && (options.manage ?? true);
+  const identity = controllerLine();
+  const adaptive = scheme === "adaptive";
+
+  const colourMeta = adaptive
+    ? `<meta name="color-scheme" content="light dark">\n<meta name="supported-color-schemes" content="light dark">`
+    : `<meta name="color-scheme" content="dark only">\n<meta name="supported-color-schemes" content="dark">`;
+  const rootScheme = adaptive ? "light dark" : "dark only";
+  const fonts =
+    options.webFonts === false
+      ? ""
+      : `<!--[if !mso]><!-->
+<style>
+@font-face { font-family: 'Archivo'; font-style: normal; font-weight: 400 700; font-display: swap; src: url(${dir}/${FONT_FILES.archivo}) format('woff2'); }
+@font-face { font-family: 'IBM Plex Mono'; font-style: normal; font-weight: 500; font-display: swap; src: url(${dir}/${FONT_FILES.plexMono}) format('woff2'); }
+</style>
+<!--<![endif]-->`;
+
+  const env = { p, ctx };
+  const body = options.blocks.map((b) => b.html(env)).join("\n");
+
+  const footerParagraph = (inner: string, top: string) =>
+    `<p class="${CLASS.muted}" style="margin:${top} 0 0 0;font-family:${SANS};font-size:13px;line-height:20px;color:${p.muted};">${inner}</p>`;
+  const footer = [
+    options.reason ? footerParagraph(escapeHtml(options.reason), "0") : "",
+    showManage
+      ? footerParagraph(`You can change which notifications you get in the app. <a href="${escapeHtml(manageHref)}" class="${CLASS.accentText}" style="color:${p.accentText};text-decoration:underline;">Manage notifications</a>`, options.reason ? "8px" : "0")
+      : "",
+    footerParagraph(escapeHtml(identity), options.reason || showManage ? "8px" : "0"),
+  ]
+    .filter((s) => s !== "")
+    .join("\n");
+
+  const html = `<!doctype html>
+<html lang="en-GB" xmlns="http://www.w3.org/1999/xhtml" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<meta name="x-apple-disable-message-reformatting">
+<meta name="format-detection" content="telephone=no, date=no, address=no, email=no, url=no">
+${colourMeta}
+<title>${escapeHtml(subject)}</title>
+<!--[if mso]>
+<noscript><xml><o:OfficeDocumentSettings><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml></noscript>
+<style>* { font-family: Arial, Helvetica, sans-serif !important; }</style>
+<![endif]-->
+<style>
+:root { color-scheme: ${rootScheme}; supported-color-schemes: ${adaptive ? "light dark" : "dark"}; }
+body, table, td, a { -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; }
+table, td { mso-table-lspace: 0; mso-table-rspace: 0; }
+img { -ms-interpolation-mode: bicubic; border: 0; outline: none; text-decoration: none; }
+a[x-apple-data-detectors], u + #body a, #MessageViewBody a { color: inherit !important; text-decoration: none !important; font-size: inherit !important; font-family: inherit !important; font-weight: inherit !important; line-height: inherit !important; }
+@media only screen and (max-width: 620px) {
+  .px { padding-left: 20px !important; padding-right: 20px !important; }
+  .h1 { font-size: 24px !important; line-height: 30px !important; }
+  .k-stack { display: block !important; width: 100% !important; box-sizing: border-box; padding: 0 0 8px 0 !important; }
+}
+${adaptive ? darkStyles() : ""}
+</style>
+${fonts}
+</head>
+<body id="body" class="${CLASS.page}" style="margin:0;padding:0;width:100%;background-color:${p.page};" bgcolor="${p.page}">
+<div style="display:none;font-size:1px;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;mso-hide:all;">${escapeHtml(options.preheader)}${PREHEADER_FILLER}</div>
+<div role="article" aria-roledescription="email" aria-label="${escapeHtml(subject)}" lang="en-GB">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="${CLASS.page}" bgcolor="${p.page}" style="width:100%;background-color:${p.page};">
+<tr><td align="center" class="${CLASS.page}" style="padding:24px 12px;background-color:${p.page};" bgcolor="${p.page}">
+<!--[if mso]><table role="presentation" width="600" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="${CLASS.bg} ${CLASS.border}" bgcolor="${p.bg}" style="width:100%;max-width:600px;background-color:${p.bg};border:1px solid ${p.border};border-radius:8px;">
+<tr><td class="px ${CLASS.bg}" style="padding:28px 36px 0 36px;background-color:${p.bg};" bgcolor="${p.bg}">
+<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
+<td width="10" height="10" bgcolor="${ACCENT_FILL}" style="width:10px;height:10px;background-color:${ACCENT_FILL};font-size:1px;line-height:1px;mso-line-height-rule:exactly;">&nbsp;</td>
+<td class="${CLASS.text}" style="padding-left:10px;font-family:${MONO};font-size:12px;line-height:16px;letter-spacing:0.14em;text-transform:uppercase;color:${p.text};">Sticks N Boulders</td>
+</tr></table>
+</td></tr>
+${body}
+<tr><td class="px ${CLASS.bg}" style="padding:32px 36px 32px 36px;background-color:${p.bg};" bgcolor="${p.bg}">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td class="${CLASS.border}" style="border-top:1px solid ${p.border};padding:20px 0 0 0;">
+${footer}
+</td></tr></table>
+</td></tr>
+</table>
+<!--[if mso]></td></tr></table><![endif]-->
+</td></tr>
+</table>
+</div>
+</body>
+</html>
+`;
+
+  const footerText = [
+    "--",
+    ...(options.reason ? [options.reason] : []),
+    ...(showManage ? [`Manage notifications: ${manageHref}`] : []),
+    identity,
+  ].join("\n");
+  const text = wrap(plain(`${blocksText(options.blocks)}\n\n${footerText}\n`).replace(/\r\n?/g, "\n"));
+
+  return { subject, html, text };
+}

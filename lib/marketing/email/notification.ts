@@ -1,6 +1,7 @@
 import { bandLabel, NOTIFICATION } from "./copy";
 import { escapeHtml, plain } from "./escape";
 import type { RenderedEmail } from "./auto-reply";
+import { ukTime } from "./kit/format";
 import { MONO, SANS } from "./tokens";
 import { wrap } from "./text";
 
@@ -21,6 +22,8 @@ import { wrap } from "./text";
  * client linkifies it anyway.
  */
 
+export { ukTime };
+
 export interface NotificationLead {
   email: string;
   athletes: string | null;
@@ -31,23 +34,6 @@ export interface NotificationLead {
 
 const LIGHT = { bg: "#ffffff", surface: "#f4f3f1", border: "#dcdad6", text: "#1d1c22", muted: "#5d5c62" };
 const DARK = { bg: "#1d1c22", surface: "#26252c", border: "#3a3840", text: "#f2f1ef", muted: "#a5a4a9" };
-
-/** "9 Dec 2026, 18:42 UK time", from an ISO instant. The instant itself is printed under it. */
-export function ukTime(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "Unknown time";
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Europe/London",
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(date);
-  const get = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
-  return `${get("day")} ${get("month")} ${get("year")}, ${get("hour")}:${get("minute")} UK time`;
-}
 
 export function renderNotification(lead: NotificationLead): RenderedEmail {
   const c = NOTIFICATION;
