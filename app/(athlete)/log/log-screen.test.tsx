@@ -4598,3 +4598,126 @@ describe("cardio exercises (F23)", () => {
     expect(await screen.findByRole("region", { name: "Ski Erg" })).toBeInTheDocument();
   });
 });
+
+describe("an easy set offers a heavier load on a percentage line", () => {
+  // Squat training max 150, "75%" x 1 for two sets: both rows open at 112.5.
+  // Set 1 is lifted heavier than that and called easy (RPE 4, which the
+  // session max refuses), and the offer appears beside the coach's number on
+  // Set 2 as a one-tap chip. docs/suggestions.md, "Percentage lines in a session".
+  const line = (over: Record<string, unknown>) => ({
+    programId: "p1",
+    weekId: "w1",
+    dayId: "d1",
+    repMax: null,
+    restSeconds: null,
+    notes: null,
+    loadKind: null,
+    updatedAt: "2026-10-01T00:00:00Z",
+    ...over,
+  });
+  const coachChose = (mode: "direct" | "held") => {
+    linkRead.rows = [{ suggestions_mode: mode }];
+  };
+
+  beforeEach(() => {
+    prescribed.value = {
+      status: "ready",
+      day: {
+        program: { id: "p1" },
+        week: { id: "w1" },
+        day: { id: "d1", label: "Day 1", notes: null },
+        prescriptions: [line({ id: "sq", exerciseId: "squat", position: 0, setCount: 2, reps: 1, load: "75%" })],
+      },
+      maxes: {
+        entries: [
+          { id: "m1", exerciseId: "squat", kind: "training", valueKg: 150, effectiveFrom: "2026-01-01T00:00:00Z", recordedBy: "coach" },
+        ],
+        estimated: new Map(),
+      },
+    };
+  });
+
+  /** Set 1 at 140, RPE `rpe` (an under-6 answer goes through the sub-menu), then logged. */
+  const logFirst = async (user: ReturnType<typeof userEvent.setup>, rpe: string, underSix: boolean) => {
+    await screen.findByRole("group", { name: "Set 2" });
+    await user.click(screen.getByRole("button", { name: "Set 1 weight in kilograms" }));
+    for (const key of ["1", "4", "0"]) await user.click(screen.getByRole("button", { name: key }));
+    await user.click(screen.getByRole("button", { name: "Set 1 RPE" }));
+    if (underSix) await user.click(screen.getByRole("button", { name: "Under 6" }));
+    await user.click(screen.getByRole("button", { name: rpe }));
+    await user.click(screen.getByRole("button", { name: "Log Set 1" }));
+    await waitFor(() => expect(logSet).toHaveBeenCalledTimes(1));
+  };
+  const direct = async () => {
+    coachChose("direct");
+    const view = setup({ active: session({ programDayId: "d1" }) });
+    await waitFor(() => expect(localStorage.getItem("snb.suggestion-mode")).toContain('"direct"'));
+    return view;
+  };
+
+  it("keeps the coach's number and offers the heavier one beside it", async () => {
+    const { user } = await direct();
+    await logFirst(user, "4", true);
+
+    const next = screen.getByRole("group", { name: "Set 2" });
+    expect(next).toHaveTextContent("112.5");
+    expect(screen.getByRole("button", { name: /use suggested weight 117.5/ })).toHaveTextContent("Use 117.5");
+    expect(screen.getByText("suggested from RPE 4 @ 140")).toBeInTheDocument();
+    // Offered, not applied: nothing wears the marker yet.
+    expect(screen.queryByText("Suggested")).not.toBeInTheDocument();
+  });
+
+  it("takes the offer in one tap, marks the load Suggested, and drops the mark when the load is edited", async () => {
+    const { user } = await direct();
+    await logFirst(user, "4", true);
+    await user.click(screen.getByRole("button", { name: /Set 2: use suggested weight 117.5/ }));
+
+    const next = screen.getByRole("group", { name: "Set 2" });
+    expect(next).toHaveTextContent("117.5");
+    expect(screen.getByText("Suggested")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /use suggested weight/ })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Set 2 weight in kilograms" }));
+    await user.click(screen.getByRole("button", { name: "1" }));
+    expect(screen.queryByText("Suggested")).not.toBeInTheDocument();
+    expect(screen.queryByText(/suggested from/)).not.toBeInTheDocument();
+  });
+
+  it("drops the offer when the athlete types their own load instead", async () => {
+    const { user } = await direct();
+    await logFirst(user, "4", true);
+    await user.click(screen.getByRole("button", { name: "Set 2 weight in kilograms" }));
+    await user.click(screen.getByRole("button", { name: "1" }));
+    expect(screen.queryByRole("button", { name: /use suggested weight/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/suggested from/)).not.toBeInTheDocument();
+  });
+
+  it("shows nothing when the coach holds suggestions", async () => {
+    coachChose("held");
+    const { user } = setup({ active: session({ programDayId: "d1" }) });
+    await waitFor(() => expect(localStorage.getItem("snb.suggestion-mode")).toContain('"held"'));
+    await logFirst(user, "4", true);
+    expect(screen.getByRole("group", { name: "Set 2" })).toHaveTextContent("112.5");
+    expect(screen.queryByRole("button", { name: /use suggested weight/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/suggested from/)).not.toBeInTheDocument();
+  });
+
+  it("offers nothing after a hard set: an RPE of 6 or more belongs to the session max", async () => {
+    const { user } = await direct();
+    await logFirst(user, "7", false);
+    expect(screen.queryByRole("button", { name: /use suggested weight/ })).not.toBeInTheDocument();
+  });
+
+  it("offers nothing when the easy set is not heavier than the prescription supports", async () => {
+    const { user } = await direct();
+    await screen.findByRole("group", { name: "Set 2" });
+    // 112.5 x 1 @ RPE 4: at best 4 in reserve, which prices 75% below 112.5.
+    await user.click(screen.getByRole("button", { name: "Set 1 RPE" }));
+    await user.click(screen.getByRole("button", { name: "Under 6" }));
+    await user.click(screen.getByRole("button", { name: "4" }));
+    await user.click(screen.getByRole("button", { name: "Log Set 1" }));
+    await waitFor(() => expect(logSet).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("group", { name: "Set 2" })).toHaveTextContent("112.5");
+    expect(screen.queryByRole("button", { name: /use suggested weight/ })).not.toBeInTheDocument();
+  });
+});

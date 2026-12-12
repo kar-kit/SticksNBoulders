@@ -93,6 +93,13 @@ export interface SetRowProps {
    */
   suggested?: boolean;
   /**
+   * A heavier load offered beside the coach's own number (easy-set offer,
+   * lib/strength/easy-set-offer.ts). Shown as a one-tap chip under the row,
+   * never in place of the planned load; `onUseOffer` takes it.
+   */
+  offer?: { loadKg: number; note: string } | null;
+  onUseOffer?: () => void;
+  /**
    * The pad is editing this row. Only one row on the screen ever is. On a
    * logged row that is the Log's edit sheet correcting it (F9): the row
    * keeps showing what was logged, outlined, until the sheet saves.
@@ -189,6 +196,8 @@ export function SetRow({
   onFilm,
   note,
   suggested = false,
+  offer = null,
+  onUseOffer,
   focused = false,
   onDiscard,
   onSelect,
@@ -234,6 +243,9 @@ export function SetRow({
   // screen sets `isBodyweight` from the exercise, so a pull-up never sees it.
   const zeroLoadHint = active && blocker === "zero-load" ? ZERO_LOAD_HINT : null;
   const hintId = useId();
+  // An offer is for a row still to do, and only while its load is the coach's
+  // own number: once a suggestion's note is there it is the athlete's call.
+  const offerShown = editing && !cardio && !suggested && !note && offer && onUseOffer ? offer : null;
   const selectable = state === "logged" && Boolean(onSelect);
 
   const size = warmup ? "warmup" : editing ? "active" : "logged";
@@ -555,7 +567,7 @@ export function SetRow({
 
       {uploading ? <UploadBar percent={uploadPercent} flush /> : null}
 
-      {uploading || pendingSync || note || previousText || zeroLoadHint ? (
+      {uploading || pendingSync || note || offerShown || previousText || zeroLoadHint ? (
         <div className="flex justify-between gap-3 px-2.5 pt-[5px] font-mono text-label text-muted-2">
           <span className="flex min-w-0 items-center gap-3">
             {previousText ? (
@@ -588,6 +600,24 @@ export function SetRow({
               </span>
             ) : note ? (
               <span className="min-w-0">{note}</span>
+            ) : offerShown ? (
+              <span className="flex min-w-0 items-center gap-2">
+                {/* The same chip the Suggested marker is, as a button: a tap
+                    takes the offer, and the load cell then wears the marker. */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptic("light");
+                    onUseOffer?.();
+                  }}
+                  aria-label={`${setLabel}: use suggested weight ${loadNumber(offerShown.loadKg, unit)} ${unitName(unit)}`}
+                  data-offer=""
+                  className="tap -my-2 flex-none rounded-hairline bg-accent-fill px-1 py-2 font-mono text-label font-semibold uppercase text-on-accent focus-visible:outline-2 focus-visible:outline-accent-line"
+                >
+                  Use {loadNumber(offerShown.loadKg, unit)}
+                </button>
+                <span className="min-w-0">{offerShown.note}</span>
+              </span>
             ) : null}
             {!note && uploading ? <span>video uploading {Math.round(uploadPercent)}%</span> : null}
           </span>

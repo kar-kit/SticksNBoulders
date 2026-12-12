@@ -202,6 +202,84 @@ So a suggestion appears for an athlete whose coach allows it (direct), when the
 set just logged was a working set with an RPE, and the next prescribed set
 asks for an RPE within `MAX_SUGGESTION_SPAN` of it. For nobody else.
 
+## Percentage lines in a session (Dec 2026)
+
+Joey: "75 percent of my one rep squat is 140 but that should only be informed
+by my previous sets in the workout if they are low enough RPE." A bare
+percentage has no RPE target, so the engine above stays out of it. Two other
+things already touch a percentage line, and this section adds a third that
+does not overlap either.
+
+- [Fact] **The session max** (`resolveExercise`, Order 18). Once the athlete
+  logs a set `estimateOneRepMax` accepts (RPE 6 or above), every default-basis
+  percentage on that exercise reprices off the best estimate of the day, marked
+  Suggested. It replaces the number, can go down as well as up, has no cap and
+  does not read the coach's switch. This PR does not touch it.
+- [Fact] **The stored training max** prices the line until then, and keeps
+  pricing it after any set the estimate refuses.
+- **The easy-set offer** (new, `lib/strength/easy-set-offer.ts`) covers the
+  second case: a working set logged under RPE 6, which the session max cannot
+  hear. It never replaces the coach's number. The row keeps the prescribed
+  load, and a chip beside it ("Use 117.5", with "suggested from RPE 4 @ 140"
+  under the row) offers a heavier one. One tap makes it the row's load,
+  marked *Suggested* exactly like any other suggested load; editing the load
+  drops the mark.
+
+### The rule
+
+- **Trigger.** The last working set of the same exercise, same session, was
+  logged at RPE 3, 4 or 5, was not failed, not a warm-up, not cardio, not a
+  bodyweight 0 kg set. Last, not best: how the day is going now is the
+  evidence, so a miss or an unrated set as the last word offers nothing.
+- **Which lines.** A percentage on the default basis (the stored training max)
+  with a resolved load, on the exercise's own max. Not an explicit basis
+  ("of tested"), not a capped line, not a fixed weight, not a backoff, not a
+  reference-lift row, and not a line the session max has already repriced.
+- **Anchor.** [Fact] The RPE chart in `docs/rpe-chart.md` starts at RPE 6.5, so
+  it cannot price RPE 3 to 5. [Inference] Reading the easy RPE literally
+  (`10 - RPE` reserve) is what F10 refused, because the estimate inflates far
+  from failure. So an easy set is credited with exactly four reps in reserve
+  (`EASY_SET_RESERVE`, the reserve of RPE 6) whether the athlete tapped 5, 4 or
+  3, run through the same Brzycki curve as `estimateOneRepMax`. It is a floor on
+  strength, never a count.
+- **Candidate.** `percent / 100 x anchor`, floored with `roundToLoadable` in
+  the athlete's unit.
+- **Up only.** Offered only when it clears the prescribed load by at least one
+  loadable step (2.5 kg, or 5 lb for an athlete who logs in pounds). Never
+  lower than prescribed.
+- **Cap.** `MAX_EASY_SET_UPLIFT = 0.1`: at most +10% of the prescribed load,
+  floored to a plate. [Inference] A guess wearing a number, like
+  `MAX_SUGGESTION_SPAN`: one tap on an RPE sheet that cannot tell a 4 from a 5
+  by feel must not move the bar by more than a couple of plates.
+- **The coach's switch.** Direct only. Held, or a device that has never read
+  its link row, shows nothing.
+- **Nothing stored.** Same session only, no previous sessions, no
+  `reference_maxes` row, no schema change.
+
+### Why it cannot fight the session max
+
+The offer needs a set under RPE 6; the session max needs one at 6 or above.
+The offer is also only built for a row whose target is not already `synced`,
+so once any set has put the line on the session max the offer stays out of it
+(tested for every RPE the sheet can log).
+
+### Where prefill ranks it
+
+The prescribed load still outranks any suggestion (rule 1 of the prefill
+order), so prefill is unchanged. The offer is a field of its own on the
+planned row (`PlannedRow.offer`), set where the row is priced
+(`prescribeNewRows`) and turned into an ordinary suggested load only by the
+athlete's tap. That is the smallest change that keeps "the marker never sits
+on the coach's own number" true.
+
+### Open with Ruairi
+
+[Unverified] Nobody has confirmed any of these with the coach: that an easy
+set should inform a percentage at all (it reverses F10's refusal of RPE under
+6 for this chip only), the four-reps-in-reserve reading, the +10% cap, and the
+one-step threshold. They ship as defaults and are one constant each.
+[SME to confirm] with Ruairi.
+
 ## The marker
 
 [Fact] The mark is Ruairi's condition: "Yes - marked as a suggestion". The
@@ -238,6 +316,7 @@ set was prefilled is stored.
 | File | What it holds |
 | --- | --- |
 | `lib/strength/suggestion.ts` | `suggestLoad`, `MAX_SUGGESTION_SPAN` |
+| `lib/strength/easy-set-offer.ts` | The easy-set offer on percentage lines, `MAX_EASY_SET_UPLIFT`, `EASY_SET_RESERVE` |
 | `lib/strength/plates.ts` | `LOADABLE_INCREMENT_KG`, `roundToLoadable` (moved here) |
 | `lib/coach/suggestion-mode.ts` | Order 28: the two modes, the default, the athlete's fold over links |
 | `lib/logging/suggestion-gate.ts` | The one place a suggestion enters the logger, and the switch on it |
