@@ -1,7 +1,8 @@
 import type { SetForEstimate } from "@/lib/strength/e1rm";
 import { resolveMaxes, type EstimatedInput, type ReferenceMaxEntry } from "@/lib/strength/reference-max";
 import type { PrescribableRpe } from "@/lib/logging/set";
-import { resolvePrefill } from "@/lib/logging/prefill";
+import { resolvePrefill, suggestionNote } from "@/lib/logging/prefill";
+import { offerFromEasySet } from "@/lib/strength/easy-set-offer";
 import type { PlannedRow } from "@/lib/logging/plan";
 import { loadNumber, type UnitPreference } from "@/lib/units";
 import { byPosition, type Prescription } from "./program";
@@ -88,6 +89,15 @@ export interface SetTarget {
   synced: boolean;
   /** A percentage with nothing to resolve against. */
   unresolved: boolean;
+  /**
+   * The line's percent ("75" for "75%"), only on a set priced off the STORED
+   * training max by the default basis: an own-exercise percentage the session
+   * max has not taken over. It is what makes a set eligible for the easy-set
+   * offer (lib/strength/easy-set-offer.ts), and absent everywhere else: a
+   * reference row, an explicit basis, a capped line, a backoff, and any set
+   * already priced off today's top set (`synced`).
+   */
+  percent?: number;
   /** The set the synced weight was derived from, so the athlete can see why. */
   anchor: { loadKg: number; reps: number; rpe: number } | null;
   /**
@@ -320,6 +330,9 @@ export function targetsFor(
       display,
       synced: r?.synced ?? false,
       unresolved: r?.unresolved ?? false,
+      ...(spec?.kind === "percent" && r?.basisUsed === "training" && r.loadKg !== null
+        ? { percent: spec.percent }
+        : {}),
       anchor: r?.synced ? anchor : null,
       snapshot: snapshotOf(line.reps, line.repMax, r?.record ?? display, line.pauseSeconds),
       ...shownOf(line, display),
@@ -436,7 +449,42 @@ export function prefillFrom(target: SetTarget | null) {
 }
 
 /** The fields prescription targets are computed from. */
-export type LoggedForTarget = { loadKg: number; reps: number; rpe?: number | null; isWarmup?: boolean };
+export type LoggedForTarget = {
+  loadKg: number;
+  reps: number;
+  rpe?: number | null;
+  isWarmup?: boolean;
+  failed?: boolean;
+  durationSeconds?: number | null;
+  level?: number | null;
+};
+
+/**
+ * The offer for a row priced off the stored max: the set before it, when it
+ * was an easy working set (RPE under 6) on the same exercise this session.
+ *
+ * Only the LAST working set speaks, not the best one: how the day is going
+ * now is the evidence, and a miss or an unrated set as the last word is a
+ * reason to offer nothing rather than reach back for an older easy one.
+ * Disjoint from the session max by construction: `percent` is absent once a
+ * set has moved the row onto it (`synced`), and an easy set is one the
+ * session max refuses.
+ */
+function easyOfferFor(
+  target: SetTarget,
+  logged: readonly LoggedForTarget[],
+  unit: UnitPreference,
+): PlannedRow["offer"] | null {
+  if (target.percent === undefined || target.synced || target.backoff || target.loadKg === null) return null;
+  const last = logged.filter((set) => !set.isWarmup).at(-1);
+  if (!last) return null;
+  const offer = offerFromEasySet(
+    { ...last, rpe: last.rpe ?? null },
+    { percent: target.percent, loadKg: target.loadKg },
+    unit,
+  );
+  return offer ? { loadKg: offer.loadKg, note: suggestionNote(offer.fromRpe, offer.fromLoadKg, unit) } : null;
+}
 
 /**
  * Gives rows that have just appeared in the logger's plan the coach's target
@@ -456,6 +504,10 @@ export type LoggedForTarget = { loadKg: number; reps: number; rpe?: number | nul
  * new: rows laid out up front that the athlete has not touched, after a set
  * is logged ahead of them. A backoff laid out before its top set existed has
  * no weight until then; this is when it gets one.
+ *
+ * `offers` lets a percentage row carry an easy-set offer (`PlannedRow.offer`).
+ * Off unless the caller says the coach's switch is `direct`: held means the
+ * athlete sees no suggestion of any kind.
  */
 export function prescribeNewRows(
   before: readonly PlannedRow[],
@@ -463,6 +515,7 @@ export function prescribeNewRows(
   context: (exerciseId: string) => { logged: readonly LoggedForTarget[]; targets: readonly SetTarget[] | null },
   unit: UnitPreference = "kg",
   reprice: ReadonlySet<string> = new Set(),
+  offers = false,
 ): PlannedRow[] {
   const seen = new Set(before.map((row) => row.clientSetId).filter((id) => !reprice.has(id)));
   if (after.every((row) => seen.has(row.clientSetId))) return [...after];
@@ -489,7 +542,8 @@ export function prescribeNewRows(
     // A backoff load says which set it was priced off, so the athlete can
     // see the coach's rule rather than an unexplained number.
     const fromBackoff = prefill.source === "prescribed" ? backoffNote(target, unit) : null;
-    return {
+    const offer = offers && prefill.source === "prescribed" ? easyOfferFor(target, logged, unit) : null;
+    const priced: PlannedRow = {
       ...row,
       loadKg: prefill.loadKg,
       reps: prefill.reps,
@@ -504,6 +558,9 @@ export function prescribeNewRows(
       prescribed: target.snapshot,
       ...(target.videoRequired ? { videoRequired: true } : {}),
     };
+    if (offer) priced.offer = offer;
+    else delete priced.offer;
+    return priced;
   });
 }
 

@@ -71,6 +71,14 @@ export interface PlannedRow extends CardioValues {
    */
   suggested?: boolean;
   /**
+   * A heavier load offered beside the coach's own number on a percentage line,
+   * from an easy set (RPE under 6) earlier in the session. The row keeps the
+   * prescribed load; the athlete taps the chip to take the offer, which then
+   * becomes an ordinary suggested load (`suggested`, `note`). Dropped when
+   * the load is edited by hand. See lib/strength/easy-set-offer.ts.
+   */
+  offer?: { loadKg: number; note: string };
+  /**
    * The athlete has changed this row by hand: a number typed, an RPE picked,
    * the warm-up flag flipped. A touched row is theirs and is never priced
    * again; an untouched one laid out up front follows the sets logged ahead
@@ -225,7 +233,7 @@ export function refreshBehind(
   const next = rows.map((row) => {
     if (row.exerciseId !== logged.exerciseId || row.touched || row.isWarmup) return row;
     reprice.add(row.clientSetId);
-    return { ...row, loadKg: logged.loadKg, reps: logged.reps, note: null, suggested: false };
+    return { ...row, loadKg: logged.loadKg, reps: logged.reps, note: null, suggested: false, offer: undefined };
   });
   return { rows: next, reprice };
 }
