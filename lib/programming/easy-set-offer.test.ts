@@ -115,31 +115,36 @@ describe("an easy earlier set on a percentage line", () => {
 });
 
 describe("the offer and the session max never both fire", () => {
-  it("splits cleanly on RPE 6: the session max owns 6 and above, the offer owns under 6", () => {
+  it("splits cleanly: a set the session max cannot lift the line off leaves it on the stored max", () => {
     for (const rpe of LOGGED_RPE_VALUES) {
-      const { next, target } = priced([done(140, 3, rpe)]);
+      const { next, target } = priced([done(160, 3, rpe)]);
       const sessionMax = target.synced;
       const offered = next.offer !== undefined;
       expect(sessionMax && offered).toBe(false);
+      // 160 x 3 reads above the stored 150 at any RPE of 6 and up, so the
+      // session max takes the line; under 6 it is refused and the offer owns it.
       expect(sessionMax).toBe(rpe >= 6);
-      // An easy set that cannot lift the line produces neither: exactly one
-      // of the two mechanisms, never both, is all that is promised.
       if (rpe < 6) expect(offered).toBe(true);
     }
   });
 
-  it("keeps the offer off once any earlier set in the session has moved the line onto the session max", () => {
-    // RPE 8 first (the session max reprices the line), then an easy set: the
-    // row is synced, so the offer stays out of it.
-    const logged = [done(140, 1, 8), done(140, 3, 4)];
+  it("keeps the offer off once an earlier set has moved the line onto the session max", () => {
+    // RPE 8 first (145 x 1 reads 153.5 kg, above the stored 150: the session
+    // max reprices the line), then an easy set: the row is synced, so the
+    // offer stays out.
+    const logged = [done(145, 1, 8), done(140, 3, 4)];
     const { next, target } = priced(logged, true, { setCount: 3 });
     expect(target.synced).toBe(true);
     expect(next.offer).toBeUndefined();
   });
 
-  it("leaves the session max's own behaviour as it was, downward repricing included", () => {
-    // Untouched on purpose: 112.5 x 3 @ RPE 6 still reprices 75% to 100 kg.
-    const { target } = priced([done(112.5, 3, 6)]);
-    expect(target).toMatchObject({ loadKg: 100, synced: true });
+  it("never reprices a line BELOW the stored training max (upward-only, Dec 2026)", () => {
+    // Joey's live test: 112.5 x 3 @ RPE 6 estimates 126.6 kg against a stored
+    // 150. It used to drag 75% from 112.5 down to 100 (and 100 x 2 @ 6 to 85).
+    for (const logged of [done(112.5, 3, 6), done(100, 2, 6), done(60, 3, 5)]) {
+      expect(priced([logged]).target).toMatchObject({ loadKg: 112.5, synced: false });
+    }
+    // Still lifts a line that was priced too low: 140 x 3 @ 6 is 168 kg.
+    expect(priced([done(140, 3, 6)]).target).toMatchObject({ loadKg: 125, synced: true });
   });
 });

@@ -302,7 +302,7 @@ const usable = (value: number | null | undefined): value is number =>
 /**
  * Which number a percentage resolves against, and why.
  *
- * Today's working set beats the stored training max whenever there is one.
+ * Today's working set beats the stored training max whenever it is HIGHER.
  * That is the whole point of prescribing the first set at an RPE: the training
  * max is a number from weeks ago, and the set the athlete just did is a
  * measurement from minutes ago. Preferring the stored number would leave a
@@ -314,10 +314,17 @@ const usable = (value: number | null | undefined): value is number =>
  * hatch is a word.
  */
 function chooseBasis(basis: MaxKind, maxes: BasisMaxes): { kg: number; used: BasisUsed } | null {
+  const stored = maxes[basis];
   if (basis === DEFAULT_BASIS && usable(maxes.session)) {
+    // Upward only (Dec 2026, Joey's live test): a session estimate BELOW the
+    // stored training max never prices the line. 60 x 3 @ RPE 5 then 100 x 2
+    // @ RPE 6 estimates 116 against a stored 150, and used to drag 75% from
+    // 112.5 to 85 -- the app arguing the coach's plan down off a warm-up-ish
+    // set. A tired day is the athlete's to call, not an estimate's. The
+    // session max still lifts a line that was priced too low.
+    if (usable(stored) && maxes.session <= stored) return { kg: stored, used: basis };
     return { kg: maxes.session, used: "session" };
   }
-  const stored = maxes[basis];
   return usable(stored) ? { kg: stored, used: basis } : null;
 }
 

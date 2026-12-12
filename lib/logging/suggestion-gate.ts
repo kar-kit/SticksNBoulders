@@ -1,4 +1,5 @@
 import type { SuggestionMode } from "@/lib/coach/suggestion-mode";
+import { suggestForPercentLine } from "@/lib/strength/percent-line-suggestion";
 import { suggestLoad, type LoggedSet, type SetTarget } from "@/lib/strength/suggestion";
 import type { UnitPreference } from "@/lib/units";
 import type { Suggestion } from "./prefill";
@@ -37,6 +38,26 @@ export function nextSetSuggestion(
   return {
     loadKg: suggestion.loadKg,
     reps: target.reps,
+    fromRpe: suggestion.fromRpe,
+    fromLoadKg: suggestion.fromLoadKg,
+  };
+}
+
+/**
+ * The same gate for a percentage-only line, which names no RPE to aim at
+ * (lib/strength/percent-line-suggestion.ts). Held means nothing, as above.
+ */
+export function percentLineSuggestion(
+  mode: SuggestionMode,
+  logged: LoggedSet,
+  unit: UnitPreference = "kg",
+): Suggestion | null {
+  if (mode !== "direct") return null;
+  const suggestion = suggestForPercentLine(logged, unit);
+  if (!suggestion) return null;
+  return {
+    loadKg: suggestion.loadKg,
+    reps: suggestion.reps,
     fromRpe: suggestion.fromRpe,
     fromLoadKg: suggestion.fromLoadKg,
   };
