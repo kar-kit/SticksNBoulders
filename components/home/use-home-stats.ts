@@ -1,0 +1,60 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import type { BodyweightEntry } from "@/lib/bodyweight/bodyweight";
+import { fetchBodyweight } from "@/lib/bodyweight/store";
+import type { ReferenceMaxEntry } from "@/lib/strength/reference-max";
+import { fetchReferenceMaxes } from "@/lib/strength/reference-max-store";
+
+/**
+ * What the Home stats carousel and the Bodyweight tile read: the athlete's
+ * reference maxes (the source behind Me, Best lifts) and their weigh-ins (the
+ * source behind /bodyweight). Two reads, independent: one failing leaves the
+ * other showing, and a failed read says so in its slide instead of pretending
+ * there is no data.
+ */
+export type Source<T> = { status: "loading" } | { status: "ready"; rows: T[] } | { status: "failed" };
+
+export interface HomeStats {
+  maxes: Source<ReferenceMaxEntry>;
+  bodyweight: Source<BodyweightEntry>;
+  /** Folds a weigh-in just saved from the sheet into what is on screen. */
+  addWeighIn: (entry: BodyweightEntry) => void;
+}
+
+export function useHomeStats(athleteId: string | null): HomeStats {
+  const [maxes, setMaxes] = useState<Source<ReferenceMaxEntry>>({ status: "loading" });
+  const [bodyweight, setBodyweight] = useState<Source<BodyweightEntry>>({ status: "loading" });
+
+  useEffect(() => {
+    if (!athleteId) return;
+    let cancelled = false;
+    void (async () => {
+      await Promise.resolve();
+      if (cancelled) return;
+      setMaxes({ status: "loading" });
+      setBodyweight({ status: "loading" });
+      fetchReferenceMaxes(athleteId).then(
+        (rows) => !cancelled && setMaxes({ status: "ready", rows }),
+        () => !cancelled && setMaxes({ status: "failed" }),
+      );
+      fetchBodyweight(athleteId).then(
+        (rows) => !cancelled && setBodyweight({ status: "ready", rows }),
+        () => !cancelled && setBodyweight({ status: "failed" }),
+      );
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [athleteId]);
+
+  const addWeighIn = useCallback((entry: BodyweightEntry) => {
+    setBodyweight((prev) => {
+      const rows = prev.status === "ready" ? prev.rows : [];
+      // A second weigh-in on the same morning corrects the first (logBodyweight).
+      return { status: "ready", rows: [entry, ...rows.filter((r) => r.measuredOn !== entry.measuredOn)] };
+    });
+  }, []);
+
+  return { maxes, bodyweight, addWeighIn };
+}

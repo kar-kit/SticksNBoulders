@@ -48,6 +48,18 @@ vi.mock("@/lib/programming/use-prescribed", () => ({
   usePrescribedToday: () => prescribed.value,
 }));
 
+// The stats section, the chip and the sheet have their own tests (components/home, components/shell).
+const stats = vi.hoisted(() => ({
+  value: {
+    maxes: { status: "ready", rows: [] },
+    bodyweight: { status: "ready", rows: [] },
+    addWeighIn: () => {},
+  } as unknown,
+}));
+vi.mock("@/components/home/use-home-stats", () => ({ useHomeStats: () => stats.value }));
+vi.mock("@/components/home/home-stats", () => ({ HomeStats: () => <div data-testid="home-stats" /> }));
+vi.mock("@/components/shell/coach-mode-chip", () => ({ CoachModeChip: () => <a href="/coach/roster">Coach mode</a> }));
+
 // The best-lifts card is tested on its own (components/onboarding/stats-card.test.tsx).
 vi.mock("@/components/onboarding/stats-card", () => ({ StatsCard: () => null }));
 
@@ -91,6 +103,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   units.unit = "kg";
   prescribed.value = NONE;
+  stats.value = { maxes: { status: "ready", rows: [] }, bodyweight: { status: "ready", rows: [] }, addWeighIn: () => {} };
   badge.hasCoach = null;
   badge.unread = 0;
 });
@@ -327,24 +340,70 @@ describe("Today, the way into Coach Feedback", () => {
   });
 });
 
-describe("the Mark days as not training entry (F31)", () => {
-  it("is absent, not greyed out, for an athlete with no coach", () => {
-    badge.hasCoach = false;
-    setup();
-    expect(screen.queryByRole("button", { name: /Mark days as not training/ })).not.toBeInTheDocument();
-  });
-
-  it("waits while it is not known whether there is a coach, rather than flickering in", () => {
-    badge.hasCoach = null;
-    setup();
-    expect(screen.queryByRole("button", { name: /Mark days as not training/ })).not.toBeInTheDocument();
-  });
-
-  it("is a row above the Start button for an athlete with a coach, and never replaces it", () => {
+describe("Home layout", () => {
+  it("no longer offers Mark days as not training; it lives on Me", () => {
     badge.hasCoach = true;
     setup();
-    const row = screen.getByRole("button", { name: /Mark days as not training/ });
+    expect(screen.queryByRole("button", { name: /not training/i })).not.toBeInTheDocument();
+  });
+
+  it("puts the date and the Coach mode chip in one header row, then the stats", () => {
+    setup();
+    const heading = screen.getByRole("heading", { level: 1 });
+    const chip = screen.getByRole("link", { name: "Coach mode" });
+    expect(heading.parentElement).toBe(chip.parentElement);
+    expect(heading.compareDocumentPosition(screen.getByTestId("home-stats")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("keeps Start in a sticky bar after the content, so nothing hides behind it", () => {
+    prescribed.value = NONE;
+    setup();
     const start = screen.getByRole("button", { name: "Start a session" });
-    expect(row.compareDocumentPosition(start) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const bar = start.parentElement as HTMLElement;
+    expect(bar.className).toMatch(/sticky/);
+    expect(bar.className).toMatch(/bg-background/);
+    expect(screen.getByText("Nothing prescribed today.").compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("shows skeletons, not a spinner, while the session and stats load", () => {
+    prescribed.value = { status: "loading", day: null, maxes: { entries: [], estimated: new Map() } };
+    stats.value = { ...(stats.value as object), bodyweight: { status: "loading" } };
+    setup();
+    expect(document.querySelectorAll("[aria-busy]").length).toBeGreaterThanOrEqual(2);
+    expect(screen.queryByText("Nothing prescribed today.")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Start a session" })).toBeDisabled();
+  });
+});
+
+describe("the tile row", () => {
+  const tiles = () => screen.getByRole("button", { name: /Bodyweight/ }).parentElement as HTMLElement;
+
+  it("is the Bodyweight tile alone for an athlete training solo", () => {
+    badge.hasCoach = false;
+    setup();
+    expect(tiles().children).toHaveLength(1);
+    expect(tiles().style.gridTemplateColumns).toBe("repeat(1, minmax(0, 1fr))");
+  });
+
+  it("is three equal tiles with a coach, in order", () => {
+    badge.hasCoach = true;
+    setup();
+    expect(tiles().children).toHaveLength(3);
+    expect(tiles().style.gridTemplateColumns).toBe("repeat(3, minmax(0, 1fr))");
+    expect(tiles().children[0]).toHaveTextContent("My program");
+    expect(tiles().children[1]).toHaveTextContent("Coach feedback");
+  });
+
+  it("keeps Coach feedback for unread from a coach who has since been unlinked, without My program", () => {
+    badge.hasCoach = false;
+    badge.unread = 2;
+    setup();
+    expect(screen.getByRole("link", { name: /Coach feedback/ })).toHaveTextContent("2 new");
+    expect(screen.queryByRole("link", { name: /My program/ })).not.toBeInTheDocument();
+  });
+
+  it("shows the last weigh-in on the Bodyweight tile, or asks for one", () => {
+    setup();
+    expect(screen.getByRole("button", { name: /Bodyweight/ })).toHaveTextContent("Log today");
   });
 });

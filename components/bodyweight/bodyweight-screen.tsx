@@ -287,8 +287,8 @@ export function BodyweightScreen() {
 function Header() {
   return (
     <div className="flex items-baseline gap-3">
-      <Link href="/me" className="text-ui text-muted">
-        ‹ Me
+      <Link href="/today" className="text-ui text-muted">
+        ‹ Home
       </Link>
       <h1 className="m-0 text-display font-semibold">Bodyweight</h1>
     </div>
