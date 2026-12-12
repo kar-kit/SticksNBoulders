@@ -91,6 +91,7 @@ import {
   lineSummaries,
   nextTarget,
   planDay,
+  isPercentOnly,
   prescribeNewRows,
   referenceLookup,
   remainingShape,
@@ -99,7 +100,7 @@ import {
   type LoggedForTarget,
   type SetTarget,
 } from "@/lib/programming/session-plan";
-import { nextSetSuggestion } from "@/lib/logging/suggestion-gate";
+import { nextSetSuggestion, percentLineSuggestion } from "@/lib/logging/suggestion-gate";
 import { setTargetFor } from "@/lib/logging/set-targets";
 import { useSuggestionMode } from "@/lib/coach/use-suggestion-mode";
 import { useUnits } from "@/lib/profile/units-context";
@@ -894,21 +895,23 @@ export function LogScreen() {
     if (!last) return null;
     const targets = targetsOf(blockId, logged);
     const prescribedNext = targets ? nextTarget(targets, logged) : null;
-    return nextSetSuggestion(
-      suggestionMode,
-      // A failed set anchors no suggestion (F19, lib/strength/suggestion.ts).
-      {
-        loadKg: last.loadKg,
-        reps: last.reps,
-        rpe: last.rpe ?? null,
-        isWarmup: last.isWarmup,
-        failed: last.failed === true,
-        durationSeconds: last.durationSeconds ?? null,
-        level: last.level ?? null,
-      },
-      setTargetFor(prescribedNext),
-      unit,
-    );
+    // A failed set anchors no suggestion (F19, lib/strength/suggestion.ts).
+    const anchor = {
+      loadKg: last.loadKg,
+      reps: last.reps,
+      rpe: last.rpe ?? null,
+      isWarmup: last.isWarmup,
+      failed: last.failed === true,
+      durationSeconds: last.durationSeconds ?? null,
+      level: last.level ?? null,
+    };
+    const aimed = setTargetFor(prescribedNext);
+    if (aimed) return nextSetSuggestion(suggestionMode, anchor, aimed, unit);
+    // No RPE to aim at. On a percentage-only line (the next set's, or the
+    // last one's once the prescription is done and the athlete is adding sets
+    // of their own) the default target applies instead.
+    const governing = prescribedNext ?? targets?.at(-1) ?? null;
+    return isPercentOnly(governing) ? percentLineSuggestion(suggestionMode, anchor, unit) : null;
   };
 
   /**

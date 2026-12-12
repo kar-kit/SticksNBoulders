@@ -213,10 +213,16 @@ does not overlap either.
 - [Fact] **The session max** (`resolveExercise`, Order 18). Once the athlete
   logs a set `estimateOneRepMax` accepts (RPE 6 or above), every default-basis
   percentage on that exercise reprices off the best estimate of the day, marked
-  Suggested. It replaces the number, can go down as well as up, has no cap and
-  does not read the coach's switch. This PR does not touch it.
+  Suggested. **Upward only since 12 Dec 2026:** it prices the line only when
+  that estimate is above the stored training max, never below it. Before, it
+  replaced the number in both directions, with no cap and no read of the
+  coach's switch: Joey's 60 x 3 @ RPE 5 then 100 x 2 @ RPE 6 estimated 116 kg
+  against a stored 150 and dragged "75%" from 112.5 to 85. [Inference] A
+  percentage is the coach's plan; an estimate off a light or easy set is not a
+  reason to argue it down. It still has no cap and does not read the switch
+  (it lifts a line that was priced too low, and the coach wrote the line).
 - [Fact] **The stored training max** prices the line until then, and keeps
-  pricing it after any set the estimate refuses.
+  pricing it after any set the estimate refuses or that estimates lower.
 - **The easy-set offer** (new, `lib/strength/easy-set-offer.ts`) covers the
   second case: a working set logged under RPE 6, which the session max cannot
   hear. It never replaces the coach's number. The row keeps the prescribed
@@ -256,12 +262,54 @@ does not overlap either.
 - **Nothing stored.** Same session only, no previous sessions, no
   `reference_maxes` row, no schema change.
 
+### Add set on a percentage-only line (12 Dec 2026)
+
+The engine above needs a target RPE, and "75%" names none, so after 100 x 2 @
+RPE 6 Add set simply repeated 100 x 2. `lib/strength/percent-line-suggestion.ts`
+closes that one case by naming a default.
+
+- **Trigger.** Add set follows a logged working set of the same exercise with
+  an RPE of 4 or more, not failed, not a warm-up, not cardio, not bodyweight at
+  0 kg, and the line governing the next set is percentage-only: no RPE, not
+  capped, not a fixed weight, not a backoff. Once the prescription is done and
+  the athlete is adding sets of their own, the exercise's last line governs.
+- **Default target.** `DEFAULT_TARGET_RPE_PERCENT_LINES = 8`, the same reps as
+  the logged set. [Inference] The middle of the coach's 6 to 10 scale, two
+  reps from failure.
+- **Maths.** The engine's own ratio, `(37 - to) / (37 - from)` in
+  reps-to-failure, so the estimated max cancels. It does not go through
+  `estimateOneRepMax`, so RPE 4 and 5 work (F10 only refuses them as an
+  estimate of a max). [Fact] The RPE chart (`docs/rpe-chart.md`) is not wired
+  and is not what ships, so the Brzycki shape the engine already uses is the
+  one used here; the two agree to within a plate over the span the cap allows.
+  There is no span limit as in `suggestLoad`: the cap is the bound.
+- **Up only, capped, stepped.** Floored with `roundToLoadable`. Never below the
+  logged load; at most `MAX_PERCENT_LINE_UPLIFT = 0.1` over it; at least one
+  loadable step over it, or nothing. A set already at RPE 8 or harder gets
+  nothing and the row repeats it, as before.
+- **Where it shows.** The new row is prefilled with the load, the existing
+  *Suggested* marker and the existing note ("suggested from RPE 6 @ 100").
+  A prescribed load still outranks it (prefill rule 1), so it appears on rows
+  the coach gave no load: sets beyond the prescription.
+- **The coach's switch.** Direct only.
+
+### What the switch resolves to with no coach (checked 12 Dec 2026)
+
+[Fact] `modeForAthlete([])` is `direct` (tested), and the logger reads only
+the athlete's own active link rows, so an athlete with no coach, and a coach
+in their own logger, resolve to `direct` once the read lands. Held applies
+only before the first successful read on a device (`UNKNOWN_SUGGESTION_MODE`),
+and to a linked athlete whose coach chose it. A logger test covers the
+no-link case.
+
 ### Why it cannot fight the session max
 
-The offer needs a set under RPE 6; the session max needs one at 6 or above.
-The offer is also only built for a row whose target is not already `synced`,
-so once any set has put the line on the session max the offer stays out of it
-(tested for every RPE the sheet can log).
+The offer needs a set under RPE 6; the session max needs one at 6 or above and
+an estimate above the stored max. The offer is also only built for a row whose
+target is not already `synced`, so once any set has put the line on the
+session max the offer stays out of it (tested for every RPE the sheet can
+log). The Add set suggestion above needs no target the session max could have
+priced, so the two do not compete for a row either.
 
 ### Where prefill ranks it
 
@@ -276,8 +324,10 @@ on the coach's own number" true.
 
 [Unverified] Nobody has confirmed any of these with the coach: that an easy
 set should inform a percentage at all (it reverses F10's refusal of RPE under
-6 for this chip only), the four-reps-in-reserve reading, the +10% cap, and the
-one-step threshold. They ship as defaults and are one constant each.
+6 for the chip and for Add set), the four-reps-in-reserve reading, the +10%
+caps, the one-step threshold, the default target RPE 8 on percentage lines,
+and the session max becoming upward-only. They ship as defaults and are one
+constant or one condition each.
 [SME to confirm] with Ruairi.
 
 ## The marker
@@ -316,6 +366,7 @@ set was prefilled is stored.
 | File | What it holds |
 | --- | --- |
 | `lib/strength/suggestion.ts` | `suggestLoad`, `MAX_SUGGESTION_SPAN` |
+| `lib/strength/percent-line-suggestion.ts` | Add set on a percentage-only line, `DEFAULT_TARGET_RPE_PERCENT_LINES`, `MAX_PERCENT_LINE_UPLIFT` |
 | `lib/strength/easy-set-offer.ts` | The easy-set offer on percentage lines, `MAX_EASY_SET_UPLIFT`, `EASY_SET_RESERVE` |
 | `lib/strength/plates.ts` | `LOADABLE_INCREMENT_KG`, `roundToLoadable` (moved here) |
 | `lib/coach/suggestion-mode.ts` | Order 28: the two modes, the default, the athlete's fold over links |

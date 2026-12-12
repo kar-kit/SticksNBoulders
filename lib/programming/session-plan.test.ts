@@ -526,7 +526,11 @@ describe("a percentage of another lift: the worked examples", () => {
     // line of its own gets it and the tempo line does not.
     expect(estimateOneRepMax({ loadKg: 145, reps: 1, rpe: 9 })).toBeCloseTo(149.1, 1);
     const benchOwn = planDay([line({ exerciseId: "bench", setCount: 3, reps: 5, load: "70%" })])[0];
-    expect(targetsFor(benchOwn, { training: 150 }, [set(145, 1, 9)])[0]).toMatchObject({ loadKg: 102.5, synced: true });
+    // Changed Dec 2026 (upward-only session basis): the stored max here is 140,
+    // under today's 149.1, so the session still prices the line. Against a
+    // stored 150 it used to drag 70% DOWN to 102.5; it now stays on 105.
+    expect(targetsFor(benchOwn, { training: 140 }, [set(145, 1, 9)])[0]).toMatchObject({ loadKg: 102.5, synced: true });
+    expect(targetsFor(benchOwn, { training: 150 }, [set(145, 1, 9)])[0]).toMatchObject({ loadKg: 105, synced: false });
 
     // The tempo bench's own first set, 110 x 5 @8, is an e1RM of 132: 70% of
     // it is 90 kg, the wrong lift. The reference row stays on the stored bench max.
