@@ -4721,3 +4721,113 @@ describe("an easy set offers a heavier load on a percentage line", () => {
     expect(screen.queryByRole("button", { name: /use suggested weight/ })).not.toBeInTheDocument();
   });
 });
+
+describe("Add set on a percentage-only line (Joey's live test, Dec 2026)", () => {
+  // Squat training max 150, "1 x 1 @ 75%" = 112.5. He logged 60 x 3 @ RPE 5 and
+  // then 100 x 2 @ RPE 6. The header used to drop to 85 and Add set repeated
+  // 100 x 2; the header now stays on the stored max and Add set suggests 105.
+  const line = (over: Record<string, unknown>) => ({
+    programId: "p1",
+    weekId: "w1",
+    dayId: "d1",
+    repMax: null,
+    restSeconds: null,
+    notes: null,
+    loadKind: null,
+    updatedAt: "2026-10-01T00:00:00Z",
+    ...over,
+  });
+  const coachLinks = (mode: "direct" | "held") => {
+    linkRead.rows = [{ suggestions_mode: mode }];
+  };
+
+  beforeEach(() => {
+    prescribed.value = {
+      status: "ready",
+      day: {
+        program: { id: "p1" },
+        week: { id: "w1" },
+        day: { id: "d1", label: "Day 1", notes: null },
+        prescriptions: [line({ id: "sq", exerciseId: "squat", position: 0, setCount: 1, reps: 1, load: "75%" })],
+      },
+      maxes: {
+        entries: [
+          { id: "m1", exerciseId: "squat", kind: "training", valueKg: 150, effectiveFrom: "2026-01-01T00:00:00Z", recordedBy: "coach" },
+        ],
+        estimated: new Map(),
+      },
+    };
+  });
+
+  type User = ReturnType<typeof userEvent.setup>;
+  const logRow = async (user: User, n: number, kg: string, reps: string, rpe: string, underSix: boolean) => {
+    await user.click(screen.getByRole("button", { name: `Set ${n} weight in kilograms` }));
+    for (const key of [...kg]) await user.click(screen.getByRole("button", { name: key }));
+    await user.click(screen.getByRole("button", { name: `Set ${n} reps` }));
+    await user.click(screen.getByRole("button", { name: reps }));
+    await user.click(screen.getByRole("button", { name: `Set ${n} RPE` }));
+    if (underSix) await user.click(screen.getByRole("button", { name: "Under 6" }));
+    await user.click(screen.getByRole("button", { name: rpe }));
+    await user.click(screen.getByRole("button", { name: `Log Set ${n}` }));
+    await waitFor(() => expect(logSet).toHaveBeenCalledTimes(n));
+  };
+  const joeysSession = async (user: User) => {
+    await screen.findByRole("group", { name: "Set 1" });
+    await logRow(user, 1, "60", "3", "5", true);
+    await user.click(screen.getByRole("button", { name: "Add a set to Squat" }));
+    await screen.findByRole("group", { name: "Set 2" });
+    await logRow(user, 2, "100", "2", "6", false);
+    await user.click(screen.getByRole("button", { name: "Add a set to Squat" }));
+  };
+
+  it("suggests a heavier set after 100 x 2 @ RPE 6, marked Suggested, instead of repeating it", async () => {
+    coachLinks("direct");
+    const { user } = setup({ active: session({ programDayId: "d1" }) });
+    await waitFor(() => expect(localStorage.getItem("snb.suggestion-mode")).toContain('"direct"'));
+    await joeysSession(user);
+
+    const next = await screen.findByRole("group", { name: "Set 3" });
+    expect(next).toHaveTextContent("105");
+    expect(screen.getByText("Suggested")).toBeInTheDocument();
+    expect(screen.getByText("suggested from RPE 6 @ 100")).toBeInTheDocument();
+  });
+
+  it("keeps the plan's header on the stored max: 112.5, never 85", async () => {
+    coachLinks("direct");
+    const { user } = setup({ active: session({ programDayId: "d1" }) });
+    await waitFor(() => expect(localStorage.getItem("snb.suggestion-mode")).toContain('"direct"'));
+    await joeysSession(user);
+    const list = screen.getByRole("list", { name: "Squat prescribed" });
+    expect(list).toHaveTextContent("112.5 kg (75%)");
+    expect(list).not.toHaveTextContent("85");
+    expect(list).not.toHaveTextContent("today's top set");
+  });
+
+  it("an athlete with no coach link at all gets it too (no active link resolves to direct)", async () => {
+    linkRead.rows = [];
+    const { user } = setup({ active: session({ programDayId: "d1" }) });
+    await waitFor(() => expect(localStorage.getItem("snb.suggestion-mode")).toContain('"direct"'));
+    await joeysSession(user);
+    expect(await screen.findByRole("group", { name: "Set 3" })).toHaveTextContent("105");
+  });
+
+  it("repeats the set instead when the coach holds suggestions", async () => {
+    coachLinks("held");
+    const { user } = setup({ active: session({ programDayId: "d1" }) });
+    await waitFor(() => expect(localStorage.getItem("snb.suggestion-mode")).toContain('"held"'));
+    await joeysSession(user);
+    expect(await screen.findByRole("group", { name: "Set 3" })).toHaveTextContent("100");
+    expect(screen.queryByText("Suggested")).not.toBeInTheDocument();
+  });
+
+  it("drops the mark when the athlete types their own load", async () => {
+    coachLinks("direct");
+    const { user } = setup({ active: session({ programDayId: "d1" }) });
+    await waitFor(() => expect(localStorage.getItem("snb.suggestion-mode")).toContain('"direct"'));
+    await joeysSession(user);
+    await screen.findByText("Suggested");
+    await user.click(screen.getByRole("button", { name: "Set 3 weight in kilograms" }));
+    await user.click(screen.getByRole("button", { name: "1" }));
+    expect(screen.queryByText("Suggested")).not.toBeInTheDocument();
+  });
+});

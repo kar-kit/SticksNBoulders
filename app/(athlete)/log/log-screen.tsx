@@ -91,6 +91,7 @@ import {
   lineSummaries,
   nextTarget,
   planDay,
+  isPercentOnly,
   prescribeNewRows,
   referenceLookup,
   remainingShape,
@@ -100,7 +101,7 @@ import {
   type SetTarget,
 } from "@/lib/programming/session-plan";
 import { nextSetSuggestion, percentLineSuggestion } from "@/lib/logging/suggestion-gate";
-import { isPercentOnly, setTargetFor } from "@/lib/logging/set-targets";
+import { setTargetFor } from "@/lib/logging/set-targets";
 import { useSuggestionMode } from "@/lib/coach/use-suggestion-mode";
 import { useUnits } from "@/lib/profile/units-context";
 import { loadFromInput, loadIn } from "@/lib/units";

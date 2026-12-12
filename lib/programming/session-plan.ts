@@ -448,6 +448,15 @@ export function prefillFrom(target: SetTarget | null) {
   return { prescription: { loadKg: target.loadKg, reps: target.reps }, suggestion: null };
 }
 
+/**
+ * A line that names a percentage and no RPE: "75%", not "75% @8" (capped, an
+ * RPE ceiling the engine already reads) and not a fixed weight or a backoff.
+ * The one kind of line `percentLineSuggestion` aims at its default target.
+ */
+export function isPercentOnly(target: SetTarget | null): boolean {
+  return target !== null && !target.backoff && target.kind === "percent" && target.rpe === null;
+}
+
 /** The fields prescription targets are computed from. */
 export type LoggedForTarget = {
   loadKg: number;
