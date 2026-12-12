@@ -705,8 +705,11 @@ export function LogScreen() {
         },
         unit,
         options.reprice,
+        // The easy-set offer is a suggestion like any other: only when the
+        // coach's switch lets suggestions through.
+        suggestionMode === "direct",
       ),
-    [blockOf, setsOfBlock, targetsOf, nameFor, unit],
+    [blockOf, setsOfBlock, targetsOf, nameFor, unit, suggestionMode],
   );
 
   /**
@@ -996,8 +999,24 @@ export function LogScreen() {
       ...row,
       [ROW_KEY[next.field]]: value,
       // Once the athlete types a load it is theirs, not the suggestion's.
-      ...(next.field === "load" ? { note: null, suggested: false } : {}),
+      ...(next.field === "load" ? { note: null, suggested: false, offer: undefined } : {}),
     }));
+  };
+
+  /**
+   * Takes the easy-set offer beside a percentage line's own number: the row's
+   * load becomes the offered one, marked Suggested with its note exactly like
+   * any suggested load, and the athlete's tap makes the row theirs (no
+   * repricing behind their back). Editing the load afterwards drops the mark.
+   */
+  const useOffer = (rowId: string) => {
+    setPlans((prev) =>
+      prev.map((row) =>
+        row.clientSetId === rowId && row.offer
+          ? { ...row, loadKg: row.offer.loadKg, note: row.offer.note, suggested: true, offer: undefined, touched: true }
+          : row,
+      ),
+    );
   };
 
   /**
@@ -1033,6 +1052,7 @@ export function LogScreen() {
               reps: previous.failed ? row.reps : previous.reps,
               note: null,
               suggested: false,
+              offer: undefined,
               touched: true,
             }
           : row,
@@ -1982,9 +2002,13 @@ export function LogScreen() {
                   }))}
                   planned={rowsOf(plans, exerciseId).map((row) => ({
                     ...row,
+                    // A coach who holds suggestions gets none on screen, even
+                    // on a row priced before the switch was read.
+                    offer: suggestionMode === "direct" ? row.offer : undefined,
                     previous: previousByRow.get(row.clientSetId) ?? null,
                   }))}
                   onCopyPrevious={copyPrevious}
+                  onUseOffer={useOffer}
                   historyHref={`/lift/${encodeURIComponent(exerciseId)}`}
                   isBodyweight={bodyweightOf(exerciseId)}
                   isCardio={cardioOf(exerciseId)}

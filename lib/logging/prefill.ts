@@ -113,9 +113,7 @@ export function resolvePrefill(inputs: PrefillInputs = {}): Prefill {
       loadKg: suggestion.loadKg,
       reps,
       source: "suggested",
-      note: `suggested from RPE ${formatNumber(suggestion.fromRpe)} @ ${
-        unit === "kg" ? formatNumber(suggestion.fromLoadKg) : loadNumber(suggestion.fromLoadKg, unit)
-      }`,
+      note: suggestionNote(suggestion.fromRpe, suggestion.fromLoadKg, unit),
     };
   }
 
@@ -133,6 +131,13 @@ export function resolvePrefill(inputs: PrefillInputs = {}): Prefill {
   }
 
   return { loadKg: null, reps, source: "empty", note: null };
+}
+
+/** "suggested from RPE 7 @ 142.5": where a suggested load came from, in the athlete's unit. */
+export function suggestionNote(fromRpe: number, fromLoadKg: number, unit: UnitPreference = "kg"): string {
+  return `suggested from RPE ${formatNumber(fromRpe)} @ ${
+    unit === "kg" ? formatNumber(fromLoadKg) : loadNumber(fromLoadKg, unit)
+  }`;
 }
 
 /** Trims the trailing zero so 142.5 stays 142.5 and 145.0 renders as 145. */

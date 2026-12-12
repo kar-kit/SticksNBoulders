@@ -53,6 +53,8 @@ export interface PlannedSet extends LoggableSet {
   note?: string | null;
   /** The load is the app's suggestion, untouched. Marked "Suggested" on the row. */
   suggested?: boolean;
+  /** A heavier load offered beside the coach's own number (easy-set offer). */
+  offer?: { loadKg: number; note: string };
   previous?: PreviousValues | null;
 }
 
@@ -125,6 +127,8 @@ export interface ExerciseBlockProps {
   prescribedAs?: string | null;
   /** Copies a row's Previous into it. Rows not logged yet only. */
   onCopyPrevious?: (clientSetId: string) => void;
+  /** Takes the easy-set offer beside a percentage row's load (`PlannedRow.offer`). */
+  onUseOffer?: (clientSetId: string) => void;
   /**
    * Lift Detail for the exercise in hand (`/lift/[id]`). A small icon beside
    * the name rather than the name itself: tapping the name is how an athlete
@@ -183,6 +187,7 @@ export function ExerciseBlock({
   onSwap,
   prescribedAs = null,
   onCopyPrevious,
+  onUseOffer,
   historyHref = null,
   isBodyweight = false,
   isCardio = false,
@@ -338,6 +343,8 @@ export function ExerciseBlock({
             focused={focusedId === row.clientSetId}
             note={row.note ?? null}
             suggested={row.suggested}
+            offer={row.offer ?? null}
+            onUseOffer={onUseOffer ? () => onUseOffer(row.clientSetId) : undefined}
             onPressLoad={() => onFocus?.(row.clientSetId, "load")}
             onPressReps={() => onFocus?.(row.clientSetId, "reps")}
             onPressRpe={() => onFocus?.(row.clientSetId, "rpe")}
