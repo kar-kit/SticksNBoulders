@@ -21,3 +21,12 @@ export function setTargetFor(target: PrescribedTarget | null): SetTarget | null 
   if (!target || target.backoff || target.rpe === null || target.reps === null) return null;
   return { reps: target.reps, rpe: target.rpe };
 }
+
+/**
+ * A line that names a percentage and no RPE: "75%", not "75% @8" (capped, an
+ * RPE ceiling the engine already reads) and not a fixed weight or a backoff.
+ * The one kind of line `percentLineSuggestion` aims at its default target.
+ */
+export function isPercentOnly(target: PrescribedTarget | null): boolean {
+  return target !== null && !target.backoff && target.kind === "percent" && target.rpe === null;
+}
