@@ -76,8 +76,22 @@ describe("how far it reaches", () => {
         }
       }
     }
-    // Under a span of 2 the largest factor is 36/34, about +5.9%: the cap does not bind today.
+    // Under a span of 2 and reps-to-failure up to 12 the largest factor is 27/25, +8%: the cap does not bind today.
     expect(seen).toBeGreaterThan(50);
+  });
+
+  it("the largest factor anywhere is 27/25, +8% (8 reps @ 6 where 8 was prescribed), still under the 10% cap", () => {
+    let largest = 0;
+    for (let reps = 1; reps <= 12; reps++) {
+      for (let rpe = 6; rpe <= 10; rpe += 0.5) {
+        for (let prescribed = 6; prescribed <= 10; prescribed += 0.5) {
+          const result = suggestFromPlanRelative(set({ reps, rpe }), prescribed, 200);
+          if (result) largest = Math.max(largest, result.factor);
+        }
+      }
+    }
+    expect(largest).toBeCloseTo(27 / 25, 9);
+    expect(largest).toBeLessThan(1 + MAX_PLAN_RELATIVE_UPLIFT);
   });
 
   it("refuses reps past the curve's range", () => {

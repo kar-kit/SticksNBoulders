@@ -5443,4 +5443,63 @@ describe("a set rated easier than the coach prescribed reprices the capped sets 
     // The coach's number is back, and so is the label that describes it.
     expect(within(screen.getByRole("group", { name: "Set 3" })).getByText("95%")).toBeInTheDocument();
   });
+  const openEditOfSet2 = async (user: User) => {
+    // The row is not editable while its write is still in flight.
+    await waitFor(async () => {
+      if (!screen.queryByRole("region", { name: /^Edit / })) await user.click(screen.getByRole("group", { name: "Set 2" }));
+      expect(screen.getByRole("region", { name: /^Edit / })).toBeInTheDocument();
+    });
+    return screen.getByRole("region", { name: /^Edit / });
+  };
+
+  it("a light set rated easy is no evidence: 100 kg @ 6 where 127.5 @ 8 was prescribed leaves set 3 on 150", async () => {
+    day(["60% @6", "80% @8", "95% @9.5"]);
+    const { user } = await start("direct");
+    await logFirst(user);
+    await user.click(weight(2));
+    for (const key of ["1", "0", "0"]) await user.click(screen.getByRole("button", { name: key }));
+    await rateAndLog(user, 2, "6");
+    expect(logSet.mock.calls[1][0]).toMatchObject({ loadKg: 100, rpe: 6 });
+    expect(weight(3)).toHaveTextContent("150");
+    expect(screen.queryByText("Suggested")).not.toBeInTheDocument();
+    expect(within(screen.getByRole("group", { name: "Set 3" })).getByText("95%")).toBeInTheDocument();
+  });
+
+  it("set 2 edited to failed takes the suggestion off set 3: the coach's 150 and its 95% label are back", async () => {
+    day(["60% @6", "80% @8", "95% @9.5"]);
+    const { user } = await start("direct");
+    await logFirst(user);
+    await rateAndLog(user, 2, "6");
+    expect(weight(3)).toHaveTextContent("157.5");
+
+    const sheet = await openEditOfSet2(user);
+    await user.click(within(sheet).getByRole("switch", { name: "Failed" }));
+    await user.click(screen.getByRole("button", { name: "Save Set 2" }));
+    expect(weight(3)).toHaveTextContent("150");
+    expect(screen.queryByText("Suggested")).not.toBeInTheDocument();
+    expect(screen.queryByText(/suggested from/)).not.toBeInTheDocument();
+    expect(within(screen.getByRole("group", { name: "Set 3" })).getByText("95%")).toBeInTheDocument();
+  });
+
+  it("a coach who flips to held mid-session takes the suggested load off set 3 without another tap", async () => {
+    day(["60% @6", "80% @8", "95% @9.5"]);
+    const { user } = await start("direct");
+    await logFirst(user);
+    await rateAndLog(user, 2, "6");
+    expect(weight(3)).toHaveTextContent("157.5");
+
+    // The app returns to the foreground and reads the switch again.
+    coachChose("held");
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await waitFor(() => expect(weight(3)).toHaveTextContent("150"));
+    expect(screen.queryByText("Suggested")).not.toBeInTheDocument();
+    expect(screen.queryByText(/suggested from/)).not.toBeInTheDocument();
+    expect(within(screen.getByRole("group", { name: "Set 3" })).getByText("95%")).toBeInTheDocument();
+    // And it is the row's real load, not only what the cell shows: ticking logs 150.
+    await user.click(screen.getByRole("button", { name: "Log Set 3" }));
+    await waitFor(() => expect(logSet).toHaveBeenCalledTimes(3));
+    expect(logSet.mock.calls[2][0]).toMatchObject({ loadKg: 150 });
+  });
 });

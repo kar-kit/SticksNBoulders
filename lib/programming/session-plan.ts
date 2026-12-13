@@ -2,7 +2,7 @@ import type { SetForEstimate } from "@/lib/strength/e1rm";
 import { resolveMaxes, type EstimatedInput, type MaxKind, type ReferenceMaxEntry } from "@/lib/strength/reference-max";
 import type { PrescribableRpe } from "@/lib/logging/set";
 import { formatNumber, resolvePrefill, suggestionNote, type Suggestion } from "@/lib/logging/prefill";
-import { offerFromEasySet } from "@/lib/strength/easy-set-offer";
+import { offerFromEasySet, offerStepKg } from "@/lib/strength/easy-set-offer";
 import type { PlannedRow, PrescribedPercent } from "@/lib/logging/plan";
 import { loadNumber, type UnitPreference } from "@/lib/units";
 import { byPosition, type Prescription } from "./program";
@@ -108,6 +108,13 @@ export interface SetTarget {
    * and on every other kind.
    */
   percentLabel?: PrescribedPercent;
+  /**
+   * Set when the line's percentage is of ANOTHER lift (a reference row). Such a
+   * set is priced off that lift's max and never off today's sets of this one,
+   * so it is neither repriced from a logged set nor evidence for repricing one
+   * (`planRelativeFor`). Absent on every other set.
+   */
+  reference?: true;
   /** The set the synced weight was derived from, so the athlete can see why. */
   anchor: { loadKg: number; reps: number; rpe: number } | null;
   /**
@@ -359,6 +366,7 @@ export function targetsFor(
         synced: false,
         unresolved: r.unresolved,
         anchor: null,
+        reference: true,
         ...percentLabelOf(spec, name),
         snapshot: snapshotOf(line.reps, line.repMax, r.record ?? r.display, line.pauseSeconds),
         ...shownOf(line, r.shown ?? r.display),
@@ -671,24 +679,49 @@ export type PlanRelativeSuggestion = (
  * Never a percentage-only or blank-load row (they have the default-target
  * suggestion, and nothing prescribed an RPE for them to be early against), a
  * fixed weight (the coach's exact number), a backoff (priced off the line's
- * top set) or an RPE-only line (no planned load to scale).
+ * top set), an RPE-only line (no planned load to scale), or a reference row (a
+ * percentage of ANOTHER lift is priced off that lift's max, never off today's
+ * sets of this one: docs/reference-lift.md).
  *
  * Only the LAST working set speaks, as for the easy-set offer: how the day is
  * going now is the evidence, and a miss or an unrated set as the last word is
  * a reason to say nothing rather than reach back for an older one. The RPE it
- * is read against is the one the plan gave that slot (`targets[sets done - 1]`).
+ * is read against is the one the plan gave that slot (`targets[sets done - 1]`),
+ * and the slot has to be evidence itself:
+ *
+ * - a CAPPED slot with a load of the coach's. An RPE-only slot ("@8", the
+ *   athlete picks the weight) says nothing about whether the coach's load was
+ *   easy, and a reference slot was priced off another lift;
+ * - lifted at about the coach's load for it (no more than one plate step
+ *   under). A light set rated easy says the light set was easy, not that the
+ *   planned load would have been: 100 kg @ 6 where 127.5 @ 8 was prescribed
+ *   would otherwise put the next row on 157.5, 140% of what that set implies;
+ * - at about the row's reps (a rep apart at most; a range counts as the
+ *   whole range). The factor is read at the logged set's reps, and a set of
+ *   five does not speak for a single. Simpler than re-deriving it at the
+ *   row's reps, and it refuses rather than guesses.
  */
 function planRelativeFor(
   target: SetTarget,
   targets: readonly SetTarget[],
   logged: readonly LoggedForTarget[],
   suggest: PlanRelativeSuggestion,
+  unit: UnitPreference,
 ): Suggestion | null {
   if (target.backoff || target.kind !== "capped" || target.loadKg === null || target.synced) return null;
+  if (target.reference) return null;
   const working = logged.filter((set) => !set.isWarmup);
   const last = working.at(-1);
   const slot = targets[working.length - 1];
   if (!last || !slot || slot.backoff || slot.rpe === null) return null;
+  if (slot.kind !== "capped" || slot.loadKg === null || slot.reference) return null;
+  // Lighter than the coach's number for that slot by more than a plate step.
+  if (last.loadKg < slot.loadKg - offerStepKg(unit) - 1e-6) return null;
+  if (target.reps !== null) {
+    const low = target.reps - 1;
+    const high = (target.repMax ?? target.reps) + 1;
+    if (last.reps < low || last.reps > high) return null;
+  }
   return suggest({ ...last, rpe: last.rpe ?? null }, slot.rpe, target.loadKg);
 }
 
@@ -762,7 +795,7 @@ export function prescribeNewRows(
     // A capped line's coach number gives way to a suggestion only when the set
     // before it was rated easier than its slot's RPE. The coach's load is
     // taken out of the prefill so the suggestion outranks it (rule 1 vs 2).
-    const calibrated = planRelative ? planRelativeFor(target, targets, logged, planRelative) : null;
+    const calibrated = planRelative ? planRelativeFor(target, targets, logged, planRelative, unit) : null;
     const suggestion = blankSuggestion ?? calibrated;
     const prefill = resolvePrefill({
       ...prefillFrom(target),
@@ -805,6 +838,11 @@ export function prescribeNewRows(
     // carries that number instead.
     if (percent && !calibrated) priced.prescribedPercent = percent;
     else delete priced.prescribedPercent;
+    // What the coach had, kept on the row so a switch to held mid-session, or
+    // the set that moved it becoming a miss, can put it back (`PlannedRow.calibrated`).
+    if (calibrated && prefill.source === "suggested" && target.loadKg !== null) {
+      priced.calibrated = { planKg: target.loadKg, ...(percent ? { percent } : {}) };
+    } else delete priced.calibrated;
     // The athlete sees both numbers, the app's and the coach's, to choose
     // between: "suggested from RPE 6 @ 127.5 · plan 150".
     if (calibrated && prefill.source === "suggested" && target.loadKg !== null) {

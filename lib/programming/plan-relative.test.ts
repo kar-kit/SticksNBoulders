@@ -1,4 +1,4 @@
-import type { PlannedRow } from "@/lib/logging/plan";
+import { refreshBehind, withoutCalibration, type PlannedRow } from "@/lib/logging/plan";
 import { loadFromInput, loadIn } from "@/lib/units";
 import { planRelativeSuggestion } from "@/lib/logging/suggestion-gate";
 import type { SuggestionMode } from "@/lib/coach/suggestion-mode";
@@ -6,6 +6,7 @@ import type { Prescription } from "./program";
 import {
   planDay,
   prescribeNewRows,
+  referenceLookup,
   targetsFor,
   type LoggedForTarget,
   type PlanRelativeSuggestion,
@@ -203,10 +204,10 @@ describe("(d) plates", () => {
     // A 400 lb training max: 75% is 300 lb, x 34/32 = 318.75 lb, which floors to 315 lb.
     const plan = day(line({ id: "a", load: "75% @8" }), line({ id: "b", load: "75% @8" }));
     const maxes = { training: loadFromInput(400, "lb") };
-    const [next] = afterLogging(plan, [done(loadFromInput(280, "lb"), 6)], [row("r2")], { unit: "lb", maxes });
+    const [next] = afterLogging(plan, [done(loadFromInput(300, "lb"), 6)], [row("r2")], { unit: "lb", maxes });
     expect(next.suggested).toBe(true);
     expect(loadIn(next.loadKg!, "lb")).toBe(315);
-    expect(next.note).toBe("suggested from RPE 6 @ 280 · plan 300");
+    expect(next.note).toBe("suggested from RPE 6 @ 300 · plan 300");
   });
 });
 
@@ -392,5 +393,224 @@ describe("the coach's switch, at the gate", () => {
   });
   it("gives the Suggestion shape prefill ranks second when direct", () => {
     expect(planRelativeSuggestion("direct", logged, 8, 150)).toEqual({ loadKg: 157.5, fromRpe: 6, fromLoadKg: 127.5 });
+  });
+});
+
+describe("the set has to be evidence: lifted at about the coach's load for its slot", () => {
+  it("a light set rated easy says nothing: 100 kg @ 6 where 127.5 @ 8 was prescribed leaves set 3 on 150", () => {
+    const [next] = afterLogging(joeys(), [done(95, null), done(100, 6)], [row("r3")]);
+    expect(next.loadKg).toBe(150);
+    expect(next.suggested).toBe(false);
+    expect(next.note).toBeNull();
+    expect(next.prescribedPercent).toEqual({ percent: 95, basis: "training max" });
+  });
+
+  it("one plate step under is still the plan (125 for 127.5), a step and a bit is not (122.5)", () => {
+    expect(afterLogging(joeys(), [done(95, null), done(125, 6)], [row("r3")])[0].suggested).toBe(true);
+    expect(afterLogging(joeys(), [done(95, null), done(122.5, 6)], [row("r3")])[0].suggested).toBe(false);
+  });
+
+  it("heavier than the coach's number is still evidence (the factor is not scaled up for it)", () => {
+    const [next] = afterLogging(joeys(), [done(95, null), done(130, 6)], [row("r3")]);
+    expect(next.loadKg).toBe(157.5);
+    expect(next.note).toBe("suggested from RPE 6 @ 130 · plan 150");
+  });
+
+  it("the same step in pounds: 5 lb under is the plan, 10 lb under is not", () => {
+    const plan = day(line({ id: "a", load: "75% @8" }), line({ id: "b", load: "75% @8" }));
+    const maxes = { training: loadFromInput(400, "lb") };
+    const at = (lb: number) =>
+      afterLogging(plan, [done(loadFromInput(lb, "lb"), 6)], [row("r2")], { unit: "lb", maxes })[0];
+    expect(at(295).suggested).toBe(true);
+    expect(at(290).suggested).toBe(false);
+  });
+
+  it("an RPE-only slot is not evidence: 60 @ 6 on '@8' leaves the capped row on 150", () => {
+    const plan = day(line({ id: "a", load: "@8" }), line({ id: "b", load: "95% @9.5" }));
+    const [next] = afterLogging(plan, [done(60, 6)], [row("r2")]);
+    expect(next.loadKg).toBe(150);
+    expect(next.suggested).toBe(false);
+    expect(next.note).toBeNull();
+  });
+
+  it("a fixed-weight or percentage-only slot is not evidence either, only a capped one", () => {
+    for (const first of ["127.5", "80%"]) {
+      const plan = day(line({ id: "a", load: first }), line({ id: "b", load: "95% @9.5" }));
+      const [next] = afterLogging(plan, [done(127.5, 6)], [row("r2")]);
+      expect(next.suggested).toBe(false);
+      expect(next.loadKg).toBe(150);
+    }
+  });
+});
+
+describe("the set has to be about the row's reps", () => {
+  const fiveThenSingle = () =>
+    // 70% keeps the five under the stored max, so the session max stays out of it.
+    day(line({ id: "a", load: "70% @8", reps: 5 }), line({ id: "b", load: "95% @9.5", reps: 1 }));
+
+  it("five reps @ 6 does not reprice a single: 30/28 would give 160 where the single's own factor gives 157.5", () => {
+    const [next] = afterLogging(fiveThenSingle(), [done(110, 6, { reps: 5 })], [row("r2")]);
+    expect(next.loadKg).toBe(150);
+    expect(next.suggested).toBe(false);
+  });
+
+  it("a rep apart is close enough, and the factor is read at the logged set's reps", () => {
+    const plan = day(line({ id: "a", load: "80% @8", reps: 2 }), line({ id: "b", load: "95% @9.5", reps: 1 }));
+    const [next] = afterLogging(plan, [done(127.5, 6, { reps: 2 })], [row("r2")]);
+    // 2 @ 6 is six from failure, 2 @ 8 is four: 33/31 = 1.0645, 150 x 1.0645 = 159.7, floored.
+    expect(next.loadKg).toBe(157.5);
+    expect(next.suggested).toBe(true);
+  });
+
+  it("a rep range counts as the whole range, a rep either side", () => {
+    const plan = day(
+      line({ id: "a", load: "60% @8", reps: 3, repMax: 5 }),
+      line({ id: "b", load: "90% @9", reps: 3, repMax: 5 }),
+    );
+    const at = (reps: number) => afterLogging(plan, [done(95, 6, { reps })], [row("r2")])[0].suggested;
+    expect(at(2)).toBe(true);
+    expect(at(6)).toBe(true);
+    expect(at(1)).toBe(false);
+    expect(at(7)).toBe(false);
+  });
+
+  it("a row with no reps of its own is not refused on reps", () => {
+    const plan = day(line({ id: "a", load: "80% @8" }), line({ id: "b", load: "95% @9.5", reps: null }));
+    const [next] = afterLogging(plan, [done(127.5, 6, { reps: 3 })], [row("r2")]);
+    expect(next.suggested).toBe(true);
+  });
+});
+
+describe("a reference-lift capped row is not eligible", () => {
+  const bench = {
+    id: "m1",
+    exerciseId: "bench",
+    kind: "training",
+    valueKg: 150,
+    effectiveFrom: "2026-01-01T00:00:00Z",
+    recordedBy: "coach",
+  } as never;
+  const references = referenceLookup([bench], new Map(), new Date("2026-10-01T00:00:00Z"), () => "Bench Press");
+  const tempoDay = (second: string, first = "80% @8") =>
+    day(
+      line({ id: "a", exerciseId: "tempo-bench", load: first, referenceExerciseId: "bench" }),
+      line({ id: "b", exerciseId: "tempo-bench", load: second, referenceExerciseId: "bench" }),
+    );
+  const priced = (plan: ReturnType<typeof day>, logged: Done[]) => {
+    const targets = targetsFor(plan, {}, logged, references);
+    return prescribeNewRows(
+      [],
+      [row("r2", { exerciseId: "tempo-bench", loadKg: logged.at(-1)!.loadKg, reps: 1 })],
+      () => ({ logged, targets }),
+      "kg",
+      new Set(),
+      true,
+      null,
+      gate("direct"),
+    )[0];
+  };
+
+  it("a capped line of another lift's percentage keeps the coach's number after an easy set", () => {
+    const [slot, target] = targetsFor(tempoDay("95% @9.5"), {}, [done(120, 6)], references);
+    expect(slot.reference).toBe(true);
+    expect(target.loadKg).toBe(142.5);
+    const next = priced(tempoDay("95% @9.5"), [done(120, 6)]);
+    expect(next.loadKg).toBe(142.5);
+    expect(next.suggested).toBe(false);
+    expect(next.prescribedPercent).toEqual({ percent: 95, basis: "Bench Press" });
+  });
+
+  it("the same pair on the lift's own max does reprice, so it is the reference that stops it", () => {
+    const own = day(
+      line({ id: "a", exerciseId: "tempo-bench", load: "80% @8" }),
+      line({ id: "b", exerciseId: "tempo-bench", load: "95% @9.5" }),
+    );
+    const targets = targetsFor(own, { training: 150 }, [done(120, 6)]);
+    const next = prescribeNewRows(
+      [],
+      [row("r2", { exerciseId: "tempo-bench", loadKg: 120, reps: 1 })],
+      () => ({ logged: [done(120, 6)], targets }),
+      "kg",
+      new Set(),
+      true,
+      null,
+      gate("direct"),
+    )[0];
+    expect(next.suggested).toBe(true);
+  });
+});
+
+describe("a stale suggestion after the set that moved it is edited", () => {
+  const repriced = () => afterLogging(joeys(), AFTER_SET_2, [row("r3")])[0];
+
+  it("remembers what the coach had, on the row", () => {
+    expect(repriced().calibrated).toEqual({ planKg: 150, percent: { percent: 95, basis: "training max" } });
+    expect(afterLogging(joeys(), [done(95, null), done(127.5, 9)], [row("r3")])[0].calibrated).toBeUndefined();
+  });
+
+  const failedEdit = { exerciseId: "squat", loadKg: 127.5, reps: 1, isWarmup: false, failed: true };
+  const warmupEdit = { exerciseId: "squat", loadKg: 127.5, reps: 1, isWarmup: true };
+
+  it.each([
+    ["failed", failedEdit],
+    ["a warm-up", warmupEdit],
+  ])("set 2 edited to %s: row 3 is queued to be priced again", (_name, edited) => {
+    const rows = [repriced()];
+    const behind = refreshBehind(rows, edited);
+    expect([...behind.reprice]).toEqual(["r3"]);
+  });
+
+  it("set 2 edited to failed: pricing it again gives the coach's 150, label and all", () => {
+    const rows = [repriced()];
+    const behind = refreshBehind(rows, failedEdit);
+    const logged = [done(95, null), done(127.5, 6, { failed: true })];
+    const [next] = prescribeNewRows(
+      rows,
+      behind.rows,
+      () => ({ logged, targets: targetsFor(joeys(), MAXES, logged) }),
+      "kg",
+      behind.reprice,
+      true,
+      null,
+      gate("direct"),
+    );
+    expect(next.loadKg).toBe(150);
+    expect(next.suggested).toBe(false);
+    expect(next.note).toBeNull();
+    expect(next.calibrated).toBeUndefined();
+    expect(next.prescribedPercent).toEqual({ percent: 95, basis: "training max" });
+  });
+
+  it("a row nothing moved, or one the athlete touched, is not queued by a miss", () => {
+    expect(refreshBehind([row("r3", { loadKg: 150 })], failedEdit).reprice.size).toBe(0);
+    const typed = { ...repriced(), touched: true };
+    expect(refreshBehind([typed], failedEdit).reprice.size).toBe(0);
+  });
+});
+
+describe("a coach who flips to held mid-session", () => {
+  it("puts a repriced row back on the coach's number, label restored", () => {
+    const rows = [afterLogging(joeys(), AFTER_SET_2, [row("r3")])[0]];
+    const [back] = withoutCalibration(rows);
+    expect(back.loadKg).toBe(150);
+    expect(back.suggested).toBe(false);
+    expect(back.note).toBeNull();
+    expect(back.calibrated).toBeUndefined();
+    expect(back.prescribedPercent).toEqual({ percent: 95, basis: "training max" });
+  });
+
+  it("leaves a row the athlete has typed a load into, and rows nothing moved, as they are", () => {
+    const priced = afterLogging(joeys(), AFTER_SET_2, [row("r3")])[0];
+    const typed = { ...priced, loadKg: 155, suggested: false, note: null, touched: true };
+    const plain = row("r4", { loadKg: 150 });
+    const [a, b] = withoutCalibration([typed, plain]);
+    expect(a.loadKg).toBe(155);
+    expect(a.calibrated).toBeUndefined();
+    expect(b).toBe(plain);
+  });
+
+  it("hands back the same rows when none was moved", () => {
+    const rows = [row("r3", { loadKg: 150 })];
+    expect(withoutCalibration(rows)).toBe(rows);
   });
 });
