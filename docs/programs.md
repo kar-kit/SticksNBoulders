@@ -102,6 +102,28 @@ outline of blocks and weeks, and the week on screen.
   read, only the start date is saved and the editor says the days kept their
   dates.
 
+## One row per set in the builder
+
+The Day card draws each exercise as a header row (exercise, warm-up, sets,
+video, pause, backoff) over one row per set (reps, load, rest, note). There is
+no new column or collection: the rows are a view over the stored lines.
+
+- Adjacent lines of one exercise are one block. A line with a backoff ends its
+  block, and so does a line that carries its own warm-up, pause or video.
+- Identical sets stay one compact line (`set_count` 3). A set that differs
+  becomes its own line, next to the others in the same day, which is a shape
+  `planDay` and `targetsFor` already read: the logger and the percentage and
+  RPE suggestions see the same sets as before.
+- Exercise-level fields are written where the athlete side reads them:
+  warm-up on the first line, backoff on the last, pause and video on every line.
+- Sets 3 to 4 adds a row that copies the last; 3 to 2 drops the last. `5x3 @8`
+  typed into Sets still fills every row.
+- Saving only touches lines that change. The first line keeps its id through
+  any edit; adjacent identical lines merge into it when the block is next
+  saved. Lines are added at the end of the day and put back with one `reorder`.
+- Code: `lib/programming/set-rows.ts` (pure, tested); the grid is
+  `components/coach/program-editor.tsx`.
+
 ## Logged work is immutable; prescriptions are not
 
 - Program writes never touch `sessions` or `sets` (asserted in
