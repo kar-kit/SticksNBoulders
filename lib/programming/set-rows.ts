@@ -16,12 +16,15 @@ import { isPrescribableRpe } from "@/lib/logging/set";
  *     suggestion paths see the same sets they always did.
  *
  * A run of adjacent lines of one exercise is a GROUP, drawn as one exercise
- * header (warm-up, sets, video, pause, backoff) over one row per set. Fields
+ * header (video, pause, backoff) over one row per set. Fields
  * that belong to the exercise rather than to a set live on the header and are
  * written to the right line when the group is saved:
  *
  *   warm-up   first line only: each line's warm-ups become blank rows in the
- *             logger, so repeating them would multiply them
+ *             logger, so repeating them would multiply them. In the builder a
+ *             warm-up is a tagged row at the top of the exercise, and the
+ *             count of them is all that is stored: a warm-up row has no reps,
+ *             load or RPE of its own, because the logger never reads any
  *   pause     every line (it rides in each set's snapshot)
  *   video     every line (a flagged line asks for a clip on each of its sets)
  *   backoff   last line only: it runs after the line's own sets
@@ -129,7 +132,7 @@ export function setRowsOf(group: readonly Prescription[]): SetRow[] {
   return rows;
 }
 
-/** The sets after "Sets" is changed to `count`: a new row copies the last, a shorter list drops from the end. */
+/** The sets after the row count changes to `count`: a new row copies the last, a shorter list drops from the end. */
 export function resizeSets(sets: readonly SetSpec[], count: number): SetSpec[] {
   const next = sets.slice(0, count);
   const last = sets.at(-1);
@@ -325,10 +328,31 @@ export function composeRpe(load: string | null | undefined, rpe: number | null):
   return { ok: false, reason: "An RPE goes with a percentage or no load, like 75% @8. Clear the RPE to type a weight" };
 }
 
-/** What a typed load cell becomes: an RPE typed with it (`75% @8`, `@7`) wins, else the row keeps the RPE it had. */
+/**
+ * Why a row's RPE cell is switched off, or null when it takes one. The RPE
+ * rides inside the load text (`75% @8`, `@7`), and that grammar has no form
+ * for a fixed weight or words with an RPE, so the cell is disabled rather than
+ * left to refuse after the coach has typed.
+ */
+export function rpeBlockedReason(stored: string | null | undefined): string | null {
+  const text = splitRpe(stored).load;
+  const spec = text ? parsePrescription(text) : null;
+  if (spec?.kind === "fixed") return "RPE does not apply to a fixed weight";
+  if (spec?.kind === "freeform") return "RPE does not apply to a load written as words";
+  return null;
+}
+
+/**
+ * What a typed load cell becomes: an RPE typed with it (`75% @8`, `@7`) wins,
+ * else the row keeps the RPE it had. A fixed weight or words cannot carry one,
+ * so typing one over a row that had an RPE leaves the row with the weight and
+ * no RPE; its RPE cell then shows as off, with the reason.
+ */
 export function mergeLoad(typed: string | null | undefined, currentRpe: number | null): Composed {
   const split = splitRpe(typed);
-  return composeRpe(split.load, split.rpe ?? currentRpe);
+  if (split.rpe !== null) return composeRpe(split.load, split.rpe);
+  const kept = composeRpe(split.load, currentRpe);
+  return kept.ok ? kept : composeRpe(split.load, null);
 }
 
 /** `7`, `7.5`, `@7`, `rpe 7`, or empty for none. The coach's scale: 6 to 10 in halves. */
@@ -338,4 +362,46 @@ export function parseRpeCell(text: string): { ok: true; value: number | null } |
   const value = /^\d+(?:\.\d+)?$/.test(trimmed) ? Number(trimmed) : NaN;
   if (!isPrescribableRpe(value)) return { ok: false, reason: "RPE is 6 to 10, in halves, like 7 or 7.5" };
   return { ok: true, value };
+}
+
+/* -------------------------------------------------------------------------
+ * Warm-up tags
+ * ---------------------------------------------------------------------- */
+
+/** True when a set row holds something a coach typed: reps, a load, an RPE, a rest or a note. */
+export const hasContent = (spec: SetSpec): boolean =>
+  spec.reps !== null || spec.load !== null || spec.restSeconds !== null || spec.notes !== null;
+
+/**
+ * Tags working row `index` as a warm-up. Warm-ups are stored as a count on the
+ * first line and sit above the working sets, so the row leaves the working
+ * list and the count grows by one: it lands at the bottom of the warm-up
+ * block. Null when it is the last working row (an exercise keeps one).
+ */
+export function tagWarmup(
+  sets: readonly SetSpec[],
+  header: GroupHeader,
+  index: number,
+): { sets: SetSpec[]; header: GroupHeader } | null {
+  if (sets.length < 2 || index < 0 || index >= sets.length) return null;
+  return { sets: sets.filter((_, i) => i !== index), header: { ...header, warmupSets: (header.warmupSets ?? 0) + 1 } };
+}
+
+/**
+ * Takes a warm-up row back to a working set, at the first working position,
+ * as a copy of the set that was first. Null when there is no warm-up to take.
+ */
+export function untagWarmup(
+  sets: readonly SetSpec[],
+  header: GroupHeader,
+): { sets: SetSpec[]; header: GroupHeader } | null {
+  const count = header.warmupSets ?? 0;
+  if (count < 1 || sets.length === 0) return null;
+  return { sets: [{ ...sets[0] }, ...sets], header: { ...header, warmupSets: count > 1 ? count - 1 : null } };
+}
+
+/** One fewer warm-up row. */
+export function dropWarmup(header: GroupHeader): GroupHeader | null {
+  const count = header.warmupSets ?? 0;
+  return count < 1 ? null : { ...header, warmupSets: count > 1 ? count - 1 : null };
 }

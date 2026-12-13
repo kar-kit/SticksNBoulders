@@ -57,8 +57,15 @@ export const OPTIONAL_COLUMNS = ["pause", "backoff"] as const;
 export type OptionalColumn = (typeof OPTIONAL_COLUMNS)[number];
 
 /** The columns every line shows, left to right: what the headers, the arrow keys and `data-cell` count. */
-export type GridColumn = Exclude<Column, OptionalColumn>;
-export const GRID_COLUMNS = COLUMNS.filter((c): c is GridColumn => !(OPTIONAL_COLUMNS as readonly Column[]).includes(c));
+export type GridColumn = Exclude<Column, OptionalColumn | "warmup" | "sets">;
+/**
+ * The builder grid draws no Sets or Warm-up column: an exercise is one row per
+ * set, and a warm-up is a tag on a row. Both stay columns for the line-level
+ * readers (`cellText`, `commitCell`, the progression shorthand).
+ */
+export const GRID_COLUMNS = COLUMNS.filter(
+  (c): c is GridColumn => !(OPTIONAL_COLUMNS as readonly Column[]).includes(c) && c !== "warmup" && c !== "sets",
+);
 
 /**
  * Whether a line draws an optional field. `added` is the coach having just
@@ -82,8 +89,8 @@ const BASIS_WORDS: Record<MaxKind, string> = {
 
 const trim = (value: number) => (Number.isInteger(value) ? String(value) : String(Number(value.toFixed(2))));
 
-/** What an empty load cell says: what it takes, not that something is wrong. */
-export const EMPTY_LOAD = "No load yet · type 75%, @8 or 142.5";
+/** The one-time hint for the Load column: what the cell takes. It sits in the column header, not on every row. */
+export const LOAD_HINT = "75%, @8 or 142.5";
 
 /**
  * What the coach's typing landed as, in words, shown beside the load cell.
@@ -102,9 +109,9 @@ export function describeLoad(
   reference?: string | null,
 ): { kind: PrescriptionKind | null; label: string } {
   const spec = text ? parsePrescription(text) : null;
-  // An empty cell says what it takes. The bare "No load" read as a fault on
-  // a row that simply had not been typed yet (Joey's screenshot, Oct 2026).
-  if (!spec) return { kind: null, label: reference ? `No load · a percentage here is of ${reference}` : EMPTY_LOAD };
+  // An empty cell says nothing unless a percentage typed here would be of
+  // another lift: what it takes is in the column header (`LOAD_HINT`).
+  if (!spec) return { kind: null, label: reference ? `No load · a percentage here is of ${reference}` : "" };
   const of = (percent: number, basis: MaxKind) =>
     reference ? `${trim(percent)}% of ${reference} (${BASIS_WORDS[basis]})` : `${trim(percent)}% of ${BASIS_WORDS[basis]}`;
   switch (spec.kind) {
@@ -702,12 +709,20 @@ export function moveCell(
     for (let col = at.col + step; col >= 0 && col < size.cols; col += step) if (has(at.row, col)) return { row: at.row, col };
     return null;
   };
+  // Up and down pass over a row that holds no cell at all (a set row's "+ Set" strip).
+  const vertical = (step: 1 | -1): CellAt | null => {
+    for (let row = at.row + step; row >= 0 && row < size.rows; row += step) {
+      const found = nearest(clampRow(row), at.col);
+      if (found) return found;
+    }
+    return null;
+  };
   switch (key) {
     case "ArrowUp":
-      return at.row > 0 ? nearest(at.row - 1, at.col) : null;
+      return vertical(-1);
     case "ArrowDown":
     case "Enter":
-      return at.row < size.rows - 1 ? nearest(clampRow(at.row + 1), at.col) : null;
+      return vertical(1);
     case "ArrowLeft":
       return caret.atStart ? sideways(-1) : null;
     case "ArrowRight":

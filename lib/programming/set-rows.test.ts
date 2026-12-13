@@ -6,6 +6,7 @@ import {
   applySetOp,
   composeRpe,
   mergeLoad,
+  rpeBlockedReason,
   parseRpeCell,
   splitRpe,
   groupLines,
@@ -333,8 +334,17 @@ describe("a set's RPE is its own cell, stored in the load text the logger parses
   it("refuses an RPE with a kilo load or words, rather than store text that loses the RPE", () => {
     expect(composeRpe("142.5", 8)).toMatchObject({ ok: false });
     expect(composeRpe("work up", 8)).toMatchObject({ ok: false });
-    expect(mergeLoad("142.5", 8)).toMatchObject({ ok: false });
+    // A typed weight over a row that had an RPE keeps the weight and drops the RPE: the cell is off beside it.
+    expect(mergeLoad("142.5", 8)).toEqual({ ok: true, load: "142.5" });
+    expect(mergeLoad("work up", 8)).toEqual({ ok: true, load: "work up" });
     expect(mergeLoad("142.5", null)).toEqual({ ok: true, load: "142.5" });
+  });
+
+  it("says why an RPE cell is off: a fixed weight or words, never a percentage, an RPE or nothing", () => {
+    expect(rpeBlockedReason("142.5")).toBe("RPE does not apply to a fixed weight");
+    expect(rpeBlockedReason("140 kg")).toBe("RPE does not apply to a fixed weight");
+    expect(rpeBlockedReason("work up")).toBe("RPE does not apply to a load written as words");
+    for (const ok of [null, "", "75%", "@8", "75% @8"]) expect(rpeBlockedReason(ok)).toBeNull();
   });
 
   it("a typed @7 in the load cell is RPE 7, and a typed load keeps the row's RPE", () => {

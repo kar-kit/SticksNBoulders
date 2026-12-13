@@ -104,9 +104,11 @@ outline of blocks and weeks, and the week on screen.
 
 ## One row per set in the builder
 
-The Day card draws each exercise as a header row (exercise, warm-up, sets,
-video, pause, backoff) over one row per set (reps, load, rest, note). There is
-no new column or collection: the rows are a view over the stored lines.
+The Day card draws each exercise as a header row (exercise, video, pause,
+backoff) over one row per set (warm-up tag, reps, load, RPE, rest, note), then a
+"+ Set" button under the last row. There is no Sets or Warm-up column and no new
+storage: the rows are a view over the stored lines, and the row count is the set
+count.
 
 - Adjacent lines of one exercise are one block. A line with a backoff ends its
   block, and so does a line that carries its own warm-up, pause or video.
@@ -115,15 +117,28 @@ no new column or collection: the rows are a view over the stored lines.
   `planDay` and `targetsFor` already read: the logger and the percentage and
   RPE suggestions see the same sets as before.
 - Exercise-level fields are written where the athlete side reads them:
-  warm-up on the first line, backoff on the last, pause and video on every line.
+  backoff on the last line, pause and video on every line.
+- Warm-up is a tag (W) on a row, stored as the first line's `warmup_sets`
+  count. The logger reads only that count and lays out that many blank warm-up
+  rows ahead of the first working set (`remainingShape`), so the builder draws
+  warm-ups as the first rows and gives them no reps, load or RPE cells: there
+  is nothing a coach could type that would be lost. Checking W on a working row
+  moves it into that top block and clears the cells it held (the strip above
+  the rows says so); unchecking a warm-up puts a working set back at the first
+  working position as a copy of the set that was first. The last working row
+  cannot be tagged.
 - RPE is its own cell per set but is stored inside the load text the parser
   already reads: no load plus RPE 7 is `@7`, a percentage plus RPE 8 is
   `75% @8` (the capped form). A typed `@7` in the load cell is the same thing.
-  A kilo load or freeform words with an RPE is refused, because the grammar
-  would read it as words and lose the RPE (`splitRpe` / `composeRpe`).
-- "+ Set" copies the previous row whole; each row has its own ×, and an
-  exercise keeps at least one. Sets 3 to 4 adds a row that copies the last; 3 to 2 drops the last. `5x3 @8`
-  typed into Sets still fills every row.
+  A fixed weight (`142.5`, `140 kg`) or freeform words cannot carry an RPE, so
+  the row's RPE cell is switched off with the reason beside it
+  (`rpeBlockedReason`); clearing the load switches it back on. Typing a weight
+  over a row that had an RPE keeps the weight and drops the RPE.
+- The Load column header says once what the cell takes ("Load (75%, @8 or
+  142.5)"); rows carry no helper text, only what a typed load landed as.
+- "+ Set" copies the last row whole (reps, load, RPE, rest, note; never a
+  warm-up tag); each row has its own ×, and an exercise keeps at least one
+  working set.
 - Saving only touches lines that change. The first line keeps its id through
   any edit; adjacent identical lines merge into it when the block is next
   saved. Lines are added at the end of the day and put back with one `reorder`.

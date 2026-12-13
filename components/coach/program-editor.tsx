@@ -36,15 +36,14 @@ import {
   formatRepsCell,
   formatRestCell,
   GRID_COLUMNS,
+  LOAD_HINT,
   loadPreview,
   moveCell,
   OPTIONAL_COLUMNS,
   optionShown,
-  parseSetsCell,
   parseShorthand,
   previewDate,
   rememberedReference,
-  splitReference,
   weekState,
   type Column,
   type GridColumn,
@@ -72,14 +71,19 @@ import type { EditorLanding, EditorView } from "@/lib/coach/adjust-program";
 import { fetchLoggedDayIds, fetchProgramTree, sendProgramOp } from "@/lib/programming/program-store";
 import {
   applySetOp,
+  dropWarmup,
   groupLines,
+  hasContent,
   headerOf,
   mergeLoad,
+  rpeBlockedReason,
   splitRpe,
   planGroup,
   resizeSets,
   runPlan,
   setRowsOf,
+  tagWarmup,
+  untagWarmup,
   type GroupPlan,
   type SetRow,
   type SetSpec,
@@ -173,6 +177,10 @@ const COLUMN_LABEL: Record<Column, string> = {
   video: "Video",
 };
 
+/** The column header's own wording: the Load column says once what it takes, in brackets. */
+const HEADER_LABEL: Partial<Record<Column, string>> = { load: `Load (${LOAD_HINT})` };
+const headerLabel = (column: Column) => HEADER_LABEL[column] ?? COLUMN_LABEL[column];
+
 const STATE_WORD = { draft: "Draft", live: "Live", logged: "Logged" } as const;
 
 /**
@@ -184,19 +192,11 @@ const PHONE_CELL =
   "max-md:before:mb-1 max-md:before:block max-md:before:font-mono max-md:before:text-label max-md:before:text-muted-2 max-md:before:uppercase max-md:before:content-[attr(data-label)]";
 
 /**
- * Columns each cell spans in the twelve-column phone card: warm-up | sets |
- * reps (three small numbers), load alone (its kilos line needs the width),
- * rest | note, video. The exercise takes eight of the first row, with its
- * options under it, and the + menu and remove the other four.
+ * Columns the exercise header's cells span in the twelve-column phone card:
+ * just the video toggle, under the exercise. The exercise takes eight of the
+ * first row, with its options under it, and the + menu and remove the other four.
  */
-const PHONE_SPAN: Record<Exclude<GridColumn, "exercise">, string> = {
-  warmup: "col-span-4",
-  sets: "col-span-4",
-  reps: "col-span-4",
-  load: "col-span-12",
-  rpe: "col-span-4",
-  rest: "col-span-4",
-  notes: "col-span-8",
+const PHONE_SPAN: Partial<Record<GridColumn, string>> = {
   video: "col-span-4",
 };
 
@@ -211,16 +211,26 @@ function cellAt(row: number, col: GridColumn | OptionalColumn | number): string 
 }
 
 /**
- * An exercise is a header row (exercise, warm-up, sets, video, its options)
- * over one row per set (reps, load, rest, note). The columns are shared, so
- * each kind of row holds some of them; the arrow keys step between what exists.
+ * An exercise is a header row (exercise, video, its options) over one row per
+ * set (the warm-up tag, reps, load, RPE, rest, note), then a "+ Set" strip. A
+ * warm-up row holds only its tag. The columns are shared, so each kind of row
+ * holds some of them; the arrow keys step between what exists.
  */
 const SET_COLUMNS = ["reps", "load", "rpe", "rest", "notes"] as const satisfies readonly GridColumn[];
 type SetColumn = (typeof SET_COLUMNS)[number];
 const SET_WORD: Record<SetColumn, string> = { reps: "reps", load: "load", rpe: "RPE", rest: "rest", notes: "note" };
 const columnIndex = (column: GridColumn) => GRID_COLUMNS.indexOf(column);
-const HEAD_CELLS: ReadonlySet<number> = new Set((["exercise", "warmup", "sets", "video"] as const).map(columnIndex));
+const HEAD_CELLS: ReadonlySet<number> = new Set((["exercise", "video"] as const).map(columnIndex));
 const SET_CELLS: ReadonlySet<number> = new Set(SET_COLUMNS.map(columnIndex));
+/**
+ * A warm-up row holds its tag and nothing else (no reps, load or RPE to lose),
+ * and the "+ Set" strip is a button: neither is a grid cell, so the arrows pass
+ * over them and Tab reaches them.
+ */
+const NO_CELLS: ReadonlySet<number> = new Set();
+
+/** The hint a warm-up block carries, once. */
+const WARMUP_HINT = "Warm-ups sit first; the athlete picks their own weights";
 
 /** Phone card spans for a set row: reps beside load, then RPE beside rest, then the note. */
 const PHONE_SPAN_SET: Record<SetColumn, string> = {
@@ -233,9 +243,14 @@ const PHONE_SPAN_SET: Record<SetColumn, string> = {
 
 type GridRow =
   | { kind: "head"; group: Prescription[]; gi: number; key: string }
-  | { kind: "set"; group: Prescription[]; gi: number; key: string; set: SetRow };
+  /** A warm-up: the first rows under the exercise, `at` is its 0-based place among them. */
+  | { kind: "warm"; group: Prescription[]; gi: number; key: string; at: number }
+  | { kind: "set"; group: Prescription[]; gi: number; key: string; set: SetRow }
+  /** The "+ Set" strip under the last row. */
+  | { kind: "add"; group: Prescription[]; gi: number; key: string };
 
 const totalSets = (group: readonly Prescription[]) => group.reduce((n, line) => n + line.setCount, 0);
+const warmupCount = (group: readonly Prescription[]) => Math.max(0, group[0].warmupSets ?? 0);
 
 /** The group as one line for the cells that speak for the exercise: total sets, the backoff of its last line. */
 const headerLine = (group: readonly Prescription[]): Prescription => ({
@@ -243,6 +258,63 @@ const headerLine = (group: readonly Prescription[]): Prescription => ({
   setCount: totalSets(group),
   backoff: headerOf(group).backoff,
 });
+
+/** "Set 3" and, beside it, what can be done to the row as a whole. */
+function SetLabel({ n, children }: { n: number; children: React.ReactNode }) {
+  return (
+    <div className="flex min-h-10 items-center gap-2 px-2 md:min-h-9">
+      <span className="font-mono text-label uppercase text-muted-2">Set {n}</span>
+      {children}
+    </div>
+  );
+}
+
+/**
+ * The W tag: a checkbox under a compact chip, so Space flips it and a screen
+ * reader hears "Squat set 2 warm-up, checkbox". "W" on a wide screen, the word
+ * on a phone, where there is room for it.
+ */
+function WarmupChip({
+  label,
+  checked,
+  disabled,
+  title,
+  onChange,
+  ...rest
+}: {
+  label: string;
+  checked: boolean;
+  disabled: boolean;
+  title?: string;
+  onChange: () => void;
+} & Omit<React.InputHTMLAttributes<HTMLInputElement>, "onChange" | "checked" | "disabled" | "title">) {
+  return (
+    <label title={title} className={cn("relative inline-flex", disabled ? "cursor-not-allowed" : "cursor-pointer")}>
+      <input
+        type="checkbox"
+        aria-label={label}
+        checked={checked}
+        disabled={disabled}
+        onChange={onChange}
+        className="peer sr-only"
+        {...rest}
+      />
+      <span
+        aria-hidden="true"
+        className={cn(
+          "inline-flex h-7 min-w-7 items-center justify-center rounded-chip px-2 text-caption transition-control",
+          "peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-accent-line",
+          "max-md:h-8",
+          checked ? "bg-accent-fill font-bold text-on-accent" : "border border-border text-muted",
+          disabled && "opacity-50",
+        )}
+      >
+        <span className="md:hidden">Warm-up</span>
+        <span className="max-md:hidden">W</span>
+      </span>
+    </label>
+  );
+}
 
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
@@ -1426,6 +1498,8 @@ function DayEditor({
   /** Times the server turned a cell's save down: each puts the cell's text back, which a typed-in cell would otherwise keep. */
   const [refusals, setRefusals] = useState<Record<string, number>>({});
   const [swapping, setSwapping] = useState<string | null>(null);
+  /** What turning a row into a warm-up cleared, by the exercise's first line: said above its warm-up rows until the next change. */
+  const [cleared, setCleared] = useState<Record<string, string>>({});
   /** Removing this day: dimmed until the tree comes back without it, or back if it failed. */
   const [leaving, setLeaving] = useState(false);
   /**
@@ -1463,7 +1537,9 @@ function DayEditor({
     groups.forEach((group, gi) => {
       const key = aliases.get(group[0].id) ?? group[0].id;
       out.push({ kind: "head", group, gi, key });
+      for (let at = 0; at < warmupCount(group); at++) out.push({ kind: "warm", group, gi, key: `${key}:warm${at}`, at });
       for (const set of setRowsOf(group)) out.push({ kind: "set", group, gi, key: `${key}:set${set.index}`, set });
+      out.push({ kind: "add", group, gi, key: `${key}:add` });
     });
     return out;
   }, [groups, aliases]);
@@ -1484,7 +1560,8 @@ function DayEditor({
     if (!focusAfter) return;
     const head = rows.findIndex((r) => r.kind === "head" && r.group.some((l) => l.id === focusAfter.lineId));
     if (head < 0) return;
-    const row = (SET_COLUMNS as readonly string[]).includes(focusAfter.col) ? head + 1 : head;
+    const firstSet = rows.findIndex((r, i) => i > head && r.kind === "set");
+    const row = (SET_COLUMNS as readonly string[]).includes(focusAfter.col) && firstSet > head ? firstSet : head;
     grid.current?.querySelector<HTMLElement>(`[data-cell="${cellAt(row, focusAfter.col)}"]`)?.focus();
     void (async () => {
       await Promise.resolve();
@@ -1493,6 +1570,11 @@ function DayEditor({
   }, [focusAfter, rows]);
 
   const section = useRef<HTMLElement>(null);
+  /** Puts the keyboard back on a row's W tag after a tag moved it: `selector` finds the row inside the exercise. */
+  const focusRow = async (firstLineId: string, selector: string) => {
+    await tick();
+    grid.current?.querySelector<HTMLElement>(`tr[data-group="${firstLineId}"]${selector} input[type="checkbox"]`)?.focus();
+  };
   const focusCell = (row: number, col: number | OptionalColumn) =>
     grid.current?.querySelector<HTMLElement>(`[data-cell="${cellAt(row, col)}"]`)?.focus();
   /** This day's "Add exercise" field: where Enter on the last row goes, to type the next line. */
@@ -1543,7 +1625,7 @@ function DayEditor({
       case "ArrowLeft":
         return caret.atStart ? { row, col: 0 } : null;
       case "ArrowRight":
-        return caret.atEnd ? { row, col: 1 } : null;
+        return caret.atEnd ? { row, col: columnIndex("video") } : null;
       default:
         return null;
     }
@@ -1579,7 +1661,9 @@ function DayEditor({
     const next =
       typeof col === "number"
         ? moveCell({ row, col }, event.key, { rows: rows.length, cols: GRID_COLUMNS.length }, caret, (r, c) =>
-            (rows[r]?.kind === "head" ? HEAD_CELLS : SET_CELLS).has(c),
+            (({ head: HEAD_CELLS, warm: NO_CELLS, set: SET_CELLS, add: NO_CELLS })[rows[r]?.kind ?? "add"] as ReadonlySet<number>).has(c) &&
+            // A cell switched off (an RPE beside a fixed weight) cannot take the focus: step past it.
+            !grid.current?.querySelector<HTMLInputElement>(`[data-cell="${r}-${c}"]:disabled`),
           )
         : moveInOption(row, col, event.key, caret);
     if (event.key === "Enter") {
@@ -1629,6 +1713,12 @@ function DayEditor({
     firstLineId: string,
     build: (group: Prescription[]) => { sets: SetSpec[]; header: ReturnType<typeof headerOf> } | null,
   ): Promise<string | null> => {
+    setCleared((prev) => {
+      if (!(firstLineId in prev)) return prev;
+      const next = { ...prev };
+      delete next[firstLineId];
+      return next;
+    });
     const job = async (): Promise<string | null> => {
       const group = latest.current.groups.find((g) => g[0].id === firstLineId);
       const next = group ? build(group) : null;
@@ -1649,10 +1739,10 @@ function DayEditor({
     return result;
   };
 
-  /** Warm-up, pause, backoff and video belong to the exercise: one write, to the line each one lives on. */
+  /** Pause, backoff and video belong to the exercise: one write, to the line each one lives on. */
   const commitHeader = async (
     group: Prescription[],
-    column: "warmup" | "pause" | "backoff" | "video",
+    column: "pause" | "backoff" | "video",
     text: string,
     cell: Element | null,
   ) => {
@@ -1666,57 +1756,16 @@ function DayEditor({
       return;
     }
     clearError(key);
-    const { warmupSets, pauseSeconds, backoff, videoRequired } = result.op;
+    const { pauseSeconds, backoff, videoRequired } = result.op;
     const failed = await write(first.id, (current) => ({
       sets: setRowsOf(current).map((r) => r.spec),
       header: {
         ...headerOf(current),
-        ...(warmupSets !== undefined ? { warmupSets } : {}),
         ...(pauseSeconds !== undefined ? { pauseSeconds } : {}),
         ...(backoff !== undefined ? { backoff } : {}),
         ...(videoRequired !== undefined ? { videoRequired } : {}),
       },
     }));
-    settle(key, failed, cell);
-  };
-
-  /**
-   * The Sets cell: how many rows. A new row copies the last; fewer drops from
-   * the end. `5x3 @8` still fills reps and load on every row at once.
-   */
-  const commitSets = async (group: Prescription[], text: string, cell: Element | null) => {
-    const first = group[0];
-    const key = `${first.id}:sets`;
-    if (text.trim() === String(totalSets(group))) return;
-    const shorthand = parseShorthand(text);
-    const parsed = shorthand ?? parseSetsCell(text);
-    if (!parsed.ok) {
-      setErrors((prev) => ({ ...prev, [key]: parsed.reason }));
-      flash(cell, "failed");
-      return;
-    }
-    const typed = shorthand?.ok ? shorthand.value : null;
-    const count = typed ? typed.setCount : (parsed.value as number);
-    if (typed?.load !== undefined && typed.load.length > 120) {
-      setErrors((prev) => ({ ...prev, [key]: "Load is 120 characters at most" }));
-      flash(cell, "failed");
-      return;
-    }
-    clearError(key);
-    const failed = await write(first.id, (current) => {
-      let sets = setRowsOf(current).map((r) => r.spec);
-      if (typed) {
-        const named = typed.load !== undefined ? splitReference(typed.load, exercises) : null;
-        sets = sets.map((spec) => ({
-          ...spec,
-          reps: typed.reps,
-          repMax: typed.repMax,
-          ...(named ? { load: named.load.trim() || null } : {}),
-          ...(named && named.reference !== undefined ? { referenceExerciseId: named.reference } : {}),
-        }));
-      }
-      return { sets: resizeSets(sets, count), header: headerOf(current) };
-    });
     settle(key, failed, cell);
   };
 
@@ -1731,7 +1780,7 @@ function DayEditor({
     const key = `${first.id}:set${row.set.index}:${column}`;
     // A whole line typed into one set (`3x5 @8`) has nowhere to go: say so.
     if ((column === "reps" || column === "load") && parseShorthand(text)) {
-      setErrors((prev) => ({ ...prev, [key]: "One set here: type reps or a load. Use Sets for 3x5" }));
+      setErrors((prev) => ({ ...prev, [key]: "One row is one set: type its reps or its load" }));
       flash(cell, "failed");
       return;
     }
@@ -1778,13 +1827,44 @@ function DayEditor({
       return { sets: resizeSets(sets, sets.length + 1), header: headerOf(current) };
     });
 
-  /** Takes one set row away. An exercise keeps at least one. */
+  /** Takes one working set row away. An exercise keeps at least one. */
   const removeSet = (group: Prescription[], index: number) =>
     write(group[0].id, (current) => {
       const sets = setRowsOf(current).map((r) => r.spec);
       if (sets.length < 2 || index >= sets.length) return null;
       return { sets: sets.filter((_, i) => i !== index), header: headerOf(current) };
     });
+
+  /** Takes one warm-up row away: the count on the first line drops by one. */
+  const removeWarmup = (group: Prescription[]) =>
+    write(group[0].id, (current) => {
+      const header = dropWarmup(headerOf(current));
+      return header ? { sets: setRowsOf(current).map((r) => r.spec), header } : null;
+    });
+
+  /**
+   * The W tag on a working row. It becomes a warm-up and joins the block at
+   * the top; a typed reps, load, RPE, rest or note on it is not kept, because
+   * a warm-up is stored as a count and the logger reads no more than that, so
+   * the strip above the rows says what was cleared.
+   */
+  const tagAsWarmup = async (group: Prescription[], index: number, n: number) => {
+    const first = group[0].id;
+    let cleared: string | null = null;
+    const failed = await write(first, (current) => {
+      const sets = setRowsOf(current).map((r) => r.spec);
+      const next = tagWarmup(sets, headerOf(current), index);
+      if (!next) return null;
+      cleared = hasContent(sets[index]) ? `Set ${n} is now a warm-up. Its reps, load, RPE, rest and note were cleared.` : null;
+      return next;
+    });
+    if (!failed && cleared) setCleared((prev) => ({ ...prev, [first]: cleared as string }));
+    return failed;
+  };
+
+  /** The W tag taken off a warm-up row: a working set at the first working position, copying the set that was first. */
+  const untagWarmupRow = (group: Prescription[]) =>
+    write(group[0].id, (current) => untagWarmup(setRowsOf(current).map((r) => r.spec), headerOf(current)));
 
   const exerciseCell = (lineId: string) => grid.current?.querySelector(`tr[data-line="${lineId}"] > td`) ?? null;
   const swapExercise = async (group: Prescription[], exerciseId: string) => {
@@ -1921,7 +2001,7 @@ function DayEditor({
       updatedAt: "",
     };
     setPending((prev) => [...prev, { key, line: placeholder, status: "saving" }]);
-    setFocusAfter({ lineId: key, col: "sets" });
+    setFocusAfter({ lineId: key, col: "reps" });
 
     const claim = (rowId: string, line: Prescription | null): ProgramOpInput[] => {
       setPending((prev) => prev.filter((p) => p.key !== key));
@@ -2089,7 +2169,7 @@ function DayEditor({
           <tr className="text-left font-mono text-label uppercase text-muted-2">
             {GRID_COLUMNS.map((column) => (
               <th key={column} scope="col" className="px-1 pb-1 font-normal">
-                {COLUMN_LABEL[column]}
+                {headerLabel(column)}
               </th>
             ))}
             <th aria-label="Actions" />
@@ -2108,9 +2188,94 @@ function DayEditor({
               else if (!waiting) setGone((prev) => new Set([...prev, ...group.map((l) => l.id)]));
             };
 
+            if (r.kind === "add") {
+              return (
+                <tr
+                  key={r.key}
+                  data-add-set={first.id}
+                  aria-hidden={out || undefined}
+                  className={cn("align-top", "max-md:block max-md:py-1.5", out && "pointer-events-none animate-row-out")}
+                >
+                  <td colSpan={8} className="px-0 pb-1 pt-0.5 md:px-1">
+                    {editable ? (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        aria-label={`Add set to ${name}`}
+                        disabled={waiting !== null || out}
+                        onClick={() => void addSet(group)}
+                        className="max-md:h-10"
+                      >
+                        + Set
+                      </Button>
+                    ) : null}
+                  </td>
+                </tr>
+              );
+            }
+
+            if (r.kind === "warm") {
+              const n = r.at + 1;
+              const note = r.at === 0 ? cleared[first.id] : undefined;
+              return (
+                <tr
+                  key={r.key}
+                  data-line={first.id}
+                  data-group={first.id}
+                  data-warmup={n}
+                  aria-label={`${title} line ${gi + 1}: ${name}, set ${n}, warm-up`}
+                  aria-hidden={out || undefined}
+                  className={cn(
+                    "align-top",
+                    "max-md:grid max-md:grid-cols-12 max-md:gap-x-2 max-md:gap-y-2 max-md:py-1.5",
+                    out ? "pointer-events-none animate-row-out" : lineArrived(r.key) && "animate-fade-in",
+                  )}
+                >
+                  <td className="flash-host col-span-8 px-0 md:w-48 md:px-1 md:py-0.5">
+                    <SetLabel n={n}>
+                      <WarmupChip
+                        label={`${name} set ${n} warm-up`}
+                        checked
+                        disabled={!editable || out || waiting !== null}
+                        onChange={async () => {
+                          const failed = await untagWarmupRow(group);
+                          if (!failed) await focusRow(first.id, `[data-set="${warmupCount(group)}"]`);
+                        }}
+                      />
+                    </SetLabel>
+                  </td>
+                  <td colSpan={5} className="col-span-12 px-0 md:px-1 md:py-0.5">
+                    {note ? (
+                      <p role="status" className="px-2 pt-1 text-caption text-foreground max-md:pt-0">
+                        {note}
+                      </p>
+                    ) : null}
+                    {r.at === 0 ? <p className="px-2 pt-1 text-caption text-muted max-md:pt-0">{WARMUP_HINT}</p> : null}
+                  </td>
+                  <td aria-hidden="true" className="max-md:hidden" />
+                  <td className="flash-host col-span-4 col-start-9 row-start-1 px-0 md:w-20 md:px-1 md:py-0.5">
+                    {editable ? (
+                      <div className="flex items-start justify-end">
+                        <button
+                          type="button"
+                          aria-label={`Remove ${name} set ${n}`}
+                          disabled={out || waiting !== null}
+                          onClick={() => void removeWarmup(group)}
+                          className="h-10 min-w-10 rounded-control px-2 text-muted transition-control press hover:bg-surface-2 hover:text-foreground focus-visible:bg-surface-2 focus-visible:text-foreground disabled:opacity-40 md:h-9 md:min-w-0"
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ) : null}
+                  </td>
+                </tr>
+              );
+            }
+
             if (r.kind === "set") {
               const { set } = r;
-              const n = set.index + 1;
+              const warmups = warmupCount(group);
+              const n = warmups + set.index + 1;
               const line = set.line;
               const loadKind = describeLoad(
                 set.spec.load,
@@ -2118,10 +2283,12 @@ function DayEditor({
               );
               const preview = previewFor(line, day);
               const setCount = totalSets(group);
+              const rpeOff = rpeBlockedReason(set.spec.load);
               return (
                 <tr
                   key={r.key}
                   data-line={line.id}
+                  data-group={first.id}
                   data-set={n}
                   aria-label={`${title} line ${gi + 1}: ${name}, set ${n}`}
                   aria-hidden={out || undefined}
@@ -2133,10 +2300,20 @@ function DayEditor({
                   )}
                 >
                   <td className="flash-host col-span-8 px-0 md:w-48 md:px-1 md:py-0.5">
-                    <span className="block px-2 font-mono text-label uppercase text-muted-2 max-md:pt-3 md:pt-2.5">Set {n}</span>
+                    <SetLabel n={n}>
+                      <WarmupChip
+                        label={`${name} set ${n} warm-up`}
+                        checked={false}
+                        // An exercise keeps one working set: the last one cannot become a warm-up.
+                        disabled={!editable || out || waiting !== null || setCount < 2}
+                        title={setCount < 2 ? "An exercise keeps one working set" : WARMUP_HINT}
+                        onChange={async () => {
+                          const failed = await tagAsWarmup(group, set.index, n);
+                          if (!failed) await focusRow(first.id, `[data-warmup="${warmups + 1}"]`);
+                        }}
+                      />
+                    </SetLabel>
                   </td>
-                  <td aria-hidden="true" className="max-md:hidden" />
-                  <td aria-hidden="true" className="max-md:hidden" />
                   {SET_COLUMNS.map((column) => {
                     const col = columnIndex(column);
                     const key = `${first.id}:set${set.index}:${column}`;
@@ -2153,10 +2330,12 @@ function DayEditor({
                                 ? ""
                                 : String(split.rpe)
                               : (set.spec.notes ?? "");
+                    const off = column === "rpe" ? rpeOff : null;
+                    const reasonId = `${key}-why`.replace(/[^A-Za-z0-9_-]/g, "-");
                     return (
                       <td
                         key={column}
-                        data-label={COLUMN_LABEL[column]}
+                        data-label={headerLabel(column)}
                         className={cn(
                           "flash-host px-0 md:px-1 md:py-0.5",
                           PHONE_CELL,
@@ -2169,7 +2348,9 @@ function DayEditor({
                           data-cell={`${row}-${col}`}
                           aria-label={`${name} set ${n} ${SET_WORD[column]}`}
                           aria-invalid={errors[key] ? true : undefined}
-                          disabled={!editable}
+                          aria-describedby={off ? reasonId : undefined}
+                          title={off ?? undefined}
+                          disabled={!editable || off !== null}
                           value={text}
                           // The reference is part of what the load cell shows, so
                           // `70% of bench` over a stored `70%` puts the cell back.
@@ -2186,13 +2367,19 @@ function DayEditor({
                             void commitSet(r, column, e.target.value, e.currentTarget.closest("td"));
                           }}
                           className={cn(
-                            "h-10 w-full rounded-control border bg-surface-2 px-2 text-action text-foreground tabular-nums transition-control focus:outline-none md:h-9 md:text-ui",
+                            "h-10 w-full rounded-control border bg-surface-2 px-2 text-action text-foreground tabular-nums transition-control focus:outline-none disabled:opacity-50 md:h-9 md:text-ui",
                             errors[key] ? "border-danger-line" : "border-border focus:border-accent-line",
                           )}
                         />
-                        {column === "load" ? (
+                        {off ? (
+                          <span id={reasonId} className="sr-only">
+                            {off}
+                          </span>
+                        ) : null}
+                        {column === "load" && loadKind.label ? (
                           // What the typing landed as. The bare-8 and 75%% cases
-                          // are caught here or not at all.
+                          // are caught here or not at all. An empty cell says
+                          // nothing: what it takes is in the column header.
                           <span className="block px-1 pt-0.5 text-caption text-muted" data-kind={loadKind.kind ?? "none"}>
                             {loadKind.label}
                           </span>
@@ -2222,7 +2409,7 @@ function DayEditor({
                         <button
                           type="button"
                           aria-label={`Remove ${name} set ${n}`}
-                          // An exercise keeps at least one set.
+                          // An exercise keeps at least one working set.
                           disabled={out || waiting !== null || setCount < 2}
                           onClick={() => void removeSet(group, set.index)}
                           className="h-10 min-w-10 rounded-control px-2 text-muted transition-control press hover:bg-surface-2 hover:text-foreground focus-visible:bg-surface-2 focus-visible:text-foreground disabled:opacity-40 md:h-9 md:min-w-0"
@@ -2317,83 +2504,35 @@ function DayEditor({
                       ? optionField(group, row, option, waiting !== null)
                       : null,
                   )}
-                  {editable ? (
-                    <button
-                      type="button"
-                      aria-label={`Add set to ${name}`}
-                      disabled={waiting !== null || out}
-                      onClick={() => void addSet(group)}
-                      className="mt-1 h-10 rounded-control px-2 text-left text-action text-muted transition-control press hover:bg-surface-2 hover:text-foreground focus-visible:outline-2 focus-visible:outline-accent-line disabled:opacity-40 md:h-8 md:text-ui"
-                    >
-                      + Set
-                    </button>
-                  ) : null}
                 </td>
                 {GRID_COLUMNS.slice(1).map((column, offset) => {
                   const col = offset + 1;
                   if (!HEAD_CELLS.has(col)) return <td key={column} aria-hidden="true" className="max-md:hidden" />;
-                  const key = `${first.id}:${column}`;
-                  const text = cellText(head, column as Exclude<GridColumn, "exercise">);
                   return (
                     <td
                       key={column}
                       data-label={COLUMN_LABEL[column]}
-                      className={cn(
-                        "flash-host px-0 md:px-1 md:py-0.5",
-                        PHONE_CELL,
-                        PHONE_SPAN[column as Exclude<GridColumn, "exercise">],
-                        column === "warmup" || column === "sets" ? "md:w-16" : "",
-                        column === "video" ? "md:w-16" : "",
-                      )}
+                      className={cn("flash-host px-0 md:px-1 md:py-0.5", PHONE_CELL, PHONE_SPAN[column], "md:w-16")}
                     >
-                      {column === "video" ? (
-                        // A toggle, not a typed cell: Space flips it; arrows and
-                        // Enter walk the grid like every other cell.
-                        <input
-                          type="checkbox"
-                          data-cell={`${row}-${col}`}
-                          aria-label={`Video required, line ${gi + 1}`}
-                          disabled={!editable || waiting !== null}
-                          checked={head.videoRequired}
-                          onChange={(e) => void commitHeader(group, "video", e.target.checked ? "Yes" : "No", e.currentTarget.closest("td"))}
-                          onKeyDown={(e) => onKey(e, row, col)}
-                          className="mt-2 size-6 accent-accent-fill focus:outline-2 focus:outline-accent-line md:mx-3 md:mt-2.5 md:size-4"
-                        />
-                      ) : (
-                        <CellInput
-                          data-cell={`${row}-${col}`}
-                          aria-label={`${COLUMN_LABEL[column]}, line ${gi + 1}`}
-                          aria-invalid={errors[key] ? true : undefined}
-                          disabled={!editable}
-                          value={text}
-                          revision={String(refusals[key] ?? 0)}
-                          onKeyDown={(e) => onKey(e, row, col)}
-                          onBlur={(e) => {
-                            const field = column as Exclude<Column, "exercise">;
-                            // No id yet: held, and sent the moment there is one.
-                            if (waiting) {
-                              const held = queued.current.get(first.id) ?? new Map();
-                              held.set(field, e.target.value);
-                              queued.current.set(first.id, held);
-                              return;
-                            }
-                            const cell = e.currentTarget.closest("td");
-                            if (column === "sets") void commitSets(group, e.target.value, cell);
-                            else void commitHeader(group, "warmup", e.target.value, cell);
-                          }}
-                          className={cn(
-                            "h-10 w-full rounded-control border bg-surface-2 px-2 text-action text-foreground tabular-nums transition-control focus:outline-none md:h-9 md:text-ui",
-                            errors[key] ? "border-danger-line" : "border-border focus:border-accent-line",
-                          )}
-                        />
-                      )}
-                      {errors[key] ? (
+                      {/* A toggle, not a typed cell: Space flips it; arrows and
+                          Enter walk the grid like every other cell. */}
+                      <input
+                        type="checkbox"
+                        data-cell={`${row}-${col}`}
+                        aria-label={`Video required, line ${gi + 1}`}
+                        disabled={!editable || waiting !== null}
+                        checked={head.videoRequired}
+                        onChange={(e) => void commitHeader(group, "video", e.target.checked ? "Yes" : "No", e.currentTarget.closest("td"))}
+                        onKeyDown={(e) => onKey(e, row, col)}
+                        className="mt-2 size-6 accent-accent-fill focus:outline-2 focus:outline-accent-line md:mx-3 md:mt-2.5 md:size-4"
+                      />
+                      {errors[`${first.id}:${column}`] ? (
                         <span
-                          key={errors[key]}
+                          key={errors[`${first.id}:${column}`]}
                           role="alert"
                           className="block px-1 pt-0.5 text-caption text-danger-line motion-safe:animate-rise-in"
                         >
-                          {errors[key]}
+                          {errors[`${first.id}:${column}`]}
                         </span>
                       ) : null}
                     </td>
