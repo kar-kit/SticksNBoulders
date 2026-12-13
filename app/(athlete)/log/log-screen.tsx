@@ -91,7 +91,7 @@ import {
   lineSummaries,
   nextTarget,
   planDay,
-  isPercentOnly,
+  usesDefaultTarget,
   prescribeNewRows,
   referenceLookup,
   remainingShape,
@@ -905,13 +905,19 @@ export function LogScreen() {
       durationSeconds: last.durationSeconds ?? null,
       level: last.level ?? null,
     };
-    const aimed = setTargetFor(prescribedNext);
+    // An RPE line with its Reps cell blank borrows the reps just logged.
+    const aimed = setTargetFor(prescribedNext, last.reps);
     if (aimed) return nextSetSuggestion(suggestionMode, anchor, aimed, unit);
-    // No RPE to aim at. On a percentage-only line (the next set's, or the
-    // last one's once the prescription is done and the athlete is adding sets
-    // of their own) the default target applies instead.
+    // No RPE to aim at. On a percentage-only or blank-load line (the next
+    // set's, or the last one's once the prescription is done and the athlete
+    // is adding sets of their own) the default target applies instead. So it
+    // does to an exercise with no prescription line at all (free logging): the
+    // athlete rates their sets and has no plan to say what they were for.
     const governing = prescribedNext ?? targets?.at(-1) ?? null;
-    return isPercentOnly(governing) ? percentLineSuggestion(suggestionMode, anchor, unit) : null;
+    const unprescribed = !targets || targets.length === 0;
+    return unprescribed || usesDefaultTarget(governing)
+      ? percentLineSuggestion(suggestionMode, anchor, unit)
+      : null;
   };
 
   /**

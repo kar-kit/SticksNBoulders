@@ -451,10 +451,34 @@ export function prefillFrom(target: SetTarget | null) {
 /**
  * A line that names a percentage and no RPE: "75%", not "75% @8" (capped, an
  * RPE ceiling the engine already reads) and not a fixed weight or a backoff.
- * The one kind of line `percentLineSuggestion` aims at its default target.
+ * Does NOT cover a line with no load text at all: that is `isBlankLoad`, and
+ * `usesDefaultTarget` is the two together.
  */
 export function isPercentOnly(target: SetTarget | null): boolean {
   return target !== null && !target.backoff && target.kind === "percent" && target.rpe === null;
+}
+
+/**
+ * A line with nothing in its Load cell: no weight, no percentage, no RPE, no
+ * words ("No load yet" in the builder). The athlete picks the weight and rates
+ * the set by feel.
+ *
+ * `kind` is null only here and on a backoff slot: any non-blank cell parses to
+ * some kind, even "heavy" (freeform), and freeform is deliberately NOT blank,
+ * since the coach said something the app cannot read.
+ */
+export function isBlankLoad(target: SetTarget | null): boolean {
+  return target !== null && !target.backoff && target.kind === null && target.rpe === null;
+}
+
+/**
+ * The lines the next-set suggestion aims at its default target (RPE 8, see
+ * lib/strength/percent-line-suggestion.ts): a bare percentage, or a blank
+ * load. Not a fixed weight ("142.5": the coach's number), not a capped line
+ * ("75% @8": the RPE engine's), not a backoff, not words the app cannot read.
+ */
+export function usesDefaultTarget(target: SetTarget | null): boolean {
+  return isPercentOnly(target) || isBlankLoad(target);
 }
 
 /** The fields prescription targets are computed from. */
