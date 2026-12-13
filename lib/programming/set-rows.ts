@@ -1,4 +1,6 @@
 import type { Prescription, ProgramOpInput } from "./program";
+import { formatPrescription, parsePrescription } from "./prescription";
+import { isPrescribableRpe } from "@/lib/logging/set";
 
 /**
  * One row per set in the program builder, with no new storage.
@@ -283,4 +285,57 @@ export async function runPlan(plan: GroupPlan, context: PlanContext, group: read
   const orderedIds = [...before, ...plan.kept.filter((id) => !gone.has(id)), ...added, ...after];
   await context.send({ op: "reorder", level: "prescriptions", parentId: context.dayId, orderedIds });
   return added;
+}
+
+/* -------------------------------------------------------------------------
+ * The RPE cell, over the load text the athlete side already parses
+ * ---------------------------------------------------------------------- */
+
+const trimZero = (value: number): string => (Number.isInteger(value) ? String(value) : String(Number(value.toFixed(2))));
+
+/**
+ * A stored load as the two cells read it: the load without its RPE, and the
+ * RPE. `@7` is no load and RPE 7; `75% @8` is `75%` and RPE 8. Anything else
+ * (a fixed kilo load, freeform words) has no RPE to show, and is returned whole.
+ * Nothing is stored apart from the load text: the RPE cell is a view of it.
+ */
+export function splitRpe(stored: string | null | undefined): { load: string; rpe: number | null } {
+  const text = stored?.trim() ?? "";
+  const spec = text ? parsePrescription(text) : null;
+  if (spec?.kind === "rpe") return { load: "", rpe: spec.rpe };
+  if (spec?.kind === "capped") return { load: formatPrescription({ kind: "percent", percent: spec.percent, basis: spec.basis }), rpe: spec.rpe };
+  return { load: text, rpe: null };
+}
+
+export type Composed = { ok: true; load: string | null } | { ok: false; reason: string };
+
+/**
+ * The load text for a load and an RPE: the form `parsePrescription` reads
+ * back as the same two things, which is how a set's RPE reaches the logger
+ * as its target. Refuses what that grammar cannot hold -- a fixed kilo load or
+ * freeform words with an RPE -- rather than store text the logger would show
+ * as words and lose the RPE from.
+ */
+export function composeRpe(load: string | null | undefined, rpe: number | null): Composed {
+  const text = load?.trim() ?? "";
+  if (rpe === null) return { ok: true, load: text || null };
+  if (!text) return { ok: true, load: `@${trimZero(rpe)}` };
+  const spec = parsePrescription(text);
+  if (spec?.kind === "percent") return { ok: true, load: `${formatPrescription(spec)} @${trimZero(rpe)}` };
+  return { ok: false, reason: "An RPE goes with a percentage or no load, like 75% @8. Clear the RPE to type a weight" };
+}
+
+/** What a typed load cell becomes: an RPE typed with it (`75% @8`, `@7`) wins, else the row keeps the RPE it had. */
+export function mergeLoad(typed: string | null | undefined, currentRpe: number | null): Composed {
+  const split = splitRpe(typed);
+  return composeRpe(split.load, split.rpe ?? currentRpe);
+}
+
+/** `7`, `7.5`, `@7`, `rpe 7`, or empty for none. The coach's scale: 6 to 10 in halves. */
+export function parseRpeCell(text: string): { ok: true; value: number | null } | { ok: false; reason: string } {
+  const trimmed = text.trim().replace(/^(?:@|rpe\s*)/i, "").trim();
+  if (!trimmed) return { ok: true, value: null };
+  const value = /^\d+(?:\.\d+)?$/.test(trimmed) ? Number(trimmed) : NaN;
+  if (!isPrescribableRpe(value)) return { ok: false, reason: "RPE is 6 to 10, in halves, like 7 or 7.5" };
+  return { ok: true, value };
 }

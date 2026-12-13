@@ -74,6 +74,8 @@ import {
   applySetOp,
   groupLines,
   headerOf,
+  mergeLoad,
+  splitRpe,
   planGroup,
   resizeSets,
   runPlan,
@@ -164,6 +166,7 @@ const COLUMN_LABEL: Record<Column, string> = {
   reps: "Reps",
   pause: "Pause",
   load: "Load",
+  rpe: "RPE",
   rest: "Rest",
   notes: "Note",
   backoff: "Backoff",
@@ -191,6 +194,7 @@ const PHONE_SPAN: Record<Exclude<GridColumn, "exercise">, string> = {
   sets: "col-span-4",
   reps: "col-span-4",
   load: "col-span-12",
+  rpe: "col-span-4",
   rest: "col-span-4",
   notes: "col-span-8",
   video: "col-span-4",
@@ -211,19 +215,20 @@ function cellAt(row: number, col: GridColumn | OptionalColumn | number): string 
  * over one row per set (reps, load, rest, note). The columns are shared, so
  * each kind of row holds some of them; the arrow keys step between what exists.
  */
-const SET_COLUMNS = ["reps", "load", "rest", "notes"] as const satisfies readonly GridColumn[];
+const SET_COLUMNS = ["reps", "load", "rpe", "rest", "notes"] as const satisfies readonly GridColumn[];
 type SetColumn = (typeof SET_COLUMNS)[number];
-const SET_WORD: Record<SetColumn, string> = { reps: "reps", load: "load", rest: "rest", notes: "note" };
+const SET_WORD: Record<SetColumn, string> = { reps: "reps", load: "load", rpe: "RPE", rest: "rest", notes: "note" };
 const columnIndex = (column: GridColumn) => GRID_COLUMNS.indexOf(column);
 const HEAD_CELLS: ReadonlySet<number> = new Set((["exercise", "warmup", "sets", "video"] as const).map(columnIndex));
 const SET_CELLS: ReadonlySet<number> = new Set(SET_COLUMNS.map(columnIndex));
 
-/** Phone card spans for a set row: reps beside rest, then load and note full width. */
+/** Phone card spans for a set row: reps beside load, then RPE beside rest, then the note. */
 const PHONE_SPAN_SET: Record<SetColumn, string> = {
   reps: "col-span-4",
   load: "col-span-8",
+  rpe: "col-span-4",
   rest: "col-span-4",
-  notes: "col-span-8",
+  notes: "col-span-12",
 };
 
 type GridRow =
@@ -1730,7 +1735,13 @@ function DayEditor({
       flash(cell, "failed");
       return;
     }
-    const virtual: Prescription = { ...row.set.line, setCount: 1, ...row.set.spec };
+    // The load cell shows the load without its RPE; the RPE cell shows the RPE.
+    const virtual: Prescription = {
+      ...row.set.line,
+      setCount: 1,
+      ...row.set.spec,
+      ...(column === "load" ? { load: splitRpe(row.set.spec.load).load || null } : {}),
+    };
     const result = commitCell(virtual, column, text, exercises);
     if ("unchanged" in result) return;
     if ("error" in result) {
@@ -1738,15 +1749,42 @@ function DayEditor({
       flash(cell, "failed");
       return;
     }
+    let op = result.op;
+    if (column === "load" && op.op === "updatePrescription" && op.load !== undefined) {
+      // What was typed is the load part; the row keeps the RPE it had unless an
+      // RPE was typed with it (`75% @8`, `@7`).
+      const merged = mergeLoad(op.load, splitRpe(row.set.spec.load).rpe);
+      if (!merged.ok) {
+        setErrors((prev) => ({ ...prev, [key]: merged.reason }));
+        flash(cell, "failed");
+        return;
+      }
+      op = { ...op, load: merged.load ?? "" };
+    }
     clearError(key);
     const failed = await write(first.id, (current) => {
       const sets = setRowsOf(current).map((r) => r.spec);
       if (row.set.index >= sets.length) return null;
-      sets[row.set.index] = applySetOp(sets[row.set.index], result.op);
+      sets[row.set.index] = applySetOp(sets[row.set.index], op);
       return { sets, header: headerOf(current) };
     });
     settle(key, failed, cell);
   };
+
+  /** "+ Set": a row after the last, copying it whole (reps, load, RPE, rest, note). */
+  const addSet = (group: Prescription[]) =>
+    write(group[0].id, (current) => {
+      const sets = setRowsOf(current).map((r) => r.spec);
+      return { sets: resizeSets(sets, sets.length + 1), header: headerOf(current) };
+    });
+
+  /** Takes one set row away. An exercise keeps at least one. */
+  const removeSet = (group: Prescription[], index: number) =>
+    write(group[0].id, (current) => {
+      const sets = setRowsOf(current).map((r) => r.spec);
+      if (sets.length < 2 || index >= sets.length) return null;
+      return { sets: sets.filter((_, i) => i !== index), header: headerOf(current) };
+    });
 
   const exerciseCell = (lineId: string) => grid.current?.querySelector(`tr[data-line="${lineId}"] > td`) ?? null;
   const swapExercise = async (group: Prescription[], exerciseId: string) => {
@@ -2079,6 +2117,7 @@ function DayEditor({
                 set.spec.referenceExerciseId ? (names.get(set.spec.referenceExerciseId) ?? "another lift") : null,
               );
               const preview = previewFor(line, day);
+              const setCount = totalSets(group);
               return (
                 <tr
                   key={r.key}
@@ -2093,22 +2132,27 @@ function DayEditor({
                     out ? "pointer-events-none animate-row-out" : lineArrived(r.key) && "animate-fade-in",
                   )}
                 >
-                  <td className="flash-host col-span-12 px-0 md:w-48 md:px-1 md:py-0.5">
-                    <span className="block px-2 font-mono text-label uppercase text-muted-2 md:pt-2.5">Set {n}</span>
+                  <td className="flash-host col-span-8 px-0 md:w-48 md:px-1 md:py-0.5">
+                    <span className="block px-2 font-mono text-label uppercase text-muted-2 max-md:pt-3 md:pt-2.5">Set {n}</span>
                   </td>
                   <td aria-hidden="true" className="max-md:hidden" />
                   <td aria-hidden="true" className="max-md:hidden" />
                   {SET_COLUMNS.map((column) => {
                     const col = columnIndex(column);
                     const key = `${first.id}:set${set.index}:${column}`;
+                    const split = splitRpe(set.spec.load);
                     const text =
                       column === "reps"
                         ? formatRepsCell(set.spec.reps, set.spec.repMax)
                         : column === "rest"
                           ? formatRestCell(set.spec.restSeconds)
                           : column === "load"
-                            ? (set.spec.load ?? "")
-                            : (set.spec.notes ?? "");
+                            ? split.load
+                            : column === "rpe"
+                              ? split.rpe === null
+                                ? ""
+                                : String(split.rpe)
+                              : (set.spec.notes ?? "");
                     return (
                       <td
                         key={column}
@@ -2117,7 +2161,7 @@ function DayEditor({
                           "flash-host px-0 md:px-1 md:py-0.5",
                           PHONE_CELL,
                           PHONE_SPAN_SET[column],
-                          column === "reps" || column === "rest" ? "md:w-16" : "",
+                          column === "reps" || column === "rpe" || column === "rest" ? "md:w-16" : "",
                           column === "load" ? "md:w-64" : "",
                         )}
                       >
@@ -2129,7 +2173,7 @@ function DayEditor({
                           value={text}
                           // The reference is part of what the load cell shows, so
                           // `70% of bench` over a stored `70%` puts the cell back.
-                          revision={`${refusals[key] ?? 0}${column === "load" ? (set.spec.referenceExerciseId ?? "") : ""}`}
+                          revision={`${refusals[key] ?? 0}${column === "load" ? `${set.spec.referenceExerciseId ?? ""}|${set.spec.load ?? ""}` : ""}`}
                           onKeyDown={(e) => onKey(e, row, col)}
                           onBlur={(e) => {
                             // No id yet: held, and sent the moment there is one.
@@ -2172,7 +2216,22 @@ function DayEditor({
                     );
                   })}
                   <td aria-hidden="true" className="max-md:hidden" />
-                  <td aria-hidden="true" className="max-md:hidden" />
+                  <td className="flash-host col-span-4 col-start-9 row-start-1 px-0 md:w-20 md:px-1 md:py-0.5">
+                    {editable ? (
+                      <div className="flex items-start justify-end">
+                        <button
+                          type="button"
+                          aria-label={`Remove ${name} set ${n}`}
+                          // An exercise keeps at least one set.
+                          disabled={out || waiting !== null || setCount < 2}
+                          onClick={() => void removeSet(group, set.index)}
+                          className="h-10 min-w-10 rounded-control px-2 text-muted transition-control press hover:bg-surface-2 hover:text-foreground focus-visible:bg-surface-2 focus-visible:text-foreground disabled:opacity-40 md:h-9 md:min-w-0"
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ) : null}
+                  </td>
                 </tr>
               );
             }
@@ -2258,6 +2317,17 @@ function DayEditor({
                       ? optionField(group, row, option, waiting !== null)
                       : null,
                   )}
+                  {editable ? (
+                    <button
+                      type="button"
+                      aria-label={`Add set to ${name}`}
+                      disabled={waiting !== null || out}
+                      onClick={() => void addSet(group)}
+                      className="mt-1 h-10 rounded-control px-2 text-left text-action text-muted transition-control press hover:bg-surface-2 hover:text-foreground focus-visible:outline-2 focus-visible:outline-accent-line disabled:opacity-40 md:h-8 md:text-ui"
+                    >
+                      + Set
+                    </button>
+                  ) : null}
                 </td>
                 {GRID_COLUMNS.slice(1).map((column, offset) => {
                   const col = offset + 1;

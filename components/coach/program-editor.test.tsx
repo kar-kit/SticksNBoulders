@@ -2,7 +2,8 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { ProgramEditor } from "./program-editor";
 import { clearClip } from "@/lib/programming/clipboard";
-import type { ProgramTree } from "@/lib/programming/program";
+import type { Prescription, ProgramTree } from "@/lib/programming/program";
+import { planDay, targetsFor } from "@/lib/programming/session-plan";
 
 const viewer = vi.hoisted(() => ({ id: "ruairi" }));
 vi.mock("@/lib/auth/session-context", () => ({
@@ -209,7 +210,7 @@ describe("the Program Editor grid", () => {
     await ready();
     const headers = screen.getAllByRole("columnheader").map((h) => h.textContent);
     // Pause and backoff are options, not columns (F34).
-    expect(headers.slice(0, 8)).toEqual(["Exercise", "Warm-up", "Sets", "Reps", "Load", "Rest", "Note", "Video"]);
+    expect(headers.slice(0, 9)).toEqual(["Exercise", "Warm-up", "Sets", "Reps", "Load", "RPE", "Rest", "Note", "Video"]);
     const warmup = screen.getByRole("textbox", { name: "Warm-up, line 1" });
     expect(warmup).toHaveValue("");
     await user.click(warmup);
@@ -694,14 +695,16 @@ describe("a percentage of another lift (docs/reference-lift.md)", () => {
       expect(store.send).toHaveBeenCalledWith({
         op: "updatePrescription",
         prescriptionId: "l1",
-        load: "75%",
+        // The row held RPE 8, which the new load keeps.
+        load: "75% @8",
         referenceExerciseId: "bench",
       }),
     );
-    expect(within(day).getByText("Percent · 75% of Bench Press (training max)")).toBeInTheDocument();
-    // The stored load stays as the grammar knows it.
+    expect(within(day).getByText("Capped · 75% of Bench Press (training max), stop at RPE 8")).toBeInTheDocument();
+    // The load cell shows the load, the RPE cell the RPE.
     expect(screen.getByRole("textbox", { name: "Squat set 1 load" })).toHaveValue("75%");
-    expect(await within(day).findByText('No Bench Press training max for Joey · they see "75% of Bench Press"')).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Squat set 1 RPE" })).toHaveValue("8");
+    expect(await within(day).findByText('No Bench Press training max for Joey · they see "75% of Bench Press, stop at RPE 8"')).toBeInTheDocument();
   });
 
   it("gives a new line on the same exercise the reference used last in the program", async () => {
@@ -1205,7 +1208,9 @@ describe("keyboard-first entry", () => {
     );
     expect(store.send).toHaveBeenCalledTimes(1);
     expect(within(bench).getByRole("textbox", { name: "Sets, line 1" })).toHaveValue("5");
-    expect(within(bench).getByRole("textbox", { name: "Bench Press set 5 load" })).toHaveValue("@8");
+    // `@8` is the RPE, so it reads in the RPE cell and leaves the load cell empty.
+    expect(within(bench).getByRole("textbox", { name: "Bench Press set 5 RPE" })).toHaveValue("8");
+    expect(within(bench).getByRole("textbox", { name: "Bench Press set 5 load" })).toHaveValue(""); 
   });
 
   it("types 5x3 @8 into the sets cell of an exercise with several lines: every set row takes it", async () => {
@@ -1636,7 +1641,7 @@ describe("motion", () => {
       expect(row).toHaveAttribute("aria-busy", "true");
       await waitFor(() => expect(within(row).getByRole("textbox", { name: "Sets, line 2" })).toHaveFocus());
       // Nothing to write to yet: no exercise swap, no video toggle.
-      expect(within(row).getByRole("button", { name: /Bench Press/ })).toBeDisabled();
+      expect(within(row).getByRole("button", { name: /^Bench Press/ })).toBeDisabled();
       expect(within(row).getByRole("checkbox")).toBeDisabled();
       // Nor an option to add to it.
       expect(within(row).getByRole("button", { name: "Options for line 2" })).toBeDisabled();
@@ -1653,9 +1658,10 @@ describe("motion", () => {
       await user.clear(sets);
       await user.type(sets, "4");
       // Leaving a cell holds what was typed; the exercise's own row, then its one set row.
-      await user.click(within(row).getByRole("button", { name: /Bench Press/ }).closest("tr")!.nextElementSibling!.querySelector("input")!);
+      await user.click(within(row).getByRole("button", { name: /^Bench Press/ }).closest("tr")!.nextElementSibling!.querySelector("input")!);
       await user.tab(); // load
       await user.keyboard("75%");
+      await user.tab(); // rpe
       await user.tab(); // rest
       expect(store.send).toHaveBeenCalledTimes(1); // the add, and nothing against a row that does not exist
 
@@ -2112,6 +2118,7 @@ describe("one row per set under each exercise", () => {
     line("l1", "squat", 0, { setCount: 3, reps: 5, load: "75%", loadKind: "percent", ...over });
   const setRow = (n: number) => screen.getByRole("row", { name: `Squat day line 1: Squat, set ${n}` });
   const loadOf = (n: number) => within(setRow(n)).getByRole("textbox", { name: `Squat set ${n} load` });
+  const rpeOf = (n: number) => within(setRow(n)).getByRole("textbox", { name: `Squat set ${n} RPE` });
   const sent = () => store.send.mock.calls.map(([op]) => op);
 
   const edit = async (user: ReturnType<typeof userEvent.setup>, box: HTMLElement, text: string) => {
@@ -2163,7 +2170,9 @@ describe("one row per set under each exercise", () => {
     expect(dayLines()[0].id).toBe("l1");
     expect(sent()[0]).toEqual({ op: "updatePrescription", prescriptionId: "l1", setCount: 1 });
     // Still one exercise on screen, with its three rows and what each one says.
-    await waitFor(() => expect(loadOf(2)).toHaveValue("@8"));
+    // `@8` typed in the load cell is RPE 8: the RPE cell says so and the load cell is empty.
+    await waitFor(() => expect(rpeOf(2)).toHaveValue("8"));
+    expect(loadOf(2)).toHaveValue("");
     expect(loadOf(1)).toHaveValue("75%");
     expect(loadOf(3)).toHaveValue("75%");
     expect(screen.getByRole("textbox", { name: "Sets, line 1" })).toHaveValue("3");
@@ -2176,8 +2185,12 @@ describe("one row per set under each exercise", () => {
     await ready();
     await edit(user, loadOf(2), "@8");
     await waitFor(() => expect(dayLines()).toHaveLength(3));
-    await waitFor(() => expect(loadOf(2)).toHaveValue("@8"));
+    await waitFor(() => expect(rpeOf(2)).toHaveValue("8"));
+    // A load typed into a row keeps the RPE it had (`75% @8`); clearing the RPE puts the row back.
     await edit(user, loadOf(2), "75%");
+    await waitFor(() => expect(dayLines().map((l) => l.load)).toEqual(["75%", "75% @8", "75%"]));
+    await waitFor(() => expect(rpeOf(2)).toHaveValue("8"));
+    await edit(user, rpeOf(2), "");
     await waitFor(() => expect(dayLines().map((l) => [l.setCount, l.load])).toEqual([[3, "75%"]]));
   });
 
@@ -2231,9 +2244,9 @@ describe("one row per set under each exercise", () => {
     const day = await ready();
     await edit(user, loadOf(3), "@8");
     await waitFor(() => expect(dayLines()).toHaveLength(2));
-    await waitFor(() => expect(loadOf(3)).toHaveValue("@8"));
+    await waitFor(() => expect(rpeOf(3)).toHaveValue("8"));
     await edit(user, within(day).getByRole("textbox", { name: "Sets, line 1" }), "4");
-    await waitFor(() => expect(loadOf(4)).toHaveValue("@8"));
+    await waitFor(() => expect(rpeOf(4)).toHaveValue("8"));
     expect(dayLines().map((l) => [l.setCount, l.load])).toEqual([[2, "75%"], [2, "@8"]]);
   });
 
@@ -2270,6 +2283,119 @@ describe("one row per set under each exercise", () => {
       [1, "@8", 2, null],
       [2, "75%", 2, "3 x 90%"],
     ]));
+  });
+});
+
+describe("RPE per set, + Set and removing a set", () => {
+  const dayLines = () => (store.tree as ProgramTree).blocks[0].weeks[0].days[0].prescriptions;
+  const live = (lines: ReturnType<typeof line>[]) => {
+    const t = tree();
+    t.blocks[0].weeks[0].days[0].prescriptions = lines as never;
+    store.tree = t;
+    let made = 0;
+    store.send.mockImplementation(async (op) => {
+      const rows = dayLines() as unknown as Array<Record<string, unknown>>;
+      if (op.op === "updatePrescription") {
+        const fields = { ...op } as Record<string, unknown>;
+        delete fields.op;
+        delete fields.prescriptionId;
+        Object.assign(rows.find((r) => r.id === op.prescriptionId)!, fields);
+      } else if (op.op === "addPrescription") {
+        const fields = { ...op } as Record<string, unknown>;
+        delete fields.op;
+        delete fields.dayId;
+        rows.push({ ...line(`n${++made}`, "squat", rows.length, {}), ...fields } as never);
+      } else if (op.op === "removePrescription") {
+        rows.splice(rows.findIndex((r) => r.id === op.prescriptionId), 1);
+      } else if (op.op === "reorder") {
+        const order = op.orderedIds as string[];
+        rows.sort((a, b) => order.indexOf(a.id as string) - order.indexOf(b.id as string));
+      }
+      store.tree = structuredClone(store.tree);
+      return { rowId: op.op === "addPrescription" ? `n${made}` : "ok" };
+    });
+  };
+  const box = (n: number, cell: string) => screen.getByRole("textbox", { name: `Squat set ${n} ${cell}` });
+  const edit = async (user: ReturnType<typeof userEvent.setup>, el: HTMLElement, text: string) => {
+    await user.clear(el);
+    if (text) await user.type(el, text);
+    await user.tab();
+  };
+  const bare = () => line("l1", "squat", 0, { setCount: 1, reps: 5 });
+
+  it("an exercise is one set row, and + Set adds a row copying the previous one whole", async () => {
+    live([line("l1", "squat", 0, { setCount: 1, reps: 3, load: "75% @8", loadKind: "capped", restSeconds: 180, notes: "belt" })]);
+    const user = userEvent.setup();
+    await ready();
+    expect(screen.queryByRole("row", { name: "Squat day line 1: Squat, set 2" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Add set to Squat" }));
+    await waitFor(() => expect(box(2, "reps")).toBeInTheDocument());
+    expect([box(2, "reps"), box(2, "load"), box(2, "RPE"), box(2, "rest"), box(2, "note")].map((b) => (b as HTMLInputElement).value)).toEqual([
+      "3", "75%", "8", "3:00", "belt",
+    ]);
+    // Identical rows are still one compact line.
+    expect(dayLines().map((l) => [l.id, l.setCount])).toEqual([["l1", 2]]);
+  });
+
+  it("removes a set from its own row, and keeps the last one", async () => {
+    live([line("l1", "squat", 0, { setCount: 3, reps: 5, load: "@6" })]);
+    const user = userEvent.setup();
+    await ready();
+    await edit(user, box(2, "RPE"), "7");
+    await waitFor(() => expect(dayLines()).toHaveLength(3));
+    await waitFor(() => expect(box(2, "RPE")).toHaveValue("7"));
+    await user.click(screen.getByRole("button", { name: "Remove Squat set 2" }));
+    await waitFor(() => expect(dayLines().map((l) => [l.setCount, l.load])).toEqual([[2, "@6"]]));
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Squat set 3 reps" })).not.toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "Remove Squat set 2" }));
+    await waitFor(() => expect(dayLines().map((l) => l.setCount)).toEqual([1]));
+    expect(screen.getByRole("button", { name: "Remove Squat set 1" })).toBeDisabled();
+  });
+
+  it("a typed @7 in the load cell reads as RPE 7 in the RPE cell", async () => {
+    live([bare()]);
+    const user = userEvent.setup();
+    await ready();
+    await edit(user, box(1, "load"), "@7");
+    await waitFor(() => expect(dayLines()[0].load).toBe("@7"));
+    await waitFor(() => expect(box(1, "RPE")).toHaveValue("7"));
+    expect(box(1, "load")).toHaveValue("");
+  });
+
+  it("refuses an RPE beside a kilo load, with the reason, and writes nothing", async () => {
+    live([line("l1", "squat", 0, { setCount: 1, reps: 5, load: "142.5", loadKind: "fixed" })]);
+    const user = userEvent.setup();
+    await ready();
+    await edit(user, box(1, "RPE"), "8");
+    expect(await screen.findByRole("alert")).toHaveTextContent("An RPE goes with a percentage or no load");
+    expect(store.send).not.toHaveBeenCalled();
+  });
+
+  it("three rows at RPE 6, 7, 8: saved, reloaded, and read by the logger as three targets", async () => {
+    live([bare()]);
+    const user = userEvent.setup();
+    const first = render(<ProgramEditor programId="p1" />);
+    await screen.findByRole("region", { name: "Squat day" });
+    await user.click(screen.getByRole("button", { name: "Add set to Squat" }));
+    await waitFor(() => expect(box(2, "reps")).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "Add set to Squat" }));
+    await waitFor(() => expect(box(3, "reps")).toBeInTheDocument());
+    for (const [n, rpe] of [[1, "6"], [2, "7"], [3, "8"]] as const) {
+      await edit(user, box(n, "RPE"), rpe);
+      await waitFor(() => expect(box(n, "RPE")).toHaveValue(rpe));
+    }
+    await waitFor(() => expect(dayLines().map((l) => [l.setCount, l.reps, l.load])).toEqual([[1, 5, "@6"], [1, 5, "@7"], [1, 5, "@8"]]));
+
+    // Reload: a fresh editor on what the server now holds.
+    first.unmount();
+    render(<ProgramEditor programId="p1" />);
+    await screen.findByRole("region", { name: "Squat day" });
+    expect([1, 2, 3].map((n) => (box(n, "RPE") as HTMLInputElement).value)).toEqual(["6", "7", "8"]);
+
+    // And the athlete's logger reads the same stored lines as three RPE targets.
+    const stored = dayLines() as unknown as Prescription[];
+    const targets = targetsFor(planDay(stored)[0], { training: 200 });
+    expect(targets.map((t) => [t.setNumber, t.kind, t.rpe])).toEqual([[1, "rpe", 6], [2, "rpe", 7], [3, "rpe", 8]]);
   });
 });
 

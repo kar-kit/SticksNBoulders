@@ -4,6 +4,10 @@ import { planDay, targetsFor } from "./session-plan";
 import { offerFromEasySet } from "@/lib/strength/easy-set-offer";
 import {
   applySetOp,
+  composeRpe,
+  mergeLoad,
+  parseRpeCell,
+  splitRpe,
   groupLines,
   headerOf,
   isSingleUpdate,
@@ -310,5 +314,78 @@ describe("the logger reads a per-set program unchanged", () => {
     // Opening the editor and leaving a cell alone saves nothing, so the targets cannot move.
     expect(plan).toMatchObject({ updates: [], adds: [], removes: [] });
     expect(before).toEqual([["a", "RPE 8"], ["b", "150 kg (75%)"], ["b", "150 kg (75%)"], ["b", "150 kg (75%)"]]);
+  });
+});
+
+describe("a set's RPE is its own cell, stored in the load text the logger parses", () => {
+  it("reads and writes the forms a coach types", () => {
+    expect(splitRpe("@7")).toEqual({ load: "", rpe: 7 });
+    expect(splitRpe("75% @8")).toEqual({ load: "75%", rpe: 8 });
+    expect(splitRpe("75%")).toEqual({ load: "75%", rpe: null });
+    expect(splitRpe("142.5")).toEqual({ load: "142.5", rpe: null });
+    expect(splitRpe(null)).toEqual({ load: "", rpe: null });
+    expect(composeRpe("", 7)).toEqual({ ok: true, load: "@7" });
+    expect(composeRpe("75%", 8.5)).toEqual({ ok: true, load: "75% @8.5" });
+    expect(composeRpe("75%", null)).toEqual({ ok: true, load: "75%" });
+    expect(composeRpe("", null)).toEqual({ ok: true, load: null });
+  });
+
+  it("refuses an RPE with a kilo load or words, rather than store text that loses the RPE", () => {
+    expect(composeRpe("142.5", 8)).toMatchObject({ ok: false });
+    expect(composeRpe("work up", 8)).toMatchObject({ ok: false });
+    expect(mergeLoad("142.5", 8)).toMatchObject({ ok: false });
+    expect(mergeLoad("142.5", null)).toEqual({ ok: true, load: "142.5" });
+  });
+
+  it("a typed @7 in the load cell is RPE 7, and a typed load keeps the row's RPE", () => {
+    expect(mergeLoad("@7", 6)).toEqual({ ok: true, load: "@7" });
+    expect(mergeLoad("75% @8", 6)).toEqual({ ok: true, load: "75% @8" });
+    expect(mergeLoad("75%", 8)).toEqual({ ok: true, load: "75% @8" });
+    expect(mergeLoad("", 8)).toEqual({ ok: true, load: "@8" });
+  });
+
+  it("the RPE cell takes 7, @7 or rpe 7, on the coach's scale, or nothing", () => {
+    expect(parseRpeCell("7")).toEqual({ ok: true, value: 7 });
+    expect(parseRpeCell("@7.5")).toEqual({ ok: true, value: 7.5 });
+    expect(parseRpeCell("rpe 8")).toEqual({ ok: true, value: 8 });
+    expect(parseRpeCell("")).toEqual({ ok: true, value: null });
+    for (const bad of ["5", "10.5", "7.25", "hard"]) expect(parseRpeCell(bad)).toMatchObject({ ok: false });
+  });
+
+  it("three rows at RPE 6, 7, 8 save as three lines and the logger reads three targets with those RPEs", () => {
+    let lines = [line({ setCount: 3, reps: 5, load: null, loadKind: null })];
+    const sets = setRowsOf(lines).map((r) => r.spec);
+    [6, 7, 8].forEach((rpe, i) => {
+      const composed = composeRpe(splitRpe(sets[i].load).load, rpe);
+      if (!composed.ok) throw new Error(composed.reason);
+      sets[i] = { ...sets[i], load: composed.load };
+    });
+    const plan = planGroup(lines, sets, headerOf(lines));
+    lines = apply(lines, plan);
+    expect(lines.map((l) => [l.setCount, l.reps, l.load])).toEqual([[1, 5, "@6"], [1, 5, "@7"], [1, 5, "@8"]]);
+    const targets = targetsFor(planDay(lines)[0], { training: 200 });
+    expect(targets.map((t) => [t.setNumber, t.kind, t.rpe, t.loadKg, t.display])).toEqual([
+      [1, "rpe", 6, null, "RPE 6"],
+      [2, "rpe", 7, null, "RPE 7"],
+      [3, "rpe", 8, null, "RPE 8"],
+    ]);
+  });
+
+  it("identical rows (same RPE) still save compactly, and a differing RPE is never merged away", () => {
+    const group = [line({ setCount: 3, load: null, loadKind: null })];
+    const same = setRowsOf(group).map((r) => ({ ...r.spec, load: "@7" }));
+    expect(planGroup(group, same, headerOf(group)).adds).toEqual([]);
+    const mixed = same.map((spec, i) => (i === 1 ? { ...spec, load: "@8" } : spec));
+    expect(apply(group, planGroup(group, mixed, headerOf(group))).map((l) => [l.setCount, l.load])).toEqual([
+      [1, "@7"],
+      [1, "@8"],
+      [1, "@7"],
+    ]);
+  });
+
+  it("an RPE on a percentage is the capped form the logger already reads", () => {
+    const lines = [line({ setCount: 1, load: "75% @8", loadKind: "capped" })];
+    const [target] = targetsFor(planDay(lines)[0], { training: 200 });
+    expect([target.kind, target.rpe, target.loadKg]).toEqual(["capped", 8, 150]);
   });
 });

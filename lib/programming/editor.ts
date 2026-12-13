@@ -1,5 +1,6 @@
 import { parsePrescription, resolvePrescription, type PrescriptionKind } from "./prescription";
 import { describeBackoff, formatBackoff, parseBackoff } from "./backoff";
+import { composeRpe, parseRpeCell, splitRpe } from "./set-rows";
 import type { Prescription, ProgramOpInput, ProgramTree, WeekTree } from "./program";
 import { basisMaxesFor, referenceOf } from "./session-plan";
 import {
@@ -38,6 +39,7 @@ export const COLUMNS = [
   "reps",
   "pause",
   "load",
+  "rpe",
   "rest",
   "notes",
   "backoff",
@@ -520,6 +522,10 @@ export function cellText(line: Prescription, column: Exclude<Column, "exercise">
       return formatPauseCell(line.pauseSeconds);
     case "load":
       return line.load ?? "";
+    case "rpe": {
+      const { rpe } = splitRpe(line.load);
+      return rpe === null ? "" : trim(rpe);
+    }
     case "rest":
       return formatRestCell(line.restSeconds);
     case "notes":
@@ -600,6 +606,14 @@ export function commitCell(
           ...(referenceChanged ? { referenceExerciseId: reference } : {}),
         },
       };
+    }
+    case "rpe": {
+      // The RPE lives in the load text (`@7`, `75% @8`), so this writes the load.
+      const parsed = parseRpeCell(text);
+      if (!parsed.ok) return { error: parsed.reason };
+      const composed = composeRpe(splitRpe(line.load).load, parsed.value);
+      if (!composed.ok) return { error: composed.reason };
+      return composed.load === (line.load?.trim() || null) ? { unchanged: true } : { op: { ...base, load: composed.load ?? "" } };
     }
     case "rest": {
       const parsed = parseRestCell(text);

@@ -116,7 +116,13 @@ no new column or collection: the rows are a view over the stored lines.
   RPE suggestions see the same sets as before.
 - Exercise-level fields are written where the athlete side reads them:
   warm-up on the first line, backoff on the last, pause and video on every line.
-- Sets 3 to 4 adds a row that copies the last; 3 to 2 drops the last. `5x3 @8`
+- RPE is its own cell per set but is stored inside the load text the parser
+  already reads: no load plus RPE 7 is `@7`, a percentage plus RPE 8 is
+  `75% @8` (the capped form). A typed `@7` in the load cell is the same thing.
+  A kilo load or freeform words with an RPE is refused, because the grammar
+  would read it as words and lose the RPE (`splitRpe` / `composeRpe`).
+- "+ Set" copies the previous row whole; each row has its own ×, and an
+  exercise keeps at least one. Sets 3 to 4 adds a row that copies the last; 3 to 2 drops the last. `5x3 @8`
   typed into Sets still fills every row.
 - Saving only touches lines that change. The first line keeps its id through
   any edit; adjacent identical lines merge into it when the block is next
