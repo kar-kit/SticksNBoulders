@@ -1,9 +1,9 @@
 import type { SetForEstimate } from "@/lib/strength/e1rm";
-import { resolveMaxes, type EstimatedInput, type ReferenceMaxEntry } from "@/lib/strength/reference-max";
+import { resolveMaxes, type EstimatedInput, type MaxKind, type ReferenceMaxEntry } from "@/lib/strength/reference-max";
 import type { PrescribableRpe } from "@/lib/logging/set";
 import { resolvePrefill, suggestionNote, type Suggestion } from "@/lib/logging/prefill";
 import { offerFromEasySet } from "@/lib/strength/easy-set-offer";
-import type { PlannedRow } from "@/lib/logging/plan";
+import type { PlannedRow, PrescribedPercent } from "@/lib/logging/plan";
 import { loadNumber, type UnitPreference } from "@/lib/units";
 import { byPosition, type Prescription } from "./program";
 import {
@@ -98,6 +98,15 @@ export interface SetTarget {
    * already priced off today's top set (`synced`).
    */
   percent?: number;
+  /**
+   * The percentage the line PRESCRIBED, and what it is of, on any set of a
+   * percent or capped line -- priced or not, repriced off today's top set or
+   * not, own lift or reference lift. Unlike `percent` it carries no eligibility
+   * rule: it is only what the logger prints under the set number. Absent on a
+   * backoff (whose percentage is of the top set and lives in the line's rule)
+   * and on every other kind.
+   */
+  percentLabel?: PrescribedPercent;
   /** The set the synced weight was derived from, so the athlete can see why. */
   anchor: { loadKg: number; reps: number; rpe: number } | null;
   /**
@@ -208,6 +217,19 @@ function snapshotOf(reps: number | null, repMax: number | null, display: string,
   return [repsPart, pause, display].filter(Boolean).join(" · ") || "as prescribed";
 }
 
+/** What each kind of max is called to a screen reader: "60 percent of training max". */
+const BASIS_WORDS: Record<MaxKind, string> = {
+  training: "training max",
+  tested: "tested max",
+  estimated: "e1RM",
+};
+
+/** The label a percent or capped spec prints under the set number, or nothing for any other kind. */
+function percentLabelOf(spec: PrescriptionSpec | null, ofLift?: string): { percentLabel: PrescribedPercent } | Record<string, never> {
+  if (spec?.kind !== "percent" && spec?.kind !== "capped") return {};
+  return { percentLabel: { percent: spec.percent, basis: ofLift ?? BASIS_WORDS[spec.basis] } };
+}
+
 /**
  * Every prescribed set of one exercise, resolved against the athlete's maxes
  * and whatever they have logged of it so far this session.
@@ -315,6 +337,7 @@ export function targetsFor(
         synced: false,
         unresolved: r.unresolved,
         anchor: null,
+        ...percentLabelOf(spec, name),
         snapshot: snapshotOf(line.reps, line.repMax, r.record ?? r.display, line.pauseSeconds),
         ...shownOf(line, r.shown ?? r.display),
         ...flagged(line),
@@ -334,6 +357,7 @@ export function targetsFor(
         ? { percent: spec.percent }
         : {}),
       anchor: r?.synced ? anchor : null,
+      ...percentLabelOf(spec),
       snapshot: snapshotOf(line.reps, line.repMax, r?.record ?? display, line.pauseSeconds),
       ...shownOf(line, display),
       ...flagged(line),
@@ -412,6 +436,79 @@ function backoffSummary(line: Prescription, targets: readonly SetTarget[]): stri
   const reps = repsLabel(line.reps, line.repMax) || "—";
   const count = first.backoff.rule.kind === "percent" ? `${backoffs.length} × ${reps}` : `sets of ${reps}`;
   return `, then ${count} · ${first.display}`;
+}
+
+/**
+ * The RPE a row's cell shows as its TARGET, or null when there is nothing to
+ * aim at: an RPE line's number, or a capped line's ceiling.
+ *
+ * Never a backoff's "until RPE": that is when the run stops, not what this
+ * set should feel like, and it stays in the line's note (`plannedNotes`).
+ * The cell only ever DISPLAYS this; what the athlete logs is whatever they
+ * pick on the sheet, and nothing when they pick nothing.
+ */
+export function targetRpeOf(target: SetTarget | null): PrescribableRpe | null {
+  return target && !target.backoff ? target.rpe : null;
+}
+
+/** The percentage for the label under the set number, or null when the row's load is not priced off one. */
+export function prescribedPercentOf(target: SetTarget | null): PrescribedPercent | null {
+  return target && !target.backoff ? (target.percentLabel ?? null) : null;
+}
+
+/**
+ * What the set rows cannot say, one string per prescription line that has any;
+ * empty when the rows say it all. This is what stays above them (Order 22),
+ * now that the rows carry the rest.
+ *
+ * Carried by the rows, so left out here: the set count (the rows), the reps
+ * (the reps cell), a fixed or resolved load (the load cell), a percentage (the
+ * label under the set number), an RPE target (the RPE cell), the video ask
+ * (the camera badge), the warm-ups (their own W rows) and "from today's top
+ * set" (the row's Suggested marker and note).
+ *
+ * Kept, because nothing on a row shows it: the top of a rep range (the cell
+ * holds the bottom), a pause, a percentage's basis when it is not the training
+ * max, a freeform load in the coach's words, a backoff rule, and the coach's
+ * note on the line.
+ *
+ * Not kept: that a capped line's RPE is a ceiling ("stop at RPE 8") rather
+ * than a target. The row shows it as the target, by Joey's call (13 Dec 2026).
+ *
+ * With more than one line on the exercise each says which sets it is about,
+ * since a pause on set 1 is not a pause on set 4.
+ */
+export function plannedNotes(exercise: PlannedExercise, targets: readonly SetTarget[]): string[] {
+  const several = exercise.lines.length > 1;
+  const notes: string[] = [];
+  for (const line of exercise.lines) {
+    const own = targets.filter((t) => t.prescriptionId === line.id);
+    const first = own.find((t) => !t.backoff);
+    const parts: string[] = [];
+    if (line.reps !== null && line.repMax !== null && line.repMax !== line.reps) {
+      parts.push(`${repsLabel(line.reps, line.repMax)} reps`);
+    }
+    if (line.pauseSeconds) parts.push(`${line.pauseSeconds}s pause`);
+    if (first?.percentLabel && first.percentLabel.basis !== BASIS_WORDS.training) {
+      parts.push(`% of ${first.percentLabel.basis}`);
+    }
+    if (first?.kind === "freeform" && first.display) parts.push(first.display);
+    const rule = readBackoff(line.backoff);
+    if (rule) {
+      const cap = rule.kind === "drop" && rule.maxSets !== null ? `, max ${rule.maxSets}` : "";
+      parts.push(`backoff: ${backoffDisplay(rule, null)}${cap}`);
+    }
+    if (line.notes) parts.push(line.notes);
+    if (parts.length === 0) continue;
+    let which = "";
+    if (several && own.length > 0) {
+      const numbers = own.map((t) => t.setNumber);
+      const [from, to] = [Math.min(...numbers), Math.max(...numbers)];
+      which = from === to ? `Set ${from}: ` : `Sets ${from} to ${to}: `;
+    }
+    notes.push(`${which}${parts.join(" · ")}`);
+  }
+  return notes;
 }
 
 /**
@@ -613,6 +710,15 @@ export function prescribeNewRows(
       prescribed: target.snapshot,
       ...(target.videoRequired ? { videoRequired: true } : {}),
     };
+    // What the row's cells cannot hold as values: the RPE to aim for and the
+    // percentage the load came from. Restamped on a reprice, so a row never
+    // keeps a target its line no longer has.
+    const targetRpe = targetRpeOf(target);
+    const percent = prescribedPercentOf(target);
+    if (targetRpe !== null) priced.targetRpe = targetRpe;
+    else delete priced.targetRpe;
+    if (percent) priced.prescribedPercent = percent;
+    else delete priced.prescribedPercent;
     if (offer) priced.offer = offer;
     else delete priced.offer;
     return priced;
@@ -679,14 +785,19 @@ export function remainingShape(
  * was an answer to: "5 reps · RPE 8 · prescribed Barbell Row".
  */
 export function asVariant(targets: readonly SetTarget[], prescribedName: string): SetTarget[] {
-  return targets.map((target) => ({
-    ...target,
-    loadKg: null,
-    synced: false,
-    anchor: null,
-    snapshot: `${target.snapshot} · prescribed ${prescribedName}`,
-    ...(target.shown ? { shown: `${target.shown} · prescribed ${prescribedName}` } : {}),
-  }));
+  return targets.map((target) => {
+    const variant: SetTarget = {
+      ...target,
+      loadKg: null,
+      synced: false,
+      anchor: null,
+      snapshot: `${target.snapshot} · prescribed ${prescribedName}`,
+      ...(target.shown ? { shown: `${target.shown} · prescribed ${prescribedName}` } : {}),
+    };
+    // No percentage priced this load any more, so none is claimed under the set number.
+    delete variant.percentLabel;
+    return variant;
+  });
 }
 
 /** "backoff from top set 180 × 3": why a backoff row holds the load it does. */

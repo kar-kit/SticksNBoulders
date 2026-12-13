@@ -1,5 +1,5 @@
 import { resolvePrefill, type Suggestion } from "./prefill";
-import type { RpeValue } from "./set";
+import type { PrescribableRpe, RpeValue } from "./set";
 import type { UnitPreference } from "@/lib/units";
 import { isCardioSet, type CardioValues } from "./cardio";
 
@@ -17,6 +17,25 @@ import { isCardioSet, type CardioValues } from "./cardio";
  * confirm, how rows are numbered) are tests rather than behaviour that only
  * shows up mid-session.
  */
+
+/**
+ * The percentage a set's line prescribed, for the small label under the set
+ * number. Information only: the load it priced is on the row already.
+ *
+ * `basis` is what the percentage is OF, in words a screen reader can say:
+ * "training max", "tested max", "e1RM", or the reference lift's name for a row
+ * priced off another lift ("Bench Press"). It is the PRESCRIBED percentage,
+ * whatever the session max has since repriced the load to.
+ */
+export interface PrescribedPercent {
+  percent: number;
+  basis: string;
+}
+
+/** "60 percent of training max": the label's accessible name. */
+export function spokenPercent(label: PrescribedPercent): string {
+  return `${label.percent} percent of ${label.basis}`;
+}
 
 /**
  * A row not logged yet. On a cardio exercise (F23) it is typed into
@@ -57,6 +76,17 @@ export interface PlannedRow extends CardioValues {
    * it does not stop the confirm.
    */
   videoRequired?: boolean;
+  /**
+   * The RPE the coach prescribed for the set this row will be, shown in the
+   * RPE cell as a dashed TARGET and never as a value: `rpe` stays null until
+   * the athlete picks one on the sheet, so a set ticked without touching the
+   * cell logs no RPE and the suggestion engine never hears a number the
+   * athlete did not choose. Stamped with `prescriptionId`; absent on a row
+   * whose line has no RPE target.
+   */
+  targetRpe?: PrescribableRpe;
+  /** The percentage the row's line prescribed, for the label under the set number. Stamped with `targetRpe`. */
+  prescribedPercent?: PrescribedPercent;
   /**
    * Why the load is what it is, when the athlete did not type it: "suggested
    * from RPE 7 @ 170". Only ever set by a suggestion the coach's switch let

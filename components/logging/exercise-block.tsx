@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { ProgressIcon, TrashIcon } from "@/components/ui/icons";
 import { SetRow, SetRowHeader } from "./set-row";
 import type { LoggableSet, RpeValue } from "@/lib/logging/set";
-import { plannedIndex } from "@/lib/logging/plan";
+import { plannedIndex, type PrescribedPercent } from "@/lib/logging/plan";
 import type { UnitPreference } from "@/lib/units";
 import type { PrKind } from "@/lib/strength/pr";
 import { isCardioSet, type CardioValues } from "@/lib/logging/cardio";
@@ -45,6 +45,8 @@ export interface LoggedSet extends LoggableSet {
   notes?: string | null;
   /** The set has a clip (F12): its poster, or null for the placeholder. Absent when there is no clip. */
   clip?: { posterId: string | null } | null;
+  /** The percentage the set's line prescribed, for the label under the set number. */
+  prescribedPercent?: PrescribedPercent | null;
 }
 
 export interface PlannedSet extends LoggableSet {
@@ -56,6 +58,10 @@ export interface PlannedSet extends LoggableSet {
   /** A heavier load offered beside the coach's own number (easy-set offer). */
   offer?: { loadKg: number; note: string };
   previous?: PreviousValues | null;
+  /** The coach's RPE for this set: shown in the RPE cell as a target, never as a logged value. */
+  targetRpe?: number;
+  /** The percentage the row's line prescribed, for the label under the set number. */
+  prescribedPercent?: PrescribedPercent;
 }
 
 // `videoRequired` (from LoggableSet) on a planned row is the coach's ask: a
@@ -95,8 +101,11 @@ export interface ExerciseBlockProps {
    */
   camera?: ReactNode;
   /**
-   * What the coach prescribed, one line each, above the set rows (Order 22).
-   * Absent for an exercise nobody prescribed.
+   * What the coach prescribed that the set rows cannot show, one line each,
+   * above them (Order 22): a pause, a backoff rule, a note. The rows carry
+   * the set count, reps, load, percentage, RPE and video themselves, so this
+   * is absent for an exercise nobody prescribed AND for one whose lines say
+   * nothing more.
    */
   target?: readonly string[] | null;
   /** The athlete's unit, for every load in the block. Kilos when absent. */
@@ -330,6 +339,7 @@ export function ExerciseBlock({
             prFresh={set.prFresh}
             athleteNote={set.notes ?? null}
             clip={set.clip ?? null}
+            percent={set.prescribedPercent ?? null}
           />
         ))}
 
@@ -357,6 +367,8 @@ export function ExerciseBlock({
             arrived={arrived(row.clientSetId)}
             previous={row.previous ?? null}
             onCopyPrevious={onCopyPrevious && row.previous ? () => onCopyPrevious(row.clientSetId) : undefined}
+            targetRpe={row.targetRpe ?? null}
+            percent={row.prescribedPercent ?? null}
           />
         ))}
       </div>
