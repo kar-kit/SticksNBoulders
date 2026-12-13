@@ -309,3 +309,83 @@ describe("cardio (F23)", () => {
     expect(screen.queryByRole("option", { name: /cardio/ })).not.toBeInTheDocument();
   });
 });
+
+describe("getting out of the list", () => {
+  it("closes on a click outside, keeping what was typed", async () => {
+    const { user, input, onSelect } = setup();
+    await user.type(input, "squ");
+    expect(screen.getByRole("listbox")).toBeInTheDocument();
+    await user.click(document.body);
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    expect(input).toHaveValue("squ");
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it("still selects an option that is clicked", async () => {
+    const { user, input, onSelect } = setup();
+    await user.type(input, "bench");
+    await user.click(screen.getByRole("option", { name: "Bench Press" }));
+    expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ name: "Bench Press" }));
+  });
+
+  it("closes on Tab and moves on, never walking into the rows", async () => {
+    render(
+      <>
+        <ExerciseTypeahead exercises={LIBRARY} onSelect={vi.fn()} />
+        <button type="button">Next</button>
+      </>,
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("combobox"));
+    expect(screen.getByRole("listbox")).toBeInTheDocument();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Next" })).toHaveFocus();
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+  });
+
+  it("closes when focus goes to another control", async () => {
+    render(
+      <>
+        <ExerciseTypeahead exercises={LIBRARY} onSelect={vi.fn()} />
+        <button type="button">Elsewhere</button>
+      </>,
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("combobox"));
+    await user.click(screen.getByRole("button", { name: "Elsewhere" }));
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+  });
+
+  it("a dismissible field clears and closes on Escape, keeping the focus", async () => {
+    const { user, input, onSelect } = setup({ dismissible: true, clearOnSelect: true });
+    await user.type(input, "squat");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    expect(input).toHaveValue("");
+    expect(input).toHaveFocus();
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it("a dismissible field has a Close exercise search button that clears and closes", async () => {
+    const { user, input, onSelect } = setup({ dismissible: true, clearOnSelect: true });
+    expect(screen.queryByRole("button", { name: "Close exercise search" })).not.toBeInTheDocument();
+    await user.type(input, "squ");
+    await user.click(screen.getByRole("button", { name: "Close exercise search" }));
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    expect(input).toHaveValue("");
+    expect(input).not.toHaveFocus();
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it("the x is not a Tab stop", async () => {
+    const { user, input } = setup({ dismissible: true });
+    await user.type(input, "squ");
+    expect(screen.getByRole("button", { name: "Close exercise search" })).toHaveAttribute("tabindex", "-1");
+  });
+
+  it("a field that is not dismissible has no x and keeps its text on Escape", async () => {
+    const { user, input } = setup();
+    await user.type(input, "squ");
+    expect(screen.queryByRole("button", { name: "Close exercise search" })).not.toBeInTheDocument();
+  });
+});

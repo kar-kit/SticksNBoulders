@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/cn";
 import { TextField } from "@/components/ui/input";
 import {
@@ -64,6 +64,15 @@ export interface ExerciseTypeaheadProps {
    * holds a value, which is what the Program Editor needs.
    */
   clearOnSelect?: boolean;
+  /**
+   * An "add another" field that can be backed out of: Escape closes the list
+   * AND clears the field, and an x button inside it does the same by pointer
+   * ("Close exercise search"). Off by default, so the logger and the swap
+   * picker keep their existing Escape (close the list, keep what was typed).
+   * Closing on a click outside, on blur and on Tab is not behind this flag:
+   * a list with no way out was a bug everywhere it appeared.
+   */
+  dismissible?: boolean;
   limit?: number;
 }
 
@@ -83,9 +92,15 @@ export function ExerciseTypeahead({
   hint = null,
   limit = MAX_RESULTS,
   clearOnSelect = false,
+  dismissible = false,
 }: ExerciseTypeaheadProps) {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  /** A press that began on the list: the blur it may cause must not close the list before the click lands. */
+  const pressing = useRef(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const baseId = useId();
   const listId = `${baseId}-list`;
@@ -162,15 +177,47 @@ export function ExerciseTypeahead({
       choose(options[clamped]);
       return;
     }
+    if (event.key === "Tab") {
+      // Tab moves on, and the list does not come with it.
+      setOpen(false);
+      setActiveIndex(0);
+      return;
+    }
     if (event.key === "Escape") {
-      // Dismisses the list and keeps what was typed. Nothing is chosen by
-      // backing out of a list.
+      // Dismisses the list. Nothing is chosen by backing out of a list. A
+      // dismissible field also empties, and keeps the focus where it was.
+      if (dismissible && (open || query)) {
+        event.preventDefault();
+        setQuery("");
+      }
       setOpen(false);
       setActiveIndex(0);
     }
   };
 
+  /** The x: empty the field and shut the list, and let go of the focus so it does not reopen. */
+  const dismiss = () => {
+    setQuery("");
+    setOpen(false);
+    setActiveIndex(0);
+    input.current?.blur();
+  };
+
   const showList = open && options.length > 0;
+
+  // A press anywhere outside the field and its list closes the list. Blur
+  // alone is not enough: a tap on a non-focusable part of the page does not
+  // always move the focus (iOS), so the pointer is watched while it is open.
+  useEffect(() => {
+    if (!open) return;
+    const away = (event: PointerEvent) => {
+      if (root.current && event.target instanceof Node && root.current.contains(event.target)) return;
+      setOpen(false);
+      setActiveIndex(0);
+    };
+    document.addEventListener("pointerdown", away);
+    return () => document.removeEventListener("pointerdown", away);
+  }, [open]);
 
   // A list that scrolls has to follow the keyboard: arrowing past the last
   // visible row would otherwise move the highlight out of sight.
@@ -180,8 +227,22 @@ export function ExerciseTypeahead({
   }, [showList, clamped, baseId]);
 
   return (
-    <div className="flex w-full flex-col gap-1.5">
+    <div
+      ref={root}
+      className="flex w-full flex-col gap-1.5"
+      onBlur={(event) => {
+        // Focus leaving the field and its list altogether: Tab, Shift+Tab,
+        // a click on another control. A press that began on the list is
+        // finishing a choice, not leaving.
+        if (pressing.current || event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+        setFocused(false);
+        setOpen(false);
+        setActiveIndex(0);
+      }}
+    >
+      <div className="relative">
       <TextField
+        ref={input}
         size={size}
         role="combobox"
         aria-expanded={showList}
@@ -196,15 +257,36 @@ export function ExerciseTypeahead({
         placeholder={placeholder}
         autoFocus={autoFocus}
         value={query}
+        className={dismissible ? "pr-11" : undefined}
         active={showList}
         onChange={(event) => {
           setQuery(event.target.value);
           setOpen(true);
           setActiveIndex(0);
         }}
-        onFocus={() => setOpen(true)}
+        onFocus={() => {
+          setFocused(true);
+          setOpen(true);
+        }}
+        // Back into a field that kept its focus (after Escape) opens it again.
+        onClick={() => setOpen(true)}
         onKeyDown={onKeyDown}
       />
+      {dismissible && (focused || query) ? (
+        <button
+          type="button"
+          aria-label="Close exercise search"
+          // Not a stop on the Tab path: Escape is the keyboard's way out and
+          // Tab must go straight on. A press must not blur the field first.
+          tabIndex={-1}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={dismiss}
+          className="absolute right-1 top-1/2 flex size-10 -translate-y-1/2 items-center justify-center rounded-control text-muted transition-control hover:text-foreground focus-visible:outline-2 focus-visible:outline-accent-line"
+        >
+          <span aria-hidden="true">&times;</span>
+        </button>
+      ) : null}
+      </div>
 
       {hint ? <p className="m-0 text-label text-muted-2">{hint}</p> : null}
 
@@ -213,6 +295,15 @@ export function ExerciseTypeahead({
           id={listId}
           role="listbox"
           aria-label={`${label} results`}
+          // A press on the list (its scrollbar, a row's padding) must not
+          // take the focus off the field, nor count as leaving it.
+          onMouseDown={(event) => event.preventDefault()}
+          onPointerDown={() => {
+            pressing.current = true;
+            const release = () => setTimeout(() => (pressing.current = false), 0);
+            document.addEventListener("pointerup", release, { once: true });
+            document.addEventListener("pointercancel", release, { once: true });
+          }}
           // Scrolls rather than clips: a library longer than the list was
           // unreachable by browsing, only by typing. Capped at half the
           // viewport so the page under it stays in view.
@@ -231,6 +322,9 @@ export function ExerciseTypeahead({
                   type="button"
                   id={`${baseId}-option-${index}`}
                   role="option"
+                  // Reached with the arrows and Enter, never with Tab: Tab
+                  // moves on past the field, it does not walk the rows.
+                  tabIndex={-1}
                   aria-selected={active}
                   aria-label={
                     option.kind === "create"

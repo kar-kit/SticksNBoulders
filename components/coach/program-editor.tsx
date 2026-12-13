@@ -2011,6 +2011,7 @@ function DayEditor({
             label={`Add exercise to ${title}`}
             placeholder="Type an exercise to add a line"
             clearOnSelect
+            dismissible
             onSelect={(exercise) => void addLine(exercise)}
             onCreate={async (typed) => {
               const created = await createExercise(typed);
