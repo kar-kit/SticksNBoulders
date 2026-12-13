@@ -88,14 +88,14 @@ import { usePrescribedSession } from "@/lib/programming/use-prescribed";
 import {
   asVariant,
   basisMaxesFor,
-  lineSummaries,
   nextTarget,
   planDay,
   usesDefaultTarget,
   prescribeNewRows,
   referenceLookup,
   remainingShape,
-  targetLine,
+  plannedNotes,
+  prescribedPercentOf,
   targetsFor,
   type LoggedForTarget,
   type SetTarget,
@@ -1733,14 +1733,20 @@ export function LogScreen() {
     return index === "W" ? working + 1 : index;
   })();
 
-  /** The coach's lines, then the next set's target, for one exercise block. */
+  /**
+   * What the coach wrote that the set rows cannot show, for one exercise
+   * block: a pause, a backoff rule, a note. The set count, reps, load,
+   * percentage, RPE and video are on the rows, so this is null when the lines
+   * say nothing beyond them. `lineSummaries` and the next-set line still
+   * serve Today, My Program and the coach's Athlete View.
+   */
   const targetFor = (exerciseId: string): string[] | null => {
     const logged = setsOfBlock(exerciseId);
     const targets = targetsOf(exerciseId, logged);
     const planned = plan.find((p) => p.exerciseId === exerciseId);
     if (!targets || !planned) return null;
-    const next = nextTarget(targets, logged);
-    return [...lineSummaries(planned, targets), ...(next ? [`Next: ${targetLine(next)}`] : [])];
+    const notes = plannedNotes(planned, targets);
+    return notes.length > 0 ? notes : null;
   };
 
   /**
@@ -1940,6 +1946,7 @@ export function LogScreen() {
         inSheet
         setIndex={focusedNumber}
         value={focused.rpe}
+        prescribed={focused.targetRpe ?? null}
         onSelect={(value) => {
           updateFocused((row) => ({ ...row, rpe: value }));
           setRpeOpen(false);
@@ -1997,6 +2004,10 @@ export function LogScreen() {
                 const at = workingIds.indexOf(clientSetId);
                 return at >= 0 && blockTargets[at]?.videoRequired === true;
               };
+              const prescribedPercentFor = (clientSetId: string) => {
+                const at = workingIds.indexOf(clientSetId);
+                return at >= 0 ? prescribedPercentOf(blockTargets[at] ?? null) : null;
+              };
               const hasClip = (s: { clientSetId: string; hasVideo?: boolean }) =>
                 Boolean(s.hasVideo) || filmed.has(s.clientSetId);
               const options = variantsOf(block.id);
@@ -2016,6 +2027,10 @@ export function LogScreen() {
                     // F23: the row reads a cardio set off these.
                     ...(isCardioSet(s) ? { durationSeconds: s.durationSeconds ?? null, level: s.level ?? null } : {}),
                     ...(asked(s.clientSetId) ? { videoRequired: true, hasVideo: hasClip(s) } : {}),
+                    // The prescribed percentage stays under the set number after
+                    // the tick: the same nth-set-answers-nth-target rule as the
+                    // video ask, and the prescribed number, not a repriced one.
+                    ...(prescribedPercentFor(s.clientSetId) ? { prescribedPercent: prescribedPercentFor(s.clientSetId)! } : {}),
                     deleteBlocked:
                       commented.has(s.clientSetId) || refused.has(s.clientSetId) ? COACH_COMMENTED : null,
                     previous: previousByRow.get(s.clientSetId) ?? null,

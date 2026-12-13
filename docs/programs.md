@@ -200,6 +200,33 @@ today's top set once it is logged (as a suggestion, not the coach's number).
 will be, counted in working sets; rows already on screen are never re-priced
 under the athlete's thumb.
 
+**The card carries the prescription on its rows** (13 Dec 2026). The text block
+and the "Next:" line above the rows are gone: the set count is the number of
+rows, the reps and load are in their cells, and the coach's video ask is the
+camera badge. Two things are added to the rows, both stamped by
+`prescribeNewRows` when a row first appears and never re-stamped under the
+athlete's thumb:
+
+- **The RPE target.** A line with an RPE (`@8`, or a capped `75% @8`) shows it
+  in the empty RPE cell as a dashed, accent-tinted target. It is `targetRpe`
+  on the row, never `rpe`: a set ticked without touching the cell logs **no
+  RPE**, so the suggestion engine only hears a number the athlete chose. The
+  cell opens the unchanged RPE sheet, which marks the prescribed chip. A
+  backoff's "until RPE" is not a target (it is when the run stops) and stays in
+  the line's note.
+- **The prescribed percentage**, a small muted label under the set number
+  (`prescribedPercent`, with what it is of: training max, tested max, e1RM or
+  the reference lift). Information only. It is the percentage the coach wrote,
+  not the repriced one, and it shows on a logged row too. Backoff rows and
+  rows whose load is not a percentage carry none.
+
+What the rows cannot say stays above them, as one muted line per prescription
+line that has any (`plannedNotes`): the top of a rep range, a pause, a
+percentage's basis when it is not the training max, a freeform load in the
+coach's words, a backoff rule, the coach's note. Nothing there repeats the set
+count, reps, load, RPE or video. `lineSummaries` is unchanged: Today, My
+Program and the coach's Athlete View still read it.
+
 ## Duplicate week and copy program (Order 20)
 
 _Source: Inferred. P1._ Two ops on `POST /api/program`, both server-only:

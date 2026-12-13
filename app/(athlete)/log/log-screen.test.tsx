@@ -1332,7 +1332,9 @@ describe("a session started from a prescribed day (Order 22)", () => {
     setup({ active: session({ programDayId: "d1" }) });
     const blocks = await screen.findAllByRole("region");
     expect(blocks.map((b) => b.getAttribute("aria-label"))).toEqual(["Squat", "Bench Press"]);
-    expect(screen.getByRole("list", { name: "Squat prescribed" })).toHaveTextContent("2 × 5 · 150 kg (75%)");
+    // The rows carry the set count, reps, load and percentage; nothing is left to say above them.
+    expect(screen.queryByRole("list", { name: "Squat prescribed" })).not.toBeInTheDocument();
+    expect(within(screen.getByRole("group", { name: "Set 1" })).getByText("75 percent of training max")).toBeInTheDocument();
   });
 
   it("opens on the first exercise with the target already in the row, so the first tap logs it", async () => {
@@ -2394,11 +2396,12 @@ describe("the set number flips warm-up (Set Row, F2)", () => {
     };
     storedSets.value = [logged("a", 150, 20, { setIndex: 1 })];
     const { user } = setup({ active: session({ programDayId: "d1" }) });
-    const prescribedList = await screen.findByRole("list", { name: "Squat prescribed" });
-    expect(prescribedList).toHaveTextContent("Next: Set 2 of 2");
+    // A reload lays nothing out until the name is tapped; the next row is the next target.
+    await user.click(await screen.findByRole("button", { name: "Squat" }));
+    expect(screen.getByRole("button", { name: "Log Set 2" })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Set 1: mark as warm-up" }));
-    expect(screen.getByRole("list", { name: "Squat prescribed" })).toHaveTextContent("Next: Set 1 of 2");
+    expect(screen.getByRole("button", { name: "Log Set 1" })).toBeInTheDocument();
   });
 
   it("removes a planned row with a swipe, the × gone", async () => {
@@ -2570,10 +2573,9 @@ describe("following a coach's program (F5)", () => {
       const { user } = setup({ active: session({ programDayId: "d1" }) });
       await screen.findByRole("group", { name: "Set 1" });
       await dropWarmups(user);
-      expect(screen.getByRole("list", { name: "Squat prescribed" })).toHaveTextContent("Next: Set 1 of 2");
+      expect(screen.getByRole("button", { name: "Log Set 1" })).toBeInTheDocument();
       await user.click(screen.getByRole("button", { name: "Log Set 1" }));
       await waitFor(() => expect(logSet).toHaveBeenCalledTimes(1));
-      expect(screen.getByRole("list", { name: "Squat prescribed" })).toHaveTextContent("Next: Set 2 of 2");
       expect(rowsIn(squatBlock())).toEqual(["Set 1", "Set 2"]);
       expect(screen.getByRole("button", { name: "Log Set 2" })).toBeEnabled();
     });
@@ -2587,10 +2589,10 @@ describe("following a coach's program (F5)", () => {
       expect(rowsIn(squatBlock())).toEqual(["Warm-up set", "Warm-up set", "Set 1"]);
     });
 
-    it("shows the pause and the warm-ups in the coach's line above the rows", async () => {
+    it("keeps only the pause above the rows: the warm-ups are rows and the rest is on them", async () => {
       setup({ active: session({ programDayId: "d1" }) });
       const list = await screen.findByRole("list", { name: "Squat prescribed" });
-      expect(list).toHaveTextContent("2 × 5 · 2s pause · 150 kg (75%) · +2 warm-up · video requested");
+      expect(list).toHaveTextContent(/^2s pause$/);
     });
   });
 
@@ -2660,7 +2662,6 @@ describe("following a coach's program (F5)", () => {
       await user.click(within(squatBlock()).getByRole("button", { name: "Squat" }));
       expect(rowsIn(squatBlock())).toEqual(["Warm-up set", "Set 1", "Set 2"]);
       expect(screen.getByRole("button", { name: "Log Set 2" })).toBeInTheDocument();
-      expect(screen.getByRole("list", { name: "Squat prescribed" })).toHaveTextContent("Next: Set 2 of 2");
     });
 
     it("owes only the warm-ups not logged yet when no working set has been", async () => {
@@ -2684,7 +2685,6 @@ describe("following a coach's program (F5)", () => {
       storedSets.fail = 1_000;
       const { user } = reload(first.unmount);
       await waitFor(() => expect(within(squatBlock()).getAllByRole("group")).toHaveLength(1));
-      expect(screen.getByRole("list", { name: "Squat prescribed" })).toHaveTextContent("Next: Set 2 of 2");
       await user.click(within(squatBlock()).getByRole("button", { name: "Squat" }));
       expect(rowsIn(squatBlock())).toEqual(["Set 1", "Set 2"]);
       await user.click(screen.getByRole("button", { name: "Log Set 2" }));
@@ -2770,7 +2770,6 @@ describe("following a coach's program (F5)", () => {
       expect(await screen.findByRole("group", { name: "Set 1" })).toBeInTheDocument();
       await settle();
       expect(rowsIn(squatBlock())).toEqual(["Set 1"]);
-      expect(screen.getByRole("list", { name: "Squat prescribed" })).toHaveTextContent("Next: Set 2 of 2");
     });
 
     it("opens a fresh session whose read fails with nothing queued", async () => {
@@ -2788,9 +2787,6 @@ describe("following a coach's program (F5)", () => {
       expect(screen.getByRole("img", { name: "Set 1: your coach asked for a video" })).toBeInTheDocument();
       expect(screen.getByRole("img", { name: "Set 2: your coach asked for a video" })).toBeInTheDocument();
       expect(within(squatBlock()).getAllByRole("img", { name: /asked for a video/ })).toHaveLength(2);
-      expect(screen.getByRole("list", { name: "Squat prescribed" })).toHaveTextContent(
-        "Next: Set 1 of 2 · 5 reps · 2s pause · 150 kg (75%) · film this set",
-      );
     });
 
     it("never blocks the confirm: a flagged set logs with one tap", async () => {
@@ -3007,8 +3003,8 @@ describe("following a coach's program (F5)", () => {
       const first = within(block).getByRole("group", { name: "Set 1" });
       expect(within(first).getByRole("button", { name: "Set 1 weight in kilograms" })).toHaveTextContent("KG");
       expect(within(first).getByRole("button", { name: "Set 1 reps" })).toHaveTextContent("8");
-      // The coach's line is unchanged above the rows.
-      expect(within(block).getByRole("list", { name: "Dumbbell Row prescribed" })).toHaveTextContent("3 × 8 · 60 kg");
+      // The rows carry the coach's line; nothing is left to say above them.
+      expect(within(block).queryByRole("list", { name: "Dumbbell Row prescribed" })).not.toBeInTheDocument();
 
       await user.click(within(first).getByRole("button", { name: "Set 1 weight in kilograms" }));
       for (const key of ["2", "5"]) await user.click(screen.getByRole("button", { name: key }));
@@ -3023,8 +3019,7 @@ describe("following a coach's program (F5)", () => {
         prescriptionId: "row",
         prescribed: "8 reps · 60 kg · prescribed Barbell Row",
       });
-      // Counted against the line: the next row repeats the dumbbell set, and is set 2 of 3.
-      expect(within(block).getByRole("list", { name: "Dumbbell Row prescribed" })).toHaveTextContent("Next: Set 2 of 3");
+      // Counted against the line: the next row repeats the dumbbell set.
       expect(within(block).getByRole("group", { name: "Set 2" })).toHaveTextContent("25");
     });
 
@@ -3063,7 +3058,6 @@ describe("following a coach's program (F5)", () => {
       const block = await screen.findByRole("region", { name: "Dumbbell Row" });
       expect(block).toHaveTextContent("Coach’s pick: Barbell Row");
       expect(screen.getAllByRole("region").map((r) => r.getAttribute("aria-label"))).toEqual(["Squat", "Dumbbell Row"]);
-      expect(within(block).getByRole("list", { name: "Dumbbell Row prescribed" })).toHaveTextContent("Next: Set 2 of 3");
       await user.click(within(block).getByRole("button", { name: "Dumbbell Row" }));
       expect(rowsIn(block)).toEqual(["Set 1", "Set 2", "Set 3"]);
       expect(within(block).getByRole("group", { name: "Set 2" })).toHaveTextContent("25");
@@ -3856,11 +3850,12 @@ describe("correcting a logged set (F9)", () => {
     };
     storedSets.value = [logged("a", 150, 20, { setIndex: 1 })];
     const { user } = setup({ active: session({ programDayId: "d1" }) });
-    expect(await screen.findByRole("list", { name: "Squat prescribed" })).toHaveTextContent("Next: Set 2 of 2");
+    await user.click(await screen.findByRole("button", { name: "Squat" }));
+    expect(screen.getByRole("button", { name: "Log Set 2" })).toBeInTheDocument();
     await user.click(screen.getByRole("group", { name: "Set 1" }));
     await user.click(within(sheet()).getByRole("switch", { name: "Warm-up" }));
     await user.click(screen.getByRole("button", { name: "Save Set 1" }));
-    expect(screen.getByRole("list", { name: "Squat prescribed" })).toHaveTextContent("Next: Set 1 of 2");
+    expect(screen.getByRole("button", { name: "Log Set 1" })).toBeInTheDocument();
   });
 
   describe("records and last time follow the correction", () => {
@@ -4816,10 +4811,9 @@ describe("Add set on a percentage-only line (Joey's live test, Dec 2026)", () =>
     const { user } = setup({ active: session({ programDayId: "d1" }) });
     await waitFor(() => expect(localStorage.getItem("snb.suggestion-mode")).toContain('"direct"'));
     await joeysSession(user);
-    const list = screen.getByRole("list", { name: "Squat prescribed" });
-    expect(list).toHaveTextContent("112.5 kg (75%)");
-    expect(list).not.toHaveTextContent("85");
-    expect(list).not.toHaveTextContent("today's top set");
+    // No header any more: the row keeps the PRESCRIBED 75% of the stored max, not a repriced figure.
+    expect(screen.queryByRole("list", { name: "Squat prescribed" })).not.toBeInTheDocument();
+    expect(within(screen.getByRole("group", { name: "Set 1" })).getByText("75 percent of training max")).toBeInTheDocument();
   });
 
   it("an athlete with no coach link at all gets it too (no active link resolves to direct)", async () => {
@@ -5095,5 +5089,194 @@ describe("Add set on a line with a blank Reps or Load cell, and on free logging 
       expect(await screen.findByRole("group", { name: "Set 2" })).toHaveTextContent("100");
       expect(screen.queryByText("Suggested")).not.toBeInTheDocument();
     });
+  });
+});
+
+describe("prefilled rows: the coach's RPE and percentage on the rows", () => {
+  // Joey's screenshot, 13 Dec 2026: three 1-rep lines at 60%, 80% and 95% with
+  // RPE 6, 8 and 9.5 and a video each. A 160 kg training max prices them at
+  // 95, 127.5 and 150 on 2.5 kg plates.
+  const line = (over: Record<string, unknown>) => ({
+    programId: "p1",
+    weekId: "w1",
+    dayId: "d1",
+    exerciseId: "squat",
+    setCount: 1,
+    reps: 1,
+    repMax: null,
+    restSeconds: null,
+    notes: null,
+    loadKind: null,
+    updatedAt: "2026-10-01T00:00:00Z",
+    ...over,
+  });
+  const day = (prescriptions: Record<string, unknown>[]) => {
+    prescribed.value = {
+      status: "ready",
+      day: {
+        program: { id: "p1" },
+        week: { id: "w1" },
+        day: { id: "d1", label: "Day 1", notes: null },
+        prescriptions,
+      },
+      maxes: {
+        entries: [
+          { id: "m1", exerciseId: "squat", kind: "training", valueKg: 160, effectiveFrom: "2026-01-01T00:00:00Z", recordedBy: "coach" },
+        ],
+        estimated: new Map(),
+      },
+    };
+  };
+  const threeLines = (rpes: boolean) =>
+    day([
+      line({ id: "a", position: 0, load: rpes ? "60% @6" : "60%", videoRequired: true }),
+      line({ id: "b", position: 1, load: rpes ? "80% @8" : "80%", videoRequired: true }),
+      line({ id: "c", position: 2, load: rpes ? "95% @9.5" : "95%", videoRequired: true }),
+    ]);
+  const cell = (n: number, name: string) => screen.getByRole("button", { name: `Set ${n} ${name}` });
+
+  it("(a) renders 95 / 1 / dashed 6 with 60%, then 127.5 / 1 / dashed 8 with 80%, then 150 / 1 / dashed 9.5 with 95%, and no text block", async () => {
+    threeLines(true);
+    setup({ active: session({ programDayId: "d1" }) });
+    await screen.findByRole("group", { name: "Set 3" });
+    const expected = [
+      ["95", "6", "60"],
+      ["127.5", "8", "80"],
+      ["150", "9.5", "95"],
+    ];
+    expected.forEach(([kg, rpe, percent], at) => {
+      const n = at + 1;
+      expect(cell(n, "weight in kilograms")).toHaveTextContent(new RegExp(`^${kg}$`));
+      expect(cell(n, "reps")).toHaveTextContent(/^1$/);
+      expect(cell(n, "RPE")).toHaveTextContent(new RegExp(`^${rpe}`));
+      expect(cell(n, "RPE")).toHaveAttribute("data-target");
+      const row = screen.getByRole("group", { name: `Set ${n}` });
+      expect(within(row).getByText(`${percent}%`)).toBeInTheDocument();
+      expect(within(row).getByText(`${percent} percent of training max`)).toBeInTheDocument();
+    });
+    expect(screen.queryByRole("list", { name: "Squat prescribed" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Next:/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/video requested/)).not.toBeInTheDocument();
+    // The cameras are untouched: one badge per row.
+    expect(within(squatRegion()).getAllByRole("img", { name: /your coach asked for a video/ })).toHaveLength(3);
+  });
+
+  const squatRegion = () => screen.getByRole("region", { name: "Squat" });
+
+  it("(b) the same block with no RPEs has empty RPE cells and the percentages", async () => {
+    threeLines(false);
+    setup({ active: session({ programDayId: "d1" }) });
+    await screen.findByRole("group", { name: "Set 3" });
+    for (const n of [1, 2, 3]) {
+      expect(cell(n, "RPE")).toHaveTextContent("RPE");
+      expect(cell(n, "RPE")).not.toHaveAttribute("data-target");
+    }
+    expect(screen.getByText("60%")).toBeInTheDocument();
+    expect(screen.getByText("80%")).toBeInTheDocument();
+    expect(screen.getByText("95%")).toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Squat prescribed" })).not.toBeInTheDocument();
+  });
+
+  it("(c) a pause keeps one muted line carrying only the pause", async () => {
+    day([line({ id: "a", position: 0, setCount: 3, reps: 5, load: "75% @8", pauseSeconds: 2, videoRequired: true })]);
+    setup({ active: session({ programDayId: "d1" }) });
+    const list = await screen.findByRole("list", { name: "Squat prescribed" });
+    expect(list).toHaveTextContent(/^2s pause$/);
+    expect(within(list).getAllByRole("listitem")).toHaveLength(1);
+  });
+
+  it("(c) a backoff rule keeps one muted line carrying only the rule", async () => {
+    day([line({ id: "a", position: 0, setCount: 1, reps: 3, load: "@8", backoff: "3 x 90%" })]);
+    setup({ active: session({ programDayId: "d1" }) });
+    const list = await screen.findByRole("list", { name: "Squat prescribed" });
+    expect(list).toHaveTextContent(/^backoff: 90% of top set$/);
+  });
+
+  it("(d) ticking row 1 without touching RPE logs it with no RPE", async () => {
+    threeLines(true);
+    const { user } = setup({ active: session({ programDayId: "d1" }) });
+    await screen.findByRole("group", { name: "Set 1" });
+    expect(cell(1, "RPE")).toHaveTextContent("6");
+    await user.click(screen.getByRole("button", { name: "Log Set 1" }));
+    await waitFor(() => expect(logSet).toHaveBeenCalledTimes(1));
+    expect(logSet.mock.calls[0][0]).toMatchObject({ loadKg: 95, reps: 1, rpe: null, setIndex: 1, prescriptionId: "a" });
+    // The set is stored with what it answered, the target in words, as it always was.
+    expect(logSet.mock.calls[0][0].prescribed).toContain("95 kg");
+  });
+
+  it("(d) the percentage stays under the number after the tick, and the logged row shows no target", async () => {
+    threeLines(true);
+    const { user } = setup({ active: session({ programDayId: "d1" }) });
+    await screen.findByRole("group", { name: "Set 1" });
+    await user.click(screen.getByRole("button", { name: "Log Set 1" }));
+    await waitFor(() => expect(logSet).toHaveBeenCalledTimes(1));
+    const row = screen.getByRole("group", { name: "Set 1" });
+    expect(within(row).getByText("60%")).toBeInTheDocument();
+    expect(row.querySelector("[data-target]")).toBeNull();
+    // The rows behind it are untouched.
+    expect(cell(2, "RPE")).toHaveAttribute("data-target");
+  });
+
+  it("(e) tapping the dashed cell opens the existing sheet with 6 marked as prescribed, and a pick commits as before", async () => {
+    threeLines(true);
+    const { user } = setup({ active: session({ programDayId: "d1" }) });
+    await screen.findByRole("group", { name: "Set 1" });
+    await user.click(cell(1, "RPE"));
+    const sheet = screen.getByRole("region", { name: "RPE for set 1" });
+    expect(within(sheet).getByText("PRESCRIBED 6 · OPTIONAL")).toBeInTheDocument();
+    expect(within(sheet).getByRole("button", { name: "6" })).toHaveAccessibleDescription("Prescribed by your coach");
+    expect(within(sheet).getByRole("button", { name: "6" })).toHaveAttribute("aria-pressed", "false");
+    expect(within(sheet).getByRole("button", { name: "8" })).not.toHaveAccessibleDescription();
+    // Opening the sheet logged nothing and chose nothing.
+    expect(logSet).not.toHaveBeenCalled();
+
+    await user.click(within(sheet).getByRole("button", { name: "8" }));
+    expect(screen.queryByRole("region", { name: "RPE for set 1" })).not.toBeInTheDocument();
+    expect(cell(1, "RPE")).toHaveTextContent(/^8$/);
+    expect(cell(1, "RPE")).not.toHaveAttribute("data-target");
+    await user.click(screen.getByRole("button", { name: "Log Set 1" }));
+    await waitFor(() => expect(logSet).toHaveBeenCalledTimes(1));
+    expect(logSet.mock.calls[0][0]).toMatchObject({ rpe: 8 });
+  });
+
+  it("(e) picking the prescribed value takes a cell tap and a chip tap, and logs it", async () => {
+    threeLines(true);
+    const { user } = setup({ active: session({ programDayId: "d1" }) });
+    await screen.findByRole("group", { name: "Set 1" });
+    await user.click(cell(1, "RPE"));
+    await user.click(within(screen.getByRole("region", { name: "RPE for set 1" })).getByRole("button", { name: "6" }));
+    // Two taps, sheet closed, value committed: nothing about the commit changed.
+    expect(screen.queryByRole("region", { name: "RPE for set 1" })).not.toBeInTheDocument();
+    expect(cell(1, "RPE")).toHaveTextContent(/^6$/);
+    expect(cell(1, "RPE")).not.toHaveAttribute("data-target");
+    await user.click(screen.getByRole("button", { name: "Log Set 1" }));
+    await waitFor(() => expect(logSet).toHaveBeenCalledTimes(1));
+    expect(logSet.mock.calls[0][0]).toMatchObject({ rpe: 6 });
+  });
+
+  it("(e) 'Not sure' still logs no RPE, and the cell goes back to showing the target it was", async () => {
+    threeLines(true);
+    const { user } = setup({ active: session({ programDayId: "d1" }) });
+    await screen.findByRole("group", { name: "Set 1" });
+    await user.click(cell(1, "RPE"));
+    await user.click(screen.getByRole("button", { name: "Not sure" }));
+    expect(cell(1, "RPE")).toHaveAttribute("data-target");
+    await user.click(screen.getByRole("button", { name: "Log Set 1" }));
+    await waitFor(() => expect(logSet).toHaveBeenCalledTimes(1));
+    expect(logSet.mock.calls[0][0]).toMatchObject({ rpe: null });
+  });
+
+  it("shows no label and no target on a fixed-load line, and a target but no label on an RPE-only line", async () => {
+    day([
+      line({ id: "a", position: 0, setCount: 1, reps: 5, load: "100" }),
+      line({ id: "b", position: 1, setCount: 1, reps: 5, load: "@8" }),
+    ]);
+    setup({ active: session({ programDayId: "d1" }) });
+    await screen.findByRole("group", { name: "Set 2" });
+    expect(cell(1, "RPE")).not.toHaveAttribute("data-target");
+    expect(within(screen.getByRole("group", { name: "Set 1" })).queryByText(/%/)).toBeNull();
+    expect(cell(2, "RPE")).toHaveAttribute("data-target");
+    expect(cell(2, "RPE")).toHaveTextContent(/^8/);
+    expect(within(screen.getByRole("group", { name: "Set 2" })).queryByText(/%/)).toBeNull();
   });
 });
