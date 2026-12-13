@@ -359,7 +359,22 @@ repriced it, because each existing path misses it for its own reason:
   blank-load row (the default-target suggestion keeps those; no RPE was
   prescribed for them to be early against), a fixed weight, a backoff, an RPE-
   only line (no planned load to scale), a warm-up, a swapped variant (no load),
-  or a row the athlete has edited.
+  a row the athlete has edited, or a **reference-lift** row (a percentage of
+  ANOTHER lift is priced off that lift's max and never off today's sets of this
+  one, as `docs/reference-lift.md` has it).
+- **Which set counts as evidence** (Tweek's review, 13 Dec 2026). The set has
+  to have been a fair test of the coach's number for its slot, else it says
+  nothing: the slot is a CAPPED line with a load of the coach's (an RPE-only
+  "@8" slot, where the athlete picks the weight, is not evidence); the set was
+  lifted at no more than one plate step under that load (100 kg @ 6 where
+  127.5 @ 8 was prescribed says the 100 was easy, not that 127.5 was, and
+  without this guard it put the next row on 157.5, 140% of what the set
+  implies); and its reps are within one of the row's (a range counts as the
+  whole range), because the factor is read at the logged set's reps and five
+  reps do not speak for a single (30/28 would give 160 where 34/32 gives
+  157.5). Refusing was chosen over re-deriving the factor at the row's reps:
+  simpler, and it errs towards the coach's number. Heavier than the coach's
+  load is still evidence, and the factor is not scaled up for it.
 - **Factor.** The load the logged set would have needed at the prescribed RPE,
   same reps: `(37 - to) / (37 - from)` with `from`/`to` the reps-to-failure at the
   rated and prescribed RPE. Joey's case is 34/32 = 1.0625. The row's own planned
@@ -375,8 +390,10 @@ repriced it, because each existing path misses it for its own reason:
   load by one loadable step (2.5 kg, 5 lb in pounds).
 - **Reach.** At most `MAX_SUGGESTION_SPAN` (2) reps-to-failure between the rated
   and the prescribed RPE, and `MAX_PLAN_RELATIVE_UPLIFT = 0.1`: at most +10% of the
-  planned load. [Fact] With the span at 2 the largest possible factor is 36/34
-  (+5.9%), so the 10% cap is a backstop that does not bind today.
+  planned load. [Fact] With the span at 2 and reps-to-failure capped at 12 the
+  largest possible factor is 27/25 (+8%: 8 reps @ 6 where 8 was prescribed;
+  tested over the whole grid), so the 10% cap is a backstop that does not bind
+  today.
 - **Presented as a suggestion, applied.** Unlike the easy-set offer (a chip beside
   the coach's number), the row's load becomes the suggestion, marked
   *Suggested*, with "suggested from RPE 6 @ 127.5 · plan 150" under it, so the
@@ -387,7 +404,21 @@ repriced it, because each existing path misses it for its own reason:
   rows). Editing the load drops the mark and the note; correcting the logged set
   back to the prescribed RPE restores 150 and the "95%" label.
 - **The coach's switch.** Direct only, through `planRelativeSuggestion` in
-  `lib/logging/suggestion-gate.ts`. Held shows nothing.
+  `lib/logging/suggestion-gate.ts`. Held shows nothing, including mid-session:
+  the row remembers the coach's load (`PlannedRow.calibrated`), and when the
+  switch is read as held (the app returns to the foreground) a repriced row
+  goes back to it, label and all (`withoutCalibration`). A repriced row is a
+  load in state, not a chip, so the render-time gate the easy-set offer has
+  would not have been enough: ticking it would have logged the suggestion.
+- **When the evidence goes away.** The suggestion is re-derived, never held.
+  Editing the set to the prescribed RPE, to no RPE, to a different load, or to
+  a **miss or a warm-up** takes it back to the coach's number (`refreshBehind`
+  queues a repriced row when the set stops being evidence). Only the latest set
+  of the exercise reprices rows; editing an earlier one does not.
+- **Not stored.** [Fact] Nothing records on a logged set that its load was the
+  app's suggestion; the set stores the load lifted and the coach's snapshot
+  ("150 kg (95%)"). Accepted for now: a coach reading why a set sat above plan
+  has the RPE and the snapshot, not a provenance flag.
 - **Nothing stored.** Same session only, no schema change.
 
 [Fact] **A change of meaning to know about.** A capped line ("75% @8") has meant

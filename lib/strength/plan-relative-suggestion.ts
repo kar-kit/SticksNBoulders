@@ -55,7 +55,13 @@ import type { UnitPreference } from "@/lib/units";
  * estimate (F10), so this one stays out and the two never stack. A failed,
  * warm-up, unrated, cardio or zero-load set. Which rows may take it, and which
  * set speaks, is decided by `prescribeNewRows`; the coach's switch by
- * `planRelativeSuggestion` in lib/logging/suggestion-gate.ts.
+ * `planRelativeSuggestion` in lib/logging/suggestion-gate.ts. Whether the
+ * logged set was a fair test of the coach's number for its slot (a capped slot,
+ * lifted at about the planned load, at about the row's reps) is `planRelativeFor`'s
+ * call too: this file reads the RPE and nothing else about the slot.
+ *
+ * The factor tops out at 27/25, +8% (8 reps @ 6 where 8 was prescribed), so the
+ * +10% cap below is a backstop that never binds under the span.
  *
  * Pure. No client, no network, no clock.
  */

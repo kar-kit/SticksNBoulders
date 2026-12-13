@@ -62,6 +62,7 @@ import {
   rowsOf,
   rpeToLog,
   swapRows,
+  withoutCalibration,
   type PlannedRow,
 } from "@/lib/logging/plan";
 import {
@@ -220,6 +221,17 @@ export function LogScreen() {
   const [added, setAdded] = useState<Exercise[]>([]);
   /** Rows not logged yet, across every exercise. See lib/logging/plan.ts. */
   const [plans, setPlans] = useState<PlannedRow[]>([]);
+  // A coach who flips to held mid-session gets no suggestion on screen, not
+  // even one a row was priced with a minute ago: a row the plan-relative
+  // repricing moved goes back to the coach's number. (The easy-set offer is
+  // gated at render; this one IS the row's load, so it has to be the state.)
+  // Adjusted while rendering, as React advises for state that follows a value:
+  // the rows are right on the same render the new mode arrives, not one later.
+  const [modeSeen, setModeSeen] = useState(suggestionMode);
+  if (modeSeen !== suggestionMode) {
+    setModeSeen(suggestionMode);
+    if (suggestionMode !== "direct") setPlans(withoutCalibration);
+  }
   /** The planned row the pad and the RPE sheet write into. */
   const [focusId, setFocusId] = useState<string | null>(null);
   const [pad, setPad] = useState<PadState | null>(null);

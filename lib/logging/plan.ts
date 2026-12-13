@@ -142,6 +142,15 @@ export interface PlannedRow extends CardioValues {
    */
   offer?: { loadKg: number; note: string };
   /**
+   * The row's load was moved off the coach's number by the plan-relative
+   * repricing (lib/strength/plan-relative-suggestion.ts), and this is what the
+   * coach had: the load, and the label that described it. It is what the row
+   * goes back to when the coach flips to held mid-session, or the set that
+   * moved it stops being evidence (`withoutCalibration`, `refreshBehind`).
+   * Only meaningful while `suggested` holds; stamped by `prescribeNewRows`.
+   */
+  calibrated?: { planKg: number; percent?: PrescribedPercent };
+  /**
    * The athlete has changed this row by hand: a number typed, an RPE picked,
    * the warm-up flag flipped. A touched row is theirs and is never priced
    * again; an untouched one laid out up front follows the sets logged ahead
@@ -292,13 +301,47 @@ export function refreshBehind(
   const reprice = new Set<string>();
   // Nor a cardio set (F23): rows behind it already repeat it (`rowAfter`),
   // and there is no load to reprice them from.
-  if (logged.isWarmup || logged.failed || isCardioSet(logged)) return { rows: [...rows], reprice };
+  if (logged.isWarmup || logged.failed || isCardioSet(logged)) {
+    // One exception: a row the plan-relative repricing moved off the coach's
+    // number because of an earlier set. If that set has just become a miss or a
+    // warm-up (an edit), it no longer says anything, and the row goes back to
+    // the coach's load through the same pricing; nothing else is touched.
+    for (const row of rows) {
+      if (row.exerciseId === logged.exerciseId && row.calibrated && row.suggested && !row.touched && !row.isWarmup) {
+        reprice.add(row.clientSetId);
+      }
+    }
+    return { rows: [...rows], reprice };
+  }
   const next = rows.map((row) => {
     if (row.exerciseId !== logged.exerciseId || row.touched || row.isWarmup) return row;
     reprice.add(row.clientSetId);
     return { ...row, loadKg: logged.loadKg, reps: logged.reps, note: null, suggested: false, offer: undefined };
   });
   return { rows: next, reprice };
+}
+
+/**
+ * Puts every row the plan-relative repricing moved back on the coach's number:
+ * its load, and the percentage label that goes with it. For a coach who flips
+ * to held mid-session, where "held shows nothing" has to hold for a row priced
+ * a minute earlier as much as for one priced after. A row the athlete has
+ * since typed a load into is no longer `suggested` and is left alone.
+ */
+export function withoutCalibration(rows: readonly PlannedRow[]): PlannedRow[] {
+  if (!rows.some((row) => row.calibrated)) return rows as PlannedRow[];
+  return rows.map((row) => {
+    const { calibrated, ...rest } = row;
+    if (!calibrated) return row;
+    if (!row.suggested) return rest;
+    return {
+      ...rest,
+      loadKg: calibrated.planKg,
+      note: null,
+      suggested: false,
+      ...(calibrated.percent ? { prescribedPercent: calibrated.percent } : {}),
+    };
+  });
 }
 
 /** Drops a planned row. The athlete changed their mind about a set not yet done. */
