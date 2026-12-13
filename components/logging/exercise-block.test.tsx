@@ -315,7 +315,14 @@ describe("ExerciseBlock — the coach's note under the name", () => {
     expect(items.map((li) => li.textContent)).toEqual(["Sets 1 to 2: easy", "Set 4: grind it"]);
   });
 
-  it("wraps a long note instead of overflowing a 360px screen", () => {
+  it("keeps a note's line breaks in the DOM text and styles them to show (class guard only)", () => {
+    render(<ExerciseBlock name="Squat" sets={[logged("a")]} target={["Brace.\nDrive."]} />);
+    const item = within(screen.getByRole("list", { name: "Squat coach notes" })).getByRole("listitem");
+    expect(item.textContent).toBe("Brace.\nDrive.");
+    expect(item.className).toContain("whitespace-pre-line");
+  });
+
+  it("carries wrap classes for a long note; jsdom cannot prove the 360px layout (class guard only)", () => {
     const long = "Pause at the bottom for a full two count then drive up without losing tightness " + "x".repeat(60);
     render(<ExerciseBlock name="Squat" sets={[logged("a")]} target={[long]} />);
     const item = within(screen.getByRole("list", { name: "Squat coach notes" })).getByRole("listitem");

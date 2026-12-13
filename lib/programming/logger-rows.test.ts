@@ -249,7 +249,7 @@ describe("stamping the rows", () => {
   });
 });
 
-describe("what stays above the rows", () => {
+describe("the coach's note under the exercise name", () => {
   const notes = (plan: ReturnType<typeof day>, logged: Parameters<typeof targetsFor>[2] = []) =>
     plannedNotes(plan, targetsFor(plan, MAXES, logged));
 
@@ -297,6 +297,22 @@ describe("what stays above the rows", () => {
       line({ setCount: 2, reps: 3, load: "70%", notes: "   " }),
     );
     expect(notes(plan)).toEqual(["Sets 1 to 2: fast out of the hole", "Set 6: slow eccentric"]);
+  });
+
+  it("gives no prefix to a line that has no sets to say it is about, even among several lines", () => {
+    const plan = day(
+      line({ setCount: 2, reps: 5, load: "75%", notes: "first" }),
+      line({ setCount: 1, reps: 3, load: "80%", notes: "second" }),
+    );
+    // Targets for the first line only: the second has no set numbers to name.
+    const targets = targetsFor(plan, MAXES).filter((t) => t.prescriptionId === plan.lines[0].id);
+    expect(plannedNotes(plan, targets)).toEqual(["Sets 1 to 2: first", "second"]);
+  });
+
+  it("keeps the line breaks of a multi-line note and trims only its ends", () => {
+    expect(notes(day(line({ notes: "\n Brace.\nDrive through the floor.\n\nBreathe out at the top. \n" })))).toEqual([
+      "Brace.\nDrive through the floor.\n\nBreathe out at the top.",
+    ]);
   });
 
   it("gives no prefix to a single line, even one with several sets", () => {

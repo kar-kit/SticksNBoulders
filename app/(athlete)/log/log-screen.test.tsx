@@ -1408,7 +1408,7 @@ describe("a session started from a prescribed day (Order 22)", () => {
   it("gives a free session no targets at all", async () => {
     setup({ active: session() });
     expect(await screen.findByText("Nothing logged yet")).toBeInTheDocument();
-    expect(screen.queryByRole("list", { name: /prescribed/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: /coach notes/ })).not.toBeInTheDocument();
   });
 });
 
