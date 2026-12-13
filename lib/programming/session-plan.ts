@@ -624,6 +624,50 @@ function easyOfferFor(
 export type WaitingSuggestion = (latest: LoggedForTarget | null) => Suggestion | null;
 
 /**
+ * The suggestion for an untouched row of a capped line, from the set before it
+ * having been rated easier than the plan said it would be (null otherwise).
+ * The caller applies the coach's switch and the arithmetic; `prescribeNewRows`
+ * only decides which row may take one and which set speaks. `anchorRpe` is the
+ * RPE the plan prescribed for the slot the logged set filled, `plannedKg` the
+ * row's own planned load.
+ */
+export type PlanRelativeSuggestion = (
+  logged: LoggedForTarget,
+  anchorRpe: number,
+  plannedKg: number,
+) => Suggestion | null;
+
+/**
+ * Which row may be repriced because an earlier set was rated easier than the
+ * plan: one on a CAPPED line ("80% @8"), with its own planned load, not
+ * already priced off today's top set (`synced`: the session max has taken it
+ * over, and stacking would count the same evidence twice).
+ *
+ * Never a percentage-only or blank-load row (they have the default-target
+ * suggestion, and nothing prescribed an RPE for them to be early against), a
+ * fixed weight (the coach's exact number), a backoff (priced off the line's
+ * top set) or an RPE-only line (no planned load to scale).
+ *
+ * Only the LAST working set speaks, as for the easy-set offer: how the day is
+ * going now is the evidence, and a miss or an unrated set as the last word is
+ * a reason to say nothing rather than reach back for an older one. The RPE it
+ * is read against is the one the plan gave that slot (`targets[sets done - 1]`).
+ */
+function planRelativeFor(
+  target: SetTarget,
+  targets: readonly SetTarget[],
+  logged: readonly LoggedForTarget[],
+  suggest: PlanRelativeSuggestion,
+): Suggestion | null {
+  if (target.backoff || target.kind !== "capped" || target.loadKg === null || target.synced) return null;
+  const working = logged.filter((set) => !set.isWarmup);
+  const last = working.at(-1);
+  const slot = targets[working.length - 1];
+  if (!last || !slot || slot.backoff || slot.rpe === null) return null;
+  return suggest({ ...last, rpe: last.rpe ?? null }, slot.rpe, target.loadKg);
+}
+
+/**
  * Gives rows that have just appeared in the logger's plan the coach's target
  * for the set each one will be.
  *
@@ -649,6 +693,11 @@ export type WaitingSuggestion = (latest: LoggedForTarget | null) => Suggestion |
  * `waitingSuggestion` prices a repriced row on a blank-load line off the
  * latest working set (see `WaitingSuggestion`). Null, or a row of any other
  * kind, and it is not consulted.
+ *
+ * `planRelative` reprices a row on a capped line upward when the working set
+ * before it was rated easier than the plan prescribed for that slot (see
+ * `PlanRelativeSuggestion`). It replaces the coach's number with a suggestion,
+ * marked Suggested like any other, so it is only given in direct mode.
  */
 export function prescribeNewRows(
   before: readonly PlannedRow[],
@@ -658,6 +707,7 @@ export function prescribeNewRows(
   reprice: ReadonlySet<string> = new Set(),
   offers = false,
   waitingSuggestion: WaitingSuggestion | null = null,
+  planRelative: PlanRelativeSuggestion | null = null,
 ): PlannedRow[] {
   const seen = new Set(before.map((row) => row.clientSetId).filter((id) => !reprice.has(id)));
   if (after.every((row) => seen.has(row.clientSetId))) return [...after];
@@ -680,12 +730,18 @@ export function prescribeNewRows(
     // working set, the row `refreshBehind` just reset to repeat it. Only rows
     // being repriced (never a row the athlete has touched), and only on a
     // blank-load line: every other kind prices as it always has.
-    const suggestion =
+    const blankSuggestion =
       waitingSuggestion && reprice.has(row.clientSetId) && isBlankLoad(target)
         ? waitingSuggestion(logged.filter((set) => !set.isWarmup).at(-1) ?? null)
         : null;
+    // A capped line's coach number gives way to a suggestion only when the set
+    // before it was rated easier than its slot's RPE. The coach's load is
+    // taken out of the prefill so the suggestion outranks it (rule 1 vs 2).
+    const calibrated = planRelative ? planRelativeFor(target, targets, logged, planRelative) : null;
+    const suggestion = blankSuggestion ?? calibrated;
     const prefill = resolvePrefill({
       ...prefillFrom(target),
+      ...(calibrated ? { prescription: { loadKg: null, reps: target.reps } } : {}),
       ...(suggestion ? { suggestion } : {}),
       unit,
       previousSetThisSession:

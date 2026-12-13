@@ -100,7 +100,7 @@ import {
   type LoggedForTarget,
   type SetTarget,
 } from "@/lib/programming/session-plan";
-import { nextSetSuggestion, percentLineSuggestion } from "@/lib/logging/suggestion-gate";
+import { nextSetSuggestion, percentLineSuggestion, planRelativeSuggestion } from "@/lib/logging/suggestion-gate";
 import { setTargetFor } from "@/lib/logging/set-targets";
 import { useSuggestionMode } from "@/lib/coach/use-suggestion-mode";
 import { useUnits } from "@/lib/profile/units-context";
@@ -727,6 +727,24 @@ export function LogScreen() {
                 unit,
               )
             : null,
+        // A capped line's later rows, when the set before was rated easier
+        // than the plan said: direct mode only (the gate returns null when held).
+        (latest, anchorRpe, plannedKg) =>
+          planRelativeSuggestion(
+            suggestionMode,
+            {
+              loadKg: latest.loadKg,
+              reps: latest.reps,
+              rpe: latest.rpe ?? null,
+              isWarmup: latest.isWarmup,
+              failed: latest.failed === true,
+              durationSeconds: latest.durationSeconds ?? null,
+              level: latest.level ?? null,
+            },
+            anchorRpe,
+            plannedKg,
+            unit,
+          ),
       ),
     [blockOf, setsOfBlock, targetsOf, nameFor, unit, suggestionMode],
   );
