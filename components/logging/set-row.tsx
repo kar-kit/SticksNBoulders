@@ -402,13 +402,22 @@ export function SetRow({
 
           {percentShown ? (
             // Under the set number, out of the grid: it adds no row height and
-            // no column of its own, and a tap goes through to the row. The
-            // muted token on the row's own surface clears AA at this size
-            // (lib/design/logger-target-contrast.test.ts). Said in full to a
-            // screen reader, who gets the basis the sighted label leaves out.
-            <span className="pointer-events-none absolute left-2.5 top-[calc(50%+10px)] text-label tabular-nums text-muted">
-              <span aria-hidden="true">{formatNumber(percentShown.percent)}%</span>
-              <span className="sr-only">{spokenPercent(percentShown)}</span>
+            // no column of its own. It sits over the set-number button's lower
+            // end, so it must take a tap itself and do nothing with it: were
+            // it pointer-events-none, a tap on the percentage would land on
+            // that button and flip the set to a warm-up. The wrapper
+            // (display: contents, no box of its own) stops the click, so a
+            // logged row does not open its edit sheet from it either; a swipe
+            // that starts on the label still reaches the row's pointer
+            // handlers. The muted token on the row's own surface clears AA at
+            // this size (lib/design/logger-target-contrast.test.ts). Said in
+            // full to a screen reader, who gets the basis the sighted label
+            // leaves out.
+            <span onClick={swallowTap} className="contents">
+              <span className="absolute left-2.5 top-[calc(50%+10px)] text-label tabular-nums text-muted">
+                <span aria-hidden="true">{formatNumber(percentShown.percent)}%</span>
+                <span className="sr-only">{spokenPercent(percentShown)}</span>
+              </span>
             </span>
           ) : null}
 
@@ -449,6 +458,12 @@ export function SetRow({
                 onPress={onPressLoad}
                 label={`${setLabel} weight in ${unitName(unit)}`}
                 marker={editing && suggested ? "Suggested" : undefined}
+                // Under ~370px the 1fr column is narrower than "142.5" at this
+                // size plus the cell's padding, so the track grows and pushes
+                // the confirm square through the row's right border (measured
+                // at 360px: 74px column, 84.8px needed). Taking the unused
+                // right padding off a left-aligned number fits it in 72.8px.
+                className={editing ? "max-[370px]:pl-2 max-[370px]:pr-0" : undefined}
               />
 
               <LoadCell
@@ -711,6 +726,11 @@ function videoBadgeOf(
   if (editing) return { kind: "requested", label: `${setLabel}: your coach asked for a video` };
   if (set.hasVideo) return { kind: "filmed", label: `${setLabel}: video attached` };
   return { kind: "missing", label: `${setLabel}: your coach asked for a video, not filmed yet` };
+}
+
+/** A tap that is information's, not the row's: stops here, does nothing. */
+function swallowTap(event: MouseEvent) {
+  event.stopPropagation();
 }
 
 function activateOnKey(event: KeyboardEvent, action?: () => void) {

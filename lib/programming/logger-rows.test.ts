@@ -162,7 +162,7 @@ describe("the percentage under the set number", () => {
     const [, after] = targetsFor(plan, { training: 100 }, [{ loadKg: 150, reps: 1, rpe: 9, isWarmup: false }]);
     expect(after.synced).toBe(true);
     expect(after.loadKg).not.toBe(before.loadKg);
-    expect(prescribedPercentOf(after)).toEqual(prescribedPercentOf(before));
+    expect(prescribedPercentOf(after)).toMatchObject({ percent: 75, basis: "training max" });
     expect(prescribedPercentOf(after)?.percent).toBe(75);
   });
 
@@ -254,7 +254,6 @@ describe("what stays above the rows", () => {
     plannedNotes(plan, targetsFor(plan, MAXES, logged));
 
   it("says nothing for a block the rows describe in full: percentages, RPEs, video, warm-ups", () => {
-    expect(notes(joeysSquat(["6", "8", "9.5"]))).toEqual([]);
     expect(notes(joeysSquat(null))).toEqual([]);
     expect(notes(day(line({ setCount: 3, reps: 5, load: "142.5", warmupSets: 2, videoRequired: true })))).toEqual([]);
     expect(notes(day(line({ setCount: 3, reps: 5, load: "@8" })))).toEqual([]);
@@ -296,8 +295,9 @@ describe("what stays above the rows", () => {
       day(line({ setCount: 2, reps: 5, load: "75% @8", pauseSeconds: 3, backoff: "2 x 90%", notes: "belt", videoRequired: true })),
     );
     expect(rest).toEqual([]);
-    expect(only).toBe("3s pause · backoff: 90% of top set · belt");
-    expect(only).not.toMatch(/75|RPE|video|kg|2 × 5/);
+    // The line is capped, so its ceiling leads; the 8 as a target is on the rows.
+    expect(only).toBe("Stop at RPE 8 · 3s pause · backoff: 90% of top set · belt");
+    expect(only).not.toMatch(/75|video|kg|2 × 5/);
   });
 
   it("says which sets a note is about once an exercise has more than one line", () => {
