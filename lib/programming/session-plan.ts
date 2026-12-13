@@ -1,7 +1,7 @@
 import type { SetForEstimate } from "@/lib/strength/e1rm";
 import { resolveMaxes, type EstimatedInput, type MaxKind, type ReferenceMaxEntry } from "@/lib/strength/reference-max";
 import type { PrescribableRpe } from "@/lib/logging/set";
-import { resolvePrefill, suggestionNote, type Suggestion } from "@/lib/logging/prefill";
+import { formatNumber, resolvePrefill, suggestionNote, type Suggestion } from "@/lib/logging/prefill";
 import { offerFromEasySet } from "@/lib/strength/easy-set-offer";
 import type { PlannedRow, PrescribedPercent } from "@/lib/logging/plan";
 import { loadNumber, type UnitPreference } from "@/lib/units";
@@ -21,6 +21,7 @@ import {
   resolvePrescription,
   sessionMaxFrom,
   type BasisMaxes,
+  type BasisUsed,
   type PrescriptionKind,
   type PrescriptionSpec,
 } from "./prescription";
@@ -224,10 +225,31 @@ const BASIS_WORDS: Record<MaxKind, string> = {
   estimated: "e1RM",
 };
 
-/** The label a percent or capped spec prints under the set number, or nothing for any other kind. */
-function percentLabelOf(spec: PrescriptionSpec | null, ofLift?: string): { percentLabel: PrescribedPercent } | Record<string, never> {
+/** What a screen reader hears when the session max, not the stored one, priced the load. */
+const SESSION_BASIS_WORDS = "today's best";
+
+/**
+ * The label a percent or capped spec prints under the set number, or nothing
+ * for any other kind.
+ *
+ * `used` is the basis the load really came from (`ResolvedPrescription.basisUsed`,
+ * the same value the visible load is priced with). When it is the session max
+ * the spoken basis says so instead of repeating the prescribed one.
+ */
+function percentLabelOf(
+  spec: PrescriptionSpec | null,
+  ofLift?: string,
+  used: BasisUsed | null = null,
+): { percentLabel: PrescribedPercent } | Record<string, never> {
   if (spec?.kind !== "percent" && spec?.kind !== "capped") return {};
-  return { percentLabel: { percent: spec.percent, basis: ofLift ?? BASIS_WORDS[spec.basis] } };
+  const basis = ofLift ?? BASIS_WORDS[spec.basis];
+  return {
+    percentLabel: {
+      percent: spec.percent,
+      basis,
+      ...(used === "session" ? { pricedOff: SESSION_BASIS_WORDS } : {}),
+    },
+  };
 }
 
 /**
@@ -357,7 +379,7 @@ export function targetsFor(
         ? { percent: spec.percent }
         : {}),
       anchor: r?.synced ? anchor : null,
-      ...percentLabelOf(spec),
+      ...percentLabelOf(spec, undefined, r?.basisUsed ?? null),
       snapshot: snapshotOf(line.reps, line.repMax, r?.record ?? display, line.pauseSeconds),
       ...shownOf(line, display),
       ...flagged(line),
@@ -472,8 +494,10 @@ export function prescribedPercentOf(target: SetTarget | null): PrescribedPercent
  * max, a freeform load in the coach's words, a backoff rule, and the coach's
  * note on the line.
  *
- * Not kept: that a capped line's RPE is a ceiling ("stop at RPE 8") rather
- * than a target. The row shows it as the target, by Joey's call (13 Dec 2026).
+ * Kept for a capped line only: that its RPE is a ceiling ("Stop at RPE 8"),
+ * not a target. The row shows the number dashed, which reads as "aim for 8";
+ * this is the one line that says stop there (Kenny's review of #195). An
+ * uncapped RPE line gets no such line.
  *
  * With more than one line on the exercise each says which sets it is about,
  * since a pause on set 1 is not a pause on set 4.
@@ -485,6 +509,7 @@ export function plannedNotes(exercise: PlannedExercise, targets: readonly SetTar
     const own = targets.filter((t) => t.prescriptionId === line.id);
     const first = own.find((t) => !t.backoff);
     const parts: string[] = [];
+    if (first?.kind === "capped" && first.rpe !== null) parts.push(`Stop at RPE ${formatNumber(first.rpe)}`);
     if (line.reps !== null && line.repMax !== null && line.repMax !== line.reps) {
       parts.push(`${repsLabel(line.reps, line.repMax)} reps`);
     }

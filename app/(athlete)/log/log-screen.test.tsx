@@ -5154,7 +5154,13 @@ describe("prefilled rows: the coach's RPE and percentage on the rows", () => {
       expect(within(row).getByText(`${percent}%`)).toBeInTheDocument();
       expect(within(row).getByText(`${percent} percent of training max`)).toBeInTheDocument();
     });
-    expect(screen.queryByRole("list", { name: "Squat prescribed" })).not.toBeInTheDocument();
+    // Capped lines: the only thing above the rows is each one's ceiling.
+    const above = screen.getByRole("list", { name: "Squat prescribed" });
+    expect(within(above).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "Set 1: Stop at RPE 6",
+      "Set 2: Stop at RPE 8",
+      "Set 3: Stop at RPE 9.5",
+    ]);
     expect(screen.queryByText(/Next:/)).not.toBeInTheDocument();
     expect(screen.queryByText(/video requested/)).not.toBeInTheDocument();
     // The cameras are untouched: one badge per row.
@@ -5178,7 +5184,7 @@ describe("prefilled rows: the coach's RPE and percentage on the rows", () => {
   });
 
   it("(c) a pause keeps one muted line carrying only the pause", async () => {
-    day([line({ id: "a", position: 0, setCount: 3, reps: 5, load: "75% @8", pauseSeconds: 2, videoRequired: true })]);
+    day([line({ id: "a", position: 0, setCount: 3, reps: 5, load: "75%", pauseSeconds: 2, videoRequired: true })]);
     setup({ active: session({ programDayId: "d1" }) });
     const list = await screen.findByRole("list", { name: "Squat prescribed" });
     expect(list).toHaveTextContent(/^2s pause$/);
