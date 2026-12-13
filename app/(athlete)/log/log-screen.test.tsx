@@ -1333,7 +1333,7 @@ describe("a session started from a prescribed day (Order 22)", () => {
     const blocks = await screen.findAllByRole("region");
     expect(blocks.map((b) => b.getAttribute("aria-label"))).toEqual(["Squat", "Bench Press"]);
     // The rows carry the set count, reps, load and percentage; nothing is left to say above them.
-    expect(screen.queryByRole("list", { name: "Squat prescribed" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Squat coach notes" })).not.toBeInTheDocument();
     expect(within(screen.getByRole("group", { name: "Set 1" })).getByText("75 percent of training max")).toBeInTheDocument();
   });
 
@@ -2589,10 +2589,11 @@ describe("following a coach's program (F5)", () => {
       expect(rowsIn(squatBlock())).toEqual(["Warm-up set", "Warm-up set", "Set 1"]);
     });
 
-    it("keeps only the pause above the rows: the warm-ups are rows and the rest is on them", async () => {
+    it("puts nothing under the name for a line with a pause, warm-ups and a video ask but no coach's note", async () => {
       setup({ active: session({ programDayId: "d1" }) });
-      const list = await screen.findByRole("list", { name: "Squat prescribed" });
-      expect(list).toHaveTextContent(/^2s pause$/);
+      await screen.findByRole("region", { name: "Squat" });
+      expect(screen.queryByRole("list", { name: "Squat coach notes" })).not.toBeInTheDocument();
+      expect(screen.queryByText(/pause/)).not.toBeInTheDocument();
     });
   });
 
@@ -3004,7 +3005,7 @@ describe("following a coach's program (F5)", () => {
       expect(within(first).getByRole("button", { name: "Set 1 weight in kilograms" })).toHaveTextContent("KG");
       expect(within(first).getByRole("button", { name: "Set 1 reps" })).toHaveTextContent("8");
       // The rows carry the coach's line; nothing is left to say above them.
-      expect(within(block).queryByRole("list", { name: "Dumbbell Row prescribed" })).not.toBeInTheDocument();
+      expect(within(block).queryByRole("list", { name: "Dumbbell Row coach notes" })).not.toBeInTheDocument();
 
       await user.click(within(first).getByRole("button", { name: "Set 1 weight in kilograms" }));
       for (const key of ["2", "5"]) await user.click(screen.getByRole("button", { name: key }));
@@ -4812,7 +4813,7 @@ describe("Add set on a percentage-only line (Joey's live test, Dec 2026)", () =>
     await waitFor(() => expect(localStorage.getItem("snb.suggestion-mode")).toContain('"direct"'));
     await joeysSession(user);
     // No header any more: the row keeps the PRESCRIBED 75% of the stored max, not a repriced figure.
-    expect(screen.queryByRole("list", { name: "Squat prescribed" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Squat coach notes" })).not.toBeInTheDocument();
     expect(within(screen.getByRole("group", { name: "Set 1" })).getByText("75 percent of training max")).toBeInTheDocument();
   });
 
@@ -5154,13 +5155,9 @@ describe("prefilled rows: the coach's RPE and percentage on the rows", () => {
       expect(within(row).getByText(`${percent}%`)).toBeInTheDocument();
       expect(within(row).getByText(`${percent} percent of training max`)).toBeInTheDocument();
     });
-    // Capped lines: the only thing above the rows is each one's ceiling.
-    const above = screen.getByRole("list", { name: "Squat prescribed" });
-    expect(within(above).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
-      "Set 1: Stop at RPE 6",
-      "Set 2: Stop at RPE 8",
-      "Set 3: Stop at RPE 9.5",
-    ]);
+    // Capped lines with no coach's note: nothing above the rows, and no ceiling spelt out.
+    expect(screen.queryByRole("list", { name: "Squat coach notes" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Stop at RPE/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Next:/)).not.toBeInTheDocument();
     expect(screen.queryByText(/video requested/)).not.toBeInTheDocument();
     // The cameras are untouched: one badge per row.
@@ -5180,22 +5177,49 @@ describe("prefilled rows: the coach's RPE and percentage on the rows", () => {
     expect(screen.getByText("60%")).toBeInTheDocument();
     expect(screen.getByText("80%")).toBeInTheDocument();
     expect(screen.getByText("95%")).toBeInTheDocument();
-    expect(screen.queryByRole("list", { name: "Squat prescribed" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Squat coach notes" })).not.toBeInTheDocument();
   });
 
-  it("(c) a pause keeps one muted line carrying only the pause", async () => {
-    day([line({ id: "a", position: 0, setCount: 3, reps: 5, load: "75%", pauseSeconds: 2, videoRequired: true })]);
+  it("(c) a pause, a backoff rule and a rep range say nothing under the name", async () => {
+    day([line({ id: "a", position: 0, setCount: 3, reps: 5, repMax: 8, load: "75%", pauseSeconds: 2, backoff: "3 x 90%", videoRequired: true })]);
     setup({ active: session({ programDayId: "d1" }) });
-    const list = await screen.findByRole("list", { name: "Squat prescribed" });
-    expect(list).toHaveTextContent(/^2s pause$/);
-    expect(within(list).getAllByRole("listitem")).toHaveLength(1);
+    await screen.findByRole("group", { name: "Set 3" });
+    expect(screen.queryByRole("list", { name: "Squat coach notes" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/pause|backoff|reps$/)).not.toBeInTheDocument();
   });
 
-  it("(c) a backoff rule keeps one muted line carrying only the rule", async () => {
-    day([line({ id: "a", position: 0, setCount: 1, reps: 3, load: "@8", backoff: "3 x 90%" })]);
+  it("(c) a block with no coach's note renders no list at all, so there is no gap under the name", async () => {
+    day([line({ id: "a", position: 0, setCount: 2, reps: 5, load: "75%", notes: "   " })]);
     setup({ active: session({ programDayId: "d1" }) });
-    const list = await screen.findByRole("list", { name: "Squat prescribed" });
-    expect(list).toHaveTextContent(/^backoff: 90% of top set$/);
+    const block = await screen.findByRole("region", { name: "Squat" });
+    expect(within(block).queryByRole("list")).not.toBeInTheDocument();
+    expect(block.querySelector("ul")).toBeNull();
+  });
+
+  it("(c) the coach's note shows exactly as typed under the name, and only the note", async () => {
+    day([line({ id: "a", position: 0, setCount: 3, reps: 5, load: "75%", pauseSeconds: 2, notes: "  Brace, then drive through the floor  " })]);
+    setup({ active: session({ programDayId: "d1" }) });
+    const list = await screen.findByRole("list", { name: "Squat coach notes" });
+    expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Brace, then drive through the floor"]);
+  });
+
+  it("(c) a capped line with a note shows only the note, with no ceiling", async () => {
+    day([line({ id: "a", position: 0, setCount: 3, reps: 5, load: "75% @8", notes: "belt on" })]);
+    setup({ active: session({ programDayId: "d1" }) });
+    const list = await screen.findByRole("list", { name: "Squat coach notes" });
+    expect(list).toHaveTextContent(/^belt on$/);
+    expect(screen.queryByText(/Stop at RPE/)).not.toBeInTheDocument();
+  });
+
+  it("(c) with several lines each note says which sets it is about, and a line without one is left out", async () => {
+    day([
+      line({ id: "a", position: 0, setCount: 2, reps: 5, load: "60% @6", notes: "easy" }),
+      line({ id: "b", position: 1, setCount: 1, reps: 3, load: "80%" }),
+      line({ id: "c", position: 2, setCount: 1, reps: 1, load: "95% @9.5", notes: "grind it" }),
+    ]);
+    setup({ active: session({ programDayId: "d1" }) });
+    const list = await screen.findByRole("list", { name: "Squat coach notes" });
+    expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Sets 1 to 2: easy", "Set 4: grind it"]);
   });
 
   it("(d) ticking row 1 without touching RPE logs the prescribed RPE (was: no RPE, until record-planned-rpe)", async () => {

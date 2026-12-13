@@ -101,11 +101,10 @@ export interface ExerciseBlockProps {
    */
   camera?: ReactNode;
   /**
-   * What the coach prescribed that the set rows cannot show, one line each,
-   * above them (Order 22): a pause, a backoff rule, a note. The rows carry
-   * the set count, reps, load, percentage, RPE and video themselves, so this
-   * is absent for an exercise nobody prescribed AND for one whose lines say
-   * nothing more.
+   * The coach's note for this exercise, one line per prescription line that
+   * has one, under the name. Absent when nobody wrote a note: no list is
+   * rendered, so there is no gap. Nothing derived from the prescription goes
+   * here; the rows carry the rest.
    */
   target?: readonly string[] | null;
   /** The athlete's unit, for every load in the block. Kilos when absent. */
@@ -307,9 +306,9 @@ export function ExerciseBlock({
       ) : null}
 
       {target && target.length > 0 ? (
-        <ul aria-label={`${name} prescribed`} className="m-0 flex list-none flex-col gap-0.5 p-0">
+        <ul aria-label={`${name} coach notes`} className="m-0 flex list-none flex-col gap-0.5 p-0">
           {target.map((line, at) => (
-            <li key={at} className="text-ui text-muted">
+            <li key={at} className="whitespace-pre-line break-words text-ui text-muted">
               {line}
             </li>
           ))}
