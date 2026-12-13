@@ -709,6 +709,24 @@ export function LogScreen() {
         // The easy-set offer is a suggestion like any other: only when the
         // coach's switch lets suggestions through.
         suggestionMode === "direct",
+        // Waiting rows of a blank-load line: priced off the latest working
+        // set, direct mode only (the gate returns null when held).
+        (latest) =>
+          latest
+            ? percentLineSuggestion(
+                suggestionMode,
+                {
+                  loadKg: latest.loadKg,
+                  reps: latest.reps,
+                  rpe: latest.rpe ?? null,
+                  isWarmup: latest.isWarmup,
+                  failed: latest.failed === true,
+                  durationSeconds: latest.durationSeconds ?? null,
+                  level: latest.level ?? null,
+                },
+                unit,
+              )
+            : null,
       ),
     [blockOf, setsOfBlock, targetsOf, nameFor, unit, suggestionMode],
   );

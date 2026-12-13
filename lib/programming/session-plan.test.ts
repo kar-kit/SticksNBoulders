@@ -7,6 +7,8 @@ import { loadFromInput, loadIn } from "@/lib/units";
 import {
   asVariant,
   basisMaxesFor,
+  isBlankLoad,
+  isPercentOnly,
   lineSummaries,
   nextTarget,
   planDay,
@@ -17,6 +19,7 @@ import {
   repsLabel,
   targetLine,
   targetsFor,
+  usesDefaultTarget,
 } from "./session-plan";
 
 let seq = 0;
@@ -750,5 +753,145 @@ describe("prescribing the rows laid out at once (F5)", () => {
   it("adds the variant note to a pound athlete's line too", () => {
     const [t] = asVariant(targetsFor(plan(), { training: 200 }, [], undefined, "lb"), "Squat");
     expect(t.shown).toBe("3 reps · RPE 8 · prescribed Squat");
+  });
+});
+
+describe("which lines the default-target suggestion applies to", () => {
+  // One set of one line, resolved the way the logger does, against a 200 kg training max.
+  const first = (over: Partial<Prescription>, logged: ReturnType<typeof set>[] = []) =>
+    targetsFor(planDay([line(over)])[0], { training: 200 }, logged)[0];
+  const rows = {
+    percent: first({ load: "75%" }),
+    blank: first({ load: null }),
+    emptyString: first({ load: "" }),
+    spaces: first({ load: "   " }),
+    rpe: first({ load: "@8" }),
+    capped: first({ load: "75% @8" }),
+    fixed: first({ load: "142.5" }),
+    freeform: first({ load: "heavy" }),
+  };
+  const backoff = () => {
+    const [, back] = targetsFor(
+      planDay([line({ setCount: 1, reps: 3, load: "@8", backoff: "2 x 90%" })])[0],
+      { training: 200 },
+      [set(170, 5, 8)],
+    );
+    return back;
+  };
+
+  it("isPercentOnly: a bare percentage, and only that", () => {
+    expect(isPercentOnly(rows.percent)).toBe(true);
+    expect(isPercentOnly(rows.blank)).toBe(false);
+    expect(isPercentOnly(rows.rpe)).toBe(false);
+    expect(isPercentOnly(rows.capped)).toBe(false);
+    expect(isPercentOnly(rows.fixed)).toBe(false);
+    expect(isPercentOnly(rows.freeform)).toBe(false);
+    expect(isPercentOnly(backoff())).toBe(false);
+    expect(isPercentOnly(null)).toBe(false);
+  });
+
+  it("isBlankLoad: an empty Load cell, however empty, and only that", () => {
+    expect(rows.blank.kind).toBeNull();
+    expect(isBlankLoad(rows.blank)).toBe(true);
+    expect(isBlankLoad(rows.emptyString)).toBe(true);
+    expect(isBlankLoad(rows.spaces)).toBe(true);
+    expect(isBlankLoad(rows.percent)).toBe(false);
+    expect(isBlankLoad(rows.rpe)).toBe(false);
+    expect(isBlankLoad(rows.capped)).toBe(false);
+    expect(isBlankLoad(rows.fixed)).toBe(false);
+    // The coach wrote something the app cannot read: not blank.
+    expect(isBlankLoad(rows.freeform)).toBe(false);
+    expect(isBlankLoad(null)).toBe(false);
+  });
+
+  it("a backoff slot is not blank, though its kind is null too", () => {
+    const back = backoff();
+    expect(back.backoff).toBeDefined();
+    expect(back.kind).toBeNull();
+    expect(isBlankLoad(back)).toBe(false);
+    expect(usesDefaultTarget(back)).toBe(false);
+  });
+
+  it("usesDefaultTarget: percent-only or blank; never fixed, capped, RPE, backoff or words", () => {
+    expect(usesDefaultTarget(rows.percent)).toBe(true);
+    expect(usesDefaultTarget(rows.blank)).toBe(true);
+    expect(usesDefaultTarget(rows.fixed)).toBe(false);
+    expect(usesDefaultTarget(rows.capped)).toBe(false);
+    expect(usesDefaultTarget(rows.rpe)).toBe(false);
+    expect(usesDefaultTarget(rows.freeform)).toBe(false);
+    expect(usesDefaultTarget(null)).toBe(false);
+  });
+});
+
+describe("pricing an untouched waiting row on a blank-load line", () => {
+  const rowOf = (clientSetId: string, over: Partial<PlannedRow> = {}): PlannedRow => ({
+    exerciseId: "squat",
+    clientSetId,
+    loadKg: 100,
+    reps: 2,
+    rpe: null,
+    isWarmup: false,
+    planned: true,
+    ...over,
+  });
+  // What log-screen passes: the engine's default-target answer off the latest set.
+  const suggest = (latest: { loadKg: number; reps: number; rpe?: number | null } | null) =>
+    latest && latest.rpe === 6 ? { loadKg: 105, reps: latest.reps, fromRpe: 6, fromLoadKg: latest.loadKg } : null;
+  const price = (over: Partial<Prescription>, logged: ReturnType<typeof set>[], waiting = suggest) => {
+    const plan = planDay([line({ setCount: 3, ...over })])[0];
+    const rows = [rowOf("w1")];
+    return prescribeNewRows(
+      rows,
+      rows,
+      () => ({ logged, targets: targetsFor(plan, { training: 150 }, logged) }),
+      "kg",
+      new Set(["w1"]),
+      false,
+      waiting,
+    )[0];
+  };
+  const logged = [set(60, 3, 5), set(100, 2, 6)];
+
+  it("carries the suggestion, marked, with the logged reps", () => {
+    const row = price({ reps: null, load: null }, logged);
+    expect(row).toMatchObject({ loadKg: 105, reps: 2, suggested: true, note: "suggested from RPE 6 @ 100" });
+  });
+
+  it("goes back to the plain repeat when the latest set gives none (a later hard set)", () => {
+    const row = price({ setCount: 4, reps: null, load: null }, [...logged, set(105, 2, 9)]);
+    expect(row).toMatchObject({ loadKg: 100, suggested: false });
+    expect(row.note ?? null).toBeNull();
+  });
+
+  it("reads only the latest working set, warm-ups aside", () => {
+    // The latest working set is the 100 x 2 @ 6; the warm-up after it is not an anchor.
+    const row = price({ reps: null, load: null }, [...logged, set(40, 5, null, true)]);
+    expect(row).toMatchObject({ loadKg: 105, suggested: true });
+  });
+
+  it("does not price a row that is not being repriced (the athlete touched it)", () => {
+    const plan = planDay([line({ setCount: 3, reps: null, load: null })])[0];
+    const touched = rowOf("t1", { loadKg: 102.5, touched: true });
+    const [kept] = prescribeNewRows(
+      [touched],
+      [touched],
+      () => ({ logged, targets: targetsFor(plan, {}, logged) }),
+      "kg",
+      new Set(),
+      false,
+      suggest,
+    );
+    expect(kept).toEqual(touched);
+  });
+
+  it("does nothing without a callback (held), and nothing on fixed, percent-only, capped or backoff lines", () => {
+    expect(price({ reps: null, load: null }, logged, () => null)).toMatchObject({ loadKg: 100, suggested: false });
+    for (const load of ["142.5", "75%", "75% @8", "@8", "heavy"]) {
+      const row = price({ reps: 2, load }, logged);
+      expect(row.suggested).not.toBe(true);
+      expect(row.note ?? null).toBeNull();
+    }
+    const withBackoff = price({ reps: 2, load: "@8", backoff: "2 x 90%" }, logged);
+    expect(withBackoff.suggested).not.toBe(true);
   });
 });

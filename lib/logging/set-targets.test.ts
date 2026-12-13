@@ -32,6 +32,33 @@ describe("the target a next-set suggestion works toward", () => {
   });
 });
 
+describe("an RPE line with its Reps cell blank", () => {
+  it("borrows the reps the athlete just logged, so '@8' behaves like 'N x @8'", () => {
+    expect(setTargetFor(target({ reps: null }), 3)).toEqual({ reps: 3, rpe: 8 });
+    expect(setTargetFor(target({ reps: null, kind: "capped", loadKg: 150, rpe: 8.5 }), 2)).toEqual({ reps: 2, rpe: 8.5 });
+  });
+
+  it("still has no target when there are no logged reps to lend", () => {
+    expect(setTargetFor(target({ reps: null }))).toBeNull();
+    expect(setTargetFor(target({ reps: null }), null)).toBeNull();
+  });
+
+  it("prefers the coach's reps over the logged ones", () => {
+    expect(setTargetFor(target({ reps: 5 }), 3)).toEqual({ reps: 5, rpe: 8 });
+  });
+
+  it("lends reps to nothing else: no RPE, or a backoff, stays without a target", () => {
+    expect(setTargetFor(target({ reps: null, kind: "fixed", rpe: null, loadKg: 140 }), 3)).toBeNull();
+    expect(setTargetFor(target({ reps: null, kind: "percent", rpe: null, loadKg: 140 }), 3)).toBeNull();
+    expect(setTargetFor(target({ reps: null, kind: null, rpe: null }), 3)).toBeNull();
+    const backoff = {
+      rule: { kind: "drop" as const, dropPercent: 5, untilRpe: 9 as const, maxSets: null },
+      topSet: { loadKg: 180, reps: 3, rpe: 8 },
+    };
+    expect(setTargetFor(target({ reps: null, kind: null, rpe: 9, loadKg: 170, backoff }), 3)).toBeNull();
+  });
+});
+
 describe("a backoff set (Order 21)", () => {
   it("never feeds the suggestion engine, even when its rule names an RPE", () => {
     const backoff = {
