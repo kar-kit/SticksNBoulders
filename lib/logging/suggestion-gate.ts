@@ -1,5 +1,7 @@
 import type { SuggestionMode } from "@/lib/coach/suggestion-mode";
+import type { EasyLoggedSet } from "@/lib/strength/easy-set-offer";
 import { suggestForPercentLine } from "@/lib/strength/percent-line-suggestion";
+import { suggestFromPlanRelative } from "@/lib/strength/plan-relative-suggestion";
 import { suggestLoad, type LoggedSet, type SetTarget } from "@/lib/strength/suggestion";
 import type { UnitPreference } from "@/lib/units";
 import type { Suggestion } from "./prefill";
@@ -61,4 +63,23 @@ export function percentLineSuggestion(
     fromRpe: suggestion.fromRpe,
     fromLoadKg: suggestion.fromLoadKg,
   };
+}
+
+/**
+ * The same gate for a later set on a capped line, repriced because the set
+ * before it was rated easier than the plan said (lib/strength/plan-relative-
+ * suggestion.ts). Held means nothing, as above: the athlete's row keeps the
+ * coach's own number.
+ */
+export function planRelativeSuggestion(
+  mode: SuggestionMode,
+  logged: EasyLoggedSet,
+  prescribedRpe: number,
+  plannedKg: number,
+  unit: UnitPreference = "kg",
+): Suggestion | null {
+  if (mode !== "direct") return null;
+  const suggestion = suggestFromPlanRelative(logged, prescribedRpe, plannedKg, unit);
+  if (!suggestion) return null;
+  return { loadKg: suggestion.loadKg, fromRpe: suggestion.fromRpe, fromLoadKg: suggestion.fromLoadKg };
 }

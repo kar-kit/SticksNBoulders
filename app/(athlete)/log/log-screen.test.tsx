@@ -5286,3 +5286,220 @@ describe("prefilled rows: the coach's RPE and percentage on the rows", () => {
     expect(within(screen.getByRole("group", { name: "Set 2" })).queryByText(/%/)).toBeNull();
   });
 });
+
+describe("a set rated easier than the coach prescribed reprices the capped sets behind it", () => {
+  // Joey's screenshot, 13 Dec 2026: 60% @6, 80% @8 and 95% @9.5, one rep each,
+  // priced off a 160 kg training max at 95, 127.5 and 150. Set 2 is logged at
+  // RPE 6 where the plan said 8, so set 3 should no longer sit on 150.
+  // docs/suggestions.md, "Plan-relative repricing".
+  const line = (over: Record<string, unknown>) => ({
+    programId: "p1",
+    weekId: "w1",
+    dayId: "d1",
+    exerciseId: "squat",
+    setCount: 1,
+    reps: 1,
+    repMax: null,
+    restSeconds: null,
+    notes: null,
+    loadKind: null,
+    updatedAt: "2026-10-01T00:00:00Z",
+    ...over,
+  });
+  beforeEach(() => resetQueueForTests());
+  const coachChose = (mode: "direct" | "held") => {
+    linkRead.rows = [{ suggestions_mode: mode }];
+  };
+  const day = (loads: string[]) => {
+    prescribed.value = {
+      status: "ready",
+      day: {
+        program: { id: "p1" },
+        week: { id: "w1" },
+        day: { id: "d1", label: "Day 1", notes: null },
+        prescriptions: loads.map((load, at) => line({ id: `p${at}`, position: at, load })),
+      },
+      maxes: {
+        entries: [
+          { id: "m1", exerciseId: "squat", kind: "training", valueKg: 160, effectiveFrom: "2026-01-01T00:00:00Z", recordedBy: "coach" },
+        ],
+        estimated: new Map(),
+      },
+    };
+  };
+  type User = ReturnType<typeof userEvent.setup>;
+  /** Picks `rpe` for set `n` on the sheet and logs it, leaving the weight as laid out. */
+  const rateAndLog = async (user: User, n: number, rpe: string) => {
+    await user.click(screen.getByRole("button", { name: `Set ${n} RPE` }));
+    await user.click(within(screen.getByRole("region", { name: `RPE for set ${n}` })).getByRole("button", { name: rpe }));
+    await user.click(screen.getByRole("button", { name: `Log Set ${n}` }));
+    await waitFor(() => expect(logSet).toHaveBeenCalledTimes(n));
+  };
+  const start = async (mode: "direct" | "held") => {
+    coachChose(mode);
+    const view = setup({ active: session({ programDayId: "d1" }) });
+    await waitFor(() => expect(localStorage.getItem("snb.suggestion-mode")).toContain(`"${mode}"`));
+    await screen.findByRole("group", { name: "Set 3" });
+    return view;
+  };
+  const weight = (n: number) => screen.getByRole("button", { name: `Set ${n} weight in kilograms` });
+  const logFirst = async (user: User) => {
+    await user.click(screen.getByRole("button", { name: "Log Set 1" }));
+    await waitFor(() => expect(logSet).toHaveBeenCalledTimes(1));
+  };
+
+  it("Joey's case: 127.5 @ RPE 6 where 8 was prescribed moves set 3 from 150 to 157.5, marked Suggested", async () => {
+    day(["60% @6", "80% @8", "95% @9.5"]);
+    const { user } = await start("direct");
+    expect(weight(3)).toHaveTextContent("150");
+    await logFirst(user);
+    await rateAndLog(user, 2, "6");
+
+    expect(weight(3)).toHaveTextContent("157.5");
+    expect(screen.getByText("Suggested")).toBeInTheDocument();
+    // The coach's own number stays on screen beside the app's.
+    expect(screen.getByText("suggested from RPE 6 @ 127.5 · plan 150")).toBeInTheDocument();
+    // 157.5 is not 95% of 160, so neither the label nor its spoken sentence stays under the number.
+    const row = screen.getByRole("group", { name: "Set 3" });
+    expect(within(row).queryByText("95%")).not.toBeInTheDocument();
+    expect(within(row).queryByText(/percent of training max/)).not.toBeInTheDocument();
+    // The target is still the coach's, and still a target.
+    expect(screen.getByRole("button", { name: "Set 3 RPE" })).toHaveTextContent("9.5");
+  });
+
+  it("Joey's prod sequence: set 1 ticked with no RPE, set 2 at RPE 6.5, gives set 3 155 (34/32.5 x 150 = 156.9, floored)", async () => {
+    day(["60% @6", "80% @8", "95% @9.5"]);
+    const { user } = await start("direct");
+    await logFirst(user);
+    // Set 1 went in with the target untouched: no RPE logged.
+    expect(logSet.mock.calls[0][0]).toMatchObject({ loadKg: 95, rpe: null });
+    await rateAndLog(user, 2, "6.5");
+    expect(logSet.mock.calls[1][0]).toMatchObject({ loadKg: 127.5, rpe: 6.5 });
+
+    expect(weight(3)).toHaveTextContent("155");
+    expect(screen.getByText("Suggested")).toBeInTheDocument();
+    expect(screen.getByText("suggested from RPE 6.5 @ 127.5 · plan 150")).toBeInTheDocument();
+  });
+
+  it("leaves 150 alone for a set rated as prescribed, or harder", async () => {
+    day(["60% @6", "80% @8", "95% @9.5"]);
+    const { user } = await start("direct");
+    await logFirst(user);
+    await rateAndLog(user, 2, "9");
+    expect(weight(3)).toHaveTextContent("150");
+    expect(screen.queryByText("Suggested")).not.toBeInTheDocument();
+  });
+
+  it("shows the athlete nothing when the coach holds suggestions", async () => {
+    day(["60% @6", "80% @8", "95% @9.5"]);
+    const { user } = await start("held");
+    await logFirst(user);
+    await rateAndLog(user, 2, "6");
+    expect(weight(3)).toHaveTextContent("150");
+    expect(screen.queryByText("Suggested")).not.toBeInTheDocument();
+    expect(screen.queryByText(/suggested from/)).not.toBeInTheDocument();
+  });
+
+  it("reprices every later set, each from its own planned load", async () => {
+    day(["60% @6", "80% @8", "90% @9", "95% @9.5"]);
+    const { user } = await start("direct");
+    await logFirst(user);
+    await rateAndLog(user, 2, "6");
+    // 90% of 160 floors to 142.5, x 34/32 = 151.4 -> 150; 150 -> 157.5.
+    expect(weight(3)).toHaveTextContent("150");
+    expect(weight(4)).toHaveTextContent("157.5");
+    expect(screen.getAllByText("Suggested")).toHaveLength(2);
+  });
+
+  it("does not argue with a load the athlete has typed", async () => {
+    day(["60% @6", "80% @8", "95% @9.5"]);
+    const { user } = await start("direct");
+    await user.click(weight(3));
+    for (const key of ["1", "5", "5"]) await user.click(screen.getByRole("button", { name: key }));
+    await logFirst(user);
+    await rateAndLog(user, 2, "6");
+    expect(weight(3)).toHaveTextContent("155");
+    expect(screen.queryByText("Suggested")).not.toBeInTheDocument();
+  });
+
+  it("takes the suggestion back when the set is corrected to the prescribed RPE", async () => {
+    day(["60% @6", "80% @8", "95% @9.5"]);
+    const { user } = await start("direct");
+    await logFirst(user);
+    await rateAndLog(user, 2, "6");
+    expect(weight(3)).toHaveTextContent("157.5");
+
+    // The row is not editable while its write is still in flight.
+    await waitFor(async () => {
+      if (!screen.queryByRole("region", { name: /^Edit / })) await user.click(screen.getByRole("group", { name: "Set 2" }));
+      expect(screen.getByRole("region", { name: /^Edit / })).toBeInTheDocument();
+    });
+    const sheet = screen.getByRole("region", { name: /^Edit / });
+    await user.click(within(sheet).getByRole("button", { name: /^Change RPE/ }));
+    await user.click(within(sheet).getByRole("button", { name: "8" }));
+    await user.click(screen.getByRole("button", { name: "Save Set 2" }));
+    expect(weight(3)).toHaveTextContent("150");
+    expect(screen.queryByText("Suggested")).not.toBeInTheDocument();
+    // The coach's number is back, and so is the label that describes it.
+    expect(within(screen.getByRole("group", { name: "Set 3" })).getByText("95%")).toBeInTheDocument();
+  });
+  const openEditOfSet2 = async (user: User) => {
+    // The row is not editable while its write is still in flight.
+    await waitFor(async () => {
+      if (!screen.queryByRole("region", { name: /^Edit / })) await user.click(screen.getByRole("group", { name: "Set 2" }));
+      expect(screen.getByRole("region", { name: /^Edit / })).toBeInTheDocument();
+    });
+    return screen.getByRole("region", { name: /^Edit / });
+  };
+
+  it("a light set rated easy is no evidence: 100 kg @ 6 where 127.5 @ 8 was prescribed leaves set 3 on 150", async () => {
+    day(["60% @6", "80% @8", "95% @9.5"]);
+    const { user } = await start("direct");
+    await logFirst(user);
+    await user.click(weight(2));
+    for (const key of ["1", "0", "0"]) await user.click(screen.getByRole("button", { name: key }));
+    await rateAndLog(user, 2, "6");
+    expect(logSet.mock.calls[1][0]).toMatchObject({ loadKg: 100, rpe: 6 });
+    expect(weight(3)).toHaveTextContent("150");
+    expect(screen.queryByText("Suggested")).not.toBeInTheDocument();
+    expect(within(screen.getByRole("group", { name: "Set 3" })).getByText("95%")).toBeInTheDocument();
+  });
+
+  it("set 2 edited to failed takes the suggestion off set 3: the coach's 150 and its 95% label are back", async () => {
+    day(["60% @6", "80% @8", "95% @9.5"]);
+    const { user } = await start("direct");
+    await logFirst(user);
+    await rateAndLog(user, 2, "6");
+    expect(weight(3)).toHaveTextContent("157.5");
+
+    const sheet = await openEditOfSet2(user);
+    await user.click(within(sheet).getByRole("switch", { name: "Failed" }));
+    await user.click(screen.getByRole("button", { name: "Save Set 2" }));
+    expect(weight(3)).toHaveTextContent("150");
+    expect(screen.queryByText("Suggested")).not.toBeInTheDocument();
+    expect(screen.queryByText(/suggested from/)).not.toBeInTheDocument();
+    expect(within(screen.getByRole("group", { name: "Set 3" })).getByText("95%")).toBeInTheDocument();
+  });
+
+  it("a coach who flips to held mid-session takes the suggested load off set 3 without another tap", async () => {
+    day(["60% @6", "80% @8", "95% @9.5"]);
+    const { user } = await start("direct");
+    await logFirst(user);
+    await rateAndLog(user, 2, "6");
+    expect(weight(3)).toHaveTextContent("157.5");
+
+    // The app returns to the foreground and reads the switch again.
+    coachChose("held");
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await waitFor(() => expect(weight(3)).toHaveTextContent("150"));
+    expect(screen.queryByText("Suggested")).not.toBeInTheDocument();
+    expect(screen.queryByText(/suggested from/)).not.toBeInTheDocument();
+    expect(within(screen.getByRole("group", { name: "Set 3" })).getByText("95%")).toBeInTheDocument();
+    // And it is the row's real load, not only what the cell shows: ticking logs 150.
+    await user.click(screen.getByRole("button", { name: "Log Set 3" }));
+    await waitFor(() => expect(logSet).toHaveBeenCalledTimes(3));
+    expect(logSet.mock.calls[2][0]).toMatchObject({ loadKg: 150 });
+  });
+});

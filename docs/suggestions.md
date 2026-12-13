@@ -331,6 +331,105 @@ target applies.
   repeats the last set with no marker and no note. The only text that mentions
   a suggestion is the "suggested from" line, built from a suggestion that exists.
 
+### Plan-relative repricing on capped lines (13 Dec 2026)
+
+Joey's screenshot: 60% @6, 80% @8, 95% @9.5, one rep each, off a 160 kg
+training max (95, 127.5, 150). Set 2 logged at 127.5 x 1 @ RPE 6. Set 3 stayed
+on 150. "150 @ 9.5 only made sense if 127.5 had been RPE 8." [Fact] Nothing
+repriced it, because each existing path misses it for its own reason:
+
+- the session max is upward-only and absolute: 127.5 @ 6 estimates 143 kg, under
+  the stored 160, so it prices nothing;
+- the easy-set offer needs an RPE under 6 and a bare percentage line;
+- `suggestLoad` refuses a target further than `MAX_SUGGESTION_SPAN` reps-to-
+  failure away, and RPE 6 to 9.5 is 3.5;
+- the default-target suggestion is for lines with no RPE of their own.
+
+`lib/strength/plan-relative-suggestion.ts` is the missing path.
+
+- **Trigger.** The last working set of the exercise this session was rated
+  easier (lower RPE) than the RPE the PLAN gave the slot it filled
+  (`targets[sets done - 1].rpe`), not against a fixed number. Last, not best, as
+  for the easy-set offer: a failed, unrated, warm-up, cardio or zero-load set as
+  the last word says nothing. RPE 6 or more (`isEstimableRpe`): under 6 is the
+  easy-set offer's and anchors no estimate (F10), so the two never stack.
+- **Which rows.** Untouched later working rows on a CAPPED line ("80% @8") with
+  their own planned load and not already priced off today's top set (`synced`:
+  stacking would count one set's evidence twice). Never a percentage-only or
+  blank-load row (the default-target suggestion keeps those; no RPE was
+  prescribed for them to be early against), a fixed weight, a backoff, an RPE-
+  only line (no planned load to scale), a warm-up, a swapped variant (no load),
+  a row the athlete has edited, or a **reference-lift** row (a percentage of
+  ANOTHER lift is priced off that lift's max and never off today's sets of this
+  one, as `docs/reference-lift.md` has it).
+- **Which set counts as evidence** (Tweek's review, 13 Dec 2026). The set has
+  to have been a fair test of the coach's number for its slot, else it says
+  nothing: the slot is a CAPPED line with a load of the coach's (an RPE-only
+  "@8" slot, where the athlete picks the weight, is not evidence); the set was
+  lifted at no more than one plate step under that load (100 kg @ 6 where
+  127.5 @ 8 was prescribed says the 100 was easy, not that 127.5 was, and
+  without this guard it put the next row on 157.5, 140% of what the set
+  implies); and its reps are within one of the row's (a range counts as the
+  whole range), because the factor is read at the logged set's reps and five
+  reps do not speak for a single (30/28 would give 160 where 34/32 gives
+  157.5). Refusing was chosen over re-deriving the factor at the row's reps:
+  simpler, and it errs towards the coach's number. Heavier than the coach's
+  load is still evidence, and the factor is not scaled up for it.
+- **Factor.** The load the logged set would have needed at the prescribed RPE,
+  same reps: `(37 - to) / (37 - from)` with `from`/`to` the reps-to-failure at the
+  rated and prescribed RPE. Joey's case is 34/32 = 1.0625. The row's own planned
+  load times that, floored with `roundToLoadable`: 150 x 1.0625 = 159.4, so
+  **157.5**. [Inference] Brzycki, the curve `suggestLoad` and the easy-set offer
+  already use, so the product has one convention and a suggestion does not
+  depend on the open RTS-versus-Brzycki decision (Order 26). The RTS chart would
+  read 1 @ 6 as about 86% and 1 @ 8 as 92.2%, about x1.07, so 160; the 2.5 kg
+  floor and the choice of curve are the gap. [SME to confirm] with Ruairi.
+- **Up only.** Rated at or above the prescribed RPE changes nothing, and a
+  harder-than-prescribed set never lowers a row: a tired day is the athlete's
+  call (the stance of `chooseBasis`). Offered only when it clears the planned
+  load by one loadable step (2.5 kg, 5 lb in pounds).
+- **Reach.** At most `MAX_SUGGESTION_SPAN` (2) reps-to-failure between the rated
+  and the prescribed RPE, and `MAX_PLAN_RELATIVE_UPLIFT = 0.1`: at most +10% of the
+  planned load. [Fact] With the span at 2 and reps-to-failure capped at 12 the
+  largest possible factor is 27/25 (+8%: 8 reps @ 6 where 8 was prescribed;
+  tested over the whole grid), so the 10% cap is a backstop that does not bind
+  today.
+- **Presented as a suggestion, applied.** Unlike the easy-set offer (a chip beside
+  the coach's number), the row's load becomes the suggestion, marked
+  *Suggested*, with "suggested from RPE 6 @ 127.5 · plan 150" under it, so the
+  coach's number stays on screen. The coach's RPE target (9.5) is untouched. The
+  percentage label ("95%", and "95 percent of training max" when spoken) is
+  cleared on a repriced row, because 157.5 is 98.4% of the 160 training max and
+  the label would state the wrong thing (the same fix #197 made for session-priced
+  rows). Editing the load drops the mark and the note; correcting the logged set
+  back to the prescribed RPE restores 150 and the "95%" label.
+- **The coach's switch.** Direct only, through `planRelativeSuggestion` in
+  `lib/logging/suggestion-gate.ts`. Held shows nothing, including mid-session:
+  the row remembers the coach's load (`PlannedRow.calibrated`), and when the
+  switch is read as held (the app returns to the foreground) a repriced row
+  goes back to it, label and all (`withoutCalibration`). A repriced row is a
+  load in state, not a chip, so the render-time gate the easy-set offer has
+  would not have been enough: ticking it would have logged the suggestion.
+- **When the evidence goes away.** The suggestion is re-derived, never held.
+  Editing the set to the prescribed RPE, to no RPE, to a different load, or to
+  a **miss or a warm-up** takes it back to the coach's number (`refreshBehind`
+  queues a repriced row when the set stops being evidence). Only the latest set
+  of the exercise reprices rows; editing an earlier one does not.
+- **Not stored.** [Fact] Nothing records on a logged set that its load was the
+  app's suggestion; the set stores the load lifted and the coach's snapshot
+  ("150 kg (95%)"). Accepted for now: a coach reading why a set sat above plan
+  has the RPE and the snapshot, not a provenance flag.
+- **Nothing stored.** Same session only, no schema change.
+
+[Fact] **A change of meaning to know about.** A capped line ("75% @8") has meant
+"stop at RPE 8", a ceiling. Joey asked for it to behave as a target the
+athlete's own ratings can move: an under-rating reprices later capped rows up.
+The ceiling is still said above the rows ("Stop at RPE 8"), and the row's
+suggestion is only ever a suggestion the athlete can overwrite. [Inference] A
+coach who wrote a capped line as a hard ceiling for a heavy single may be
+surprised to see a later single suggested heavier; the switch is the coach's
+control, and it is per athlete, not per line.
+
 ### What the switch resolves to with no coach (checked 12 Dec 2026)
 
 [Fact] `modeForAthlete([])` is `direct` (tested), and the logger reads only
@@ -406,6 +505,7 @@ set was prefilled is stored.
 | `lib/strength/suggestion.ts` | `suggestLoad`, `MAX_SUGGESTION_SPAN` |
 | `lib/strength/percent-line-suggestion.ts` | Add set on a percentage-only line, `DEFAULT_TARGET_RPE_PERCENT_LINES`, `MAX_PERCENT_LINE_UPLIFT` |
 | `lib/strength/easy-set-offer.ts` | The easy-set offer on percentage lines, `MAX_EASY_SET_UPLIFT`, `EASY_SET_RESERVE` |
+| `lib/strength/plan-relative-suggestion.ts` | Plan-relative repricing on capped lines, `MAX_PLAN_RELATIVE_UPLIFT` |
 | `lib/strength/plates.ts` | `LOADABLE_INCREMENT_KG`, `roundToLoadable` (moved here) |
 | `lib/coach/suggestion-mode.ts` | Order 28: the two modes, the default, the athlete's fold over links |
 | `lib/logging/suggestion-gate.ts` | The one place a suggestion enters the logger, and the switch on it |
