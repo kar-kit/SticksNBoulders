@@ -1,0 +1,286 @@
+import type { Prescription, ProgramOpInput } from "./program";
+
+/**
+ * One row per set in the program builder, with no new storage.
+ *
+ * A stored line is "Squat, 3 sets of 5 at 75%". The coach wants to SEE three
+ * rows and give set 2 its own load, so the editor expands a line into set rows
+ * and writes edits back into the forms the athlete side already reads:
+ *
+ *   - identical sets stay one compact line (`setCount` 3), exactly as before;
+ *   - sets that differ become separate lines of the same exercise, adjacent in
+ *     the day. `planDay` groups a day by exercise and `targetsFor` expands each
+ *     line into its sets in order, so the logger and the percent and RPE
+ *     suggestion paths see the same sets they always did.
+ *
+ * A run of adjacent lines of one exercise is a GROUP, drawn as one exercise
+ * header (warm-up, sets, video, pause, backoff) over one row per set. Fields
+ * that belong to the exercise rather than to a set live on the header and are
+ * written to the right line when the group is saved:
+ *
+ *   warm-up   first line only: each line's warm-ups become blank rows in the
+ *             logger, so repeating them would multiply them
+ *   pause     every line (it rides in each set's snapshot)
+ *   video     every line (a flagged line asks for a clip on each of its sets)
+ *   backoff   last line only: it runs after the line's own sets
+ *
+ * Pure. No client, no network.
+ */
+
+/** What one set row holds: the fields that can differ between sets. */
+export interface SetSpec {
+  reps: number | null;
+  repMax: number | null;
+  load: string | null;
+  restSeconds: number | null;
+  notes: string | null;
+  referenceExerciseId: string | null;
+}
+
+/** What belongs to the exercise, shown once on the header row. */
+export interface GroupHeader {
+  warmupSets: number | null;
+  pauseSeconds: number | null;
+  videoRequired: boolean;
+  backoff: string | null;
+}
+
+const clean = (text: string | null | undefined): string | null => text?.trim() || null;
+
+export function specOf(line: Prescription): SetSpec {
+  return {
+    reps: line.reps,
+    repMax: line.repMax,
+    load: clean(line.load),
+    restSeconds: line.restSeconds,
+    notes: clean(line.notes),
+    referenceExerciseId: line.referenceExerciseId ?? null,
+  };
+}
+
+export const sameSet = (a: SetSpec, b: SetSpec): boolean =>
+  a.reps === b.reps &&
+  a.repMax === b.repMax &&
+  clean(a.load) === clean(b.load) &&
+  a.restSeconds === b.restSeconds &&
+  clean(a.notes) === clean(b.notes) &&
+  a.referenceExerciseId === b.referenceExerciseId;
+
+/**
+ * Splits a day's lines (in day order) into groups: runs of adjacent lines of
+ * one exercise that the header can speak for.
+ *
+ * A line starts a new group when the one before it has a backoff (the rule
+ * ends the exercise's block), when it carries its own warm-up, or when its
+ * pause or video differs: the header could not show those without hiding
+ * data. `startsGroup` lets the editor keep a just-added line apart.
+ */
+export function groupLines(
+  lines: readonly Prescription[],
+  startsGroup: (line: Prescription) => boolean = () => false,
+): Prescription[][] {
+  const groups: Prescription[][] = [];
+  for (const line of lines) {
+    const group = groups.at(-1);
+    const prev = group?.at(-1);
+    const joins =
+      group &&
+      prev &&
+      prev.exerciseId === line.exerciseId &&
+      !prev.backoff &&
+      line.warmupSets == null &&
+      (prev.pauseSeconds ?? null) === (line.pauseSeconds ?? null) &&
+      Boolean(prev.videoRequired) === Boolean(line.videoRequired) &&
+      !startsGroup(line);
+    if (joins) group.push(line);
+    else groups.push([line]);
+  }
+  return groups;
+}
+
+export function headerOf(group: readonly Prescription[]): GroupHeader {
+  const first = group[0];
+  return {
+    warmupSets: first.warmupSets ?? null,
+    pauseSeconds: first.pauseSeconds ?? null,
+    videoRequired: Boolean(first.videoRequired),
+    backoff: clean(group.at(-1)?.backoff),
+  };
+}
+
+/** A set row and the stored line it lives in. */
+export interface SetRow {
+  line: Prescription;
+  /** 0-based within the line. */
+  indexInLine: number;
+  /** 0-based within the group: the row's place, and the number the coach reads. */
+  index: number;
+  spec: SetSpec;
+}
+
+export function setRowsOf(group: readonly Prescription[]): SetRow[] {
+  const rows: SetRow[] = [];
+  for (const line of group) {
+    const spec = specOf(line);
+    for (let i = 0; i < line.setCount; i++) rows.push({ line, indexInLine: i, index: rows.length, spec });
+  }
+  return rows;
+}
+
+/** The sets after "Sets" is changed to `count`: a new row copies the last, a shorter list drops from the end. */
+export function resizeSets(sets: readonly SetSpec[], count: number): SetSpec[] {
+  const next = sets.slice(0, count);
+  const last = sets.at(-1);
+  while (next.length < count && last) next.push({ ...last });
+  return next;
+}
+
+/** A set's spec with an `updatePrescription` applied: only the per-set fields count. */
+export function applySetOp(spec: SetSpec, op: ProgramOpInput): SetSpec {
+  if (op.op !== "updatePrescription") return spec;
+  return {
+    reps: op.reps === undefined ? spec.reps : op.reps,
+    repMax: op.repMax === undefined ? spec.repMax : op.repMax,
+    load: op.load === undefined ? spec.load : clean(op.load),
+    restSeconds: op.restSeconds === undefined ? spec.restSeconds : op.restSeconds,
+    notes: op.notes === undefined ? spec.notes : clean(op.notes),
+    referenceExerciseId: op.referenceExerciseId === undefined ? spec.referenceExerciseId : op.referenceExerciseId,
+  };
+}
+
+/* -------------------------------------------------------------------------
+ * Writing a group back
+ * ---------------------------------------------------------------------- */
+
+type AddOp = Extract<ProgramOpInput, { op: "addPrescription" }>;
+
+/** The stored lines a set of rows compacts to, and what it takes to get there from what is stored. */
+export interface GroupPlan {
+  /** `updatePrescription` for each kept line that changes, in line order. */
+  updates: ProgramOpInput[];
+  /** Existing lines no run needs any more. */
+  removes: string[];
+  /** New lines, in order, after the last kept one. */
+  adds: AddOp[];
+  /** Ids of the existing lines the runs landed on, in order. */
+  kept: string[];
+}
+
+interface Run {
+  spec: SetSpec;
+  count: number;
+}
+
+/** Identical adjacent sets, as one run each: the compact form. */
+export function compact(sets: readonly SetSpec[]): Run[] {
+  const runs: Run[] = [];
+  for (const spec of sets) {
+    const run = runs.at(-1);
+    if (run && sameSet(run.spec, spec)) run.count++;
+    else runs.push({ spec, count: 1 });
+  }
+  return runs;
+}
+
+/**
+ * The writes that make a group hold `sets` and `header`.
+ *
+ * Runs of identical sets are one line each (`setCount` = the run). Existing
+ * lines are reused in order, so the first line keeps its id through any edit
+ * and an untouched group writes nothing. [Inference] Reusing by position
+ * rather than by content: it keeps ids stable for the common edit (one set
+ * changes in the middle) and the lines are interchangeable by construction.
+ */
+export function planGroup(group: readonly Prescription[], sets: readonly SetSpec[], header: GroupHeader): GroupPlan {
+  const runs = compact(sets);
+  const wanted = runs.map((run, i) => ({
+    setCount: run.count,
+    reps: run.spec.reps,
+    repMax: run.spec.repMax,
+    load: clean(run.spec.load),
+    restSeconds: run.spec.restSeconds,
+    notes: clean(run.spec.notes),
+    referenceExerciseId: run.spec.referenceExerciseId,
+    warmupSets: i === 0 ? header.warmupSets : null,
+    pauseSeconds: header.pauseSeconds,
+    videoRequired: header.videoRequired,
+    backoff: i === runs.length - 1 ? clean(header.backoff) : null,
+  }));
+
+  const updates: ProgramOpInput[] = [];
+  const kept: string[] = [];
+  wanted.slice(0, group.length).forEach((want, i) => {
+    const line = group[i];
+    kept.push(line.id);
+    const have = {
+      setCount: line.setCount,
+      reps: line.reps,
+      repMax: line.repMax,
+      load: clean(line.load),
+      restSeconds: line.restSeconds,
+      notes: clean(line.notes),
+      referenceExerciseId: line.referenceExerciseId ?? null,
+      warmupSets: line.warmupSets ?? null,
+      pauseSeconds: line.pauseSeconds ?? null,
+      videoRequired: Boolean(line.videoRequired),
+      backoff: clean(line.backoff),
+    };
+    const changed = (Object.keys(want) as (keyof typeof want)[]).filter((key) => want[key] !== have[key]);
+    if (changed.length === 0) return;
+    const op: Record<string, unknown> = { op: "updatePrescription", prescriptionId: line.id };
+    // A range needs its bottom: send both whenever either moves.
+    const touched = new Set<string>(changed);
+    if (touched.has("reps") || touched.has("repMax")) {
+      touched.add("reps");
+      touched.add("repMax");
+    }
+    for (const key of touched) op[key] = want[key as keyof typeof want];
+    updates.push(op as ProgramOpInput);
+  });
+
+  const removes = group.slice(wanted.length).map((line) => line.id);
+  const base = group[0];
+  const adds: AddOp[] = wanted.slice(group.length).map((want) => ({
+    op: "addPrescription",
+    dayId: base.dayId,
+    exerciseId: base.exerciseId,
+    ...want,
+  }));
+
+  return { updates, removes, adds, kept };
+}
+
+/** True when the plan is one cell-sized write the editor can show before the server answers. */
+export function isSingleUpdate(plan: GroupPlan): plan is GroupPlan & { updates: [ProgramOpInput] } {
+  return plan.updates.length === 1 && plan.adds.length === 0 && plan.removes.length === 0;
+}
+
+export interface PlanContext {
+  send: (op: ProgramOpInput) => Promise<{ rowId: string }>;
+  dayId: string;
+  /** Every line of the day, in order, as stored. */
+  dayLineIds: readonly string[];
+}
+
+/**
+ * Sends a plan: updates, then removals, then additions, then one reorder if
+ * the new lines are not already last (they are appended to the day, so a
+ * group in the middle needs putting back where it belongs).
+ */
+export async function runPlan(plan: GroupPlan, context: PlanContext, group: readonly Prescription[]): Promise<string[]> {
+  for (const op of plan.updates) await context.send(op);
+  for (const id of plan.removes) await context.send({ op: "removePrescription", prescriptionId: id });
+  const added: string[] = [];
+  for (const op of plan.adds) added.push((await context.send(op)).rowId);
+  if (added.length === 0) return [];
+
+  const inGroup = new Set(group.map((line) => line.id));
+  const gone = new Set(plan.removes);
+  const first = context.dayLineIds.findIndex((id) => inGroup.has(id));
+  const before = context.dayLineIds.slice(0, first).filter((id) => !inGroup.has(id));
+  const after = context.dayLineIds.filter((id, at) => at > first && !inGroup.has(id));
+  if (after.length === 0) return added;
+  const orderedIds = [...before, ...plan.kept.filter((id) => !gone.has(id)), ...added, ...after];
+  await context.send({ op: "reorder", level: "prescriptions", parentId: context.dayId, orderedIds });
+  return added;
+}
