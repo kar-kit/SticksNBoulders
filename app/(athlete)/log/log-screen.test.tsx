@@ -5356,6 +5356,20 @@ describe("a set rated easier than the coach prescribed reprices the capped sets 
     expect(screen.getByRole("button", { name: "Set 3 RPE" })).toHaveTextContent("9.5");
   });
 
+  it("Joey's prod sequence: set 1 ticked with no RPE, set 2 at RPE 6.5, gives set 3 155 (34/32.5 x 150 = 156.9, floored)", async () => {
+    day(["60% @6", "80% @8", "95% @9.5"]);
+    const { user } = await start("direct");
+    await logFirst(user);
+    // Set 1 went in with the target untouched: no RPE logged.
+    expect(logSet.mock.calls[0][0]).toMatchObject({ loadKg: 95, rpe: null });
+    await rateAndLog(user, 2, "6.5");
+    expect(logSet.mock.calls[1][0]).toMatchObject({ loadKg: 127.5, rpe: 6.5 });
+
+    expect(weight(3)).toHaveTextContent("155");
+    expect(screen.getByText("Suggested")).toBeInTheDocument();
+    expect(screen.getByText("suggested from RPE 6.5 @ 127.5")).toBeInTheDocument();
+  });
+
   it("leaves 150 alone for a set rated as prescribed, or harder", async () => {
     day(["60% @6", "80% @8", "95% @9.5"]);
     const { user } = await start("direct");
