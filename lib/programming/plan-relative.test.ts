@@ -122,13 +122,37 @@ describe("(a) Joey's case: set 2 at 127.5 @ RPE 6 where 8 was prescribed", () =>
     const [next] = afterLogging(joeys(), AFTER_SET_2, [before]);
     expect(next.loadKg).toBe(157.5);
     expect(next.suggested).toBe(true);
-    expect(next.note).toBe("suggested from RPE 6 @ 127.5");
+    // Both numbers: the app's, and the coach's that it moved.
+    expect(next.note).toBe("suggested from RPE 6 @ 127.5 · plan 150");
     expect(next.reps).toBe(1);
     expect(next.targetRpe).toBe(9.5);
-    expect(next.prescribedPercent).toEqual({ percent: 95, basis: "training max" });
+    // 157.5 is not 95% of the 160 training max, so the label is gone, and with it the spoken sentence.
+    expect(next.prescribedPercent).toBeUndefined();
     expect(next.offer).toBeUndefined();
     // The RPE value is still the athlete's to give.
     expect(next.rpe).toBeNull();
+  });
+
+  it("keeps the percentage label on every row it did not reprice, and gives it back when the row stops being repriced", () => {
+    const waiting = [row("r3")];
+    const [repriced] = afterLogging(joeys(), AFTER_SET_2, waiting);
+    expect(repriced.prescribedPercent).toBeUndefined();
+    // Set 2 corrected to the prescribed 8: the row is the coach's 150 again, and 95% of the max.
+    const [back] = prescribeNewRows(
+      [repriced],
+      [repriced],
+      () => ({ logged: [done(95, null), done(127.5, 8)], targets: targetsFor(joeys(), MAXES, [done(95, null), done(127.5, 8)]) }),
+      "kg",
+      new Set(["r3"]),
+      true,
+      null,
+      gate("direct"),
+    );
+    expect(back.loadKg).toBe(150);
+    expect(back.prescribedPercent).toEqual({ percent: 95, basis: "training max" });
+    // And a row the rule never applies to keeps its label.
+    const [plain] = afterLogging(joeys(), [done(95, null), done(127.5, 9)], [row("r3")]);
+    expect(plain.prescribedPercent).toEqual({ percent: 95, basis: "training max" });
   });
 
   it("is what the same call prices without it: 150, the coach's number, not a suggestion", () => {
@@ -182,7 +206,7 @@ describe("(d) plates", () => {
     const [next] = afterLogging(plan, [done(loadFromInput(280, "lb"), 6)], [row("r2")], { unit: "lb", maxes });
     expect(next.suggested).toBe(true);
     expect(loadIn(next.loadKg!, "lb")).toBe(315);
-    expect(next.note).toBe("suggested from RPE 6 @ 280");
+    expect(next.note).toBe("suggested from RPE 6 @ 280 · plan 300");
   });
 });
 
@@ -296,7 +320,11 @@ describe("(h) every later untouched row reprices", () => {
     // 90% of 160 floors to 142.5, x 34/32 = 151.4 -> 150; 150 x 34/32 = 159.4 -> 157.5.
     expect(rows.map((r) => r.loadKg)).toEqual([150, 157.5]);
     expect(rows.map((r) => r.suggested)).toEqual([true, true]);
-    expect(rows.map((r) => r.note)).toEqual(["suggested from RPE 6 @ 127.5", "suggested from RPE 6 @ 127.5"]);
+    expect(rows.map((r) => r.note)).toEqual([
+      "suggested from RPE 6 @ 127.5 · plan 142.5",
+      "suggested from RPE 6 @ 127.5 · plan 150",
+    ]);
+    expect(rows.map((r) => r.prescribedPercent)).toEqual([undefined, undefined]);
   });
 
   it("but a touched row between them keeps what the athlete typed", () => {

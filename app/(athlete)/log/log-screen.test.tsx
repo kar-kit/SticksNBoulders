@@ -5351,7 +5351,12 @@ describe("a set rated easier than the coach prescribed reprices the capped sets 
 
     expect(weight(3)).toHaveTextContent("157.5");
     expect(screen.getByText("Suggested")).toBeInTheDocument();
-    expect(screen.getByText("suggested from RPE 6 @ 127.5")).toBeInTheDocument();
+    // The coach's own number stays on screen beside the app's.
+    expect(screen.getByText("suggested from RPE 6 @ 127.5 · plan 150")).toBeInTheDocument();
+    // 157.5 is not 95% of 160, so neither the label nor its spoken sentence stays under the number.
+    const row = screen.getByRole("group", { name: "Set 3" });
+    expect(within(row).queryByText("95%")).not.toBeInTheDocument();
+    expect(within(row).queryByText(/percent of training max/)).not.toBeInTheDocument();
     // The target is still the coach's, and still a target.
     expect(screen.getByRole("button", { name: "Set 3 RPE" })).toHaveTextContent("9.5");
   });
@@ -5367,7 +5372,7 @@ describe("a set rated easier than the coach prescribed reprices the capped sets 
 
     expect(weight(3)).toHaveTextContent("155");
     expect(screen.getByText("Suggested")).toBeInTheDocument();
-    expect(screen.getByText("suggested from RPE 6.5 @ 127.5")).toBeInTheDocument();
+    expect(screen.getByText("suggested from RPE 6.5 @ 127.5 · plan 150")).toBeInTheDocument();
   });
 
   it("leaves 150 alone for a set rated as prescribed, or harder", async () => {
@@ -5429,5 +5434,7 @@ describe("a set rated easier than the coach prescribed reprices the capped sets 
     await user.click(screen.getByRole("button", { name: "Save Set 2" }));
     expect(weight(3)).toHaveTextContent("150");
     expect(screen.queryByText("Suggested")).not.toBeInTheDocument();
+    // The coach's number is back, and so is the label that describes it.
+    expect(within(screen.getByRole("group", { name: "Set 3" })).getByText("95%")).toBeInTheDocument();
   });
 });

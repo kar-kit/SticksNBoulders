@@ -379,9 +379,13 @@ repriced it, because each existing path misses it for its own reason:
   (+5.9%), so the 10% cap is a backstop that does not bind today.
 - **Presented as a suggestion, applied.** Unlike the easy-set offer (a chip beside
   the coach's number), the row's load becomes the suggestion, marked
-  *Suggested*, with "suggested from RPE 6 @ 127.5" under it. The coach's target
-  (RPE 9.5, 95%) is untouched. Editing the load drops the mark and the note;
-  correcting the logged set back to the prescribed RPE restores 150.
+  *Suggested*, with "suggested from RPE 6 @ 127.5 · plan 150" under it, so the
+  coach's number stays on screen. The coach's RPE target (9.5) is untouched. The
+  percentage label ("95%", and "95 percent of training max" when spoken) is
+  cleared on a repriced row, because 157.5 is 98.4% of the 160 training max and
+  the label would state the wrong thing (the same fix #197 made for session-priced
+  rows). Editing the load drops the mark and the note; correcting the logged set
+  back to the prescribed RPE restores 150 and the "95%" label.
 - **The coach's switch.** Direct only, through `planRelativeSuggestion` in
   `lib/logging/suggestion-gate.ts`. Held shows nothing.
 - **Nothing stored.** Same session only, no schema change.
