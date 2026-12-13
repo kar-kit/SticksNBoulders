@@ -67,7 +67,8 @@ describe("a block of three 1-rep sets at 60%, 80% and 95% with RPE 6, 8 and 9.5"
   it("keeps the label out of the tab order and the tap: it is information, not a control", () => {
     const first = screen.getByRole("group", { name: "Set 1" });
     const label = within(first).getByText("60%").parentElement!;
-    expect(label.className).toContain("pointer-events-none");
+    // Not pointer-events-none any more: that sent a tap through to the set-number button under it.
+    expect(label.className).not.toContain("pointer-events-none");
     expect(label.querySelector("button, a, input, [tabindex]")).toBeNull();
     expect(within(first).queryByRole("button", { name: /60/ })).toBeNull();
     // The visible text is hidden from a screen reader, which hears the sentence instead.

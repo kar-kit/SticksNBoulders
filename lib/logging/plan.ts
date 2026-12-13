@@ -30,11 +30,18 @@ import { isCardioSet, type CardioValues } from "./cardio";
 export interface PrescribedPercent {
   percent: number;
   basis: string;
+  /**
+   * What the load was ACTUALLY priced off, when that is not `basis`: "today's
+   * best" for a line whose session max took over from the stored training max.
+   * Only what a screen reader says; `basis` stays the prescribed one, which is
+   * what the line's note compares against.
+   */
+  pricedOff?: string;
 }
 
 /** "60 percent of training max": the label's accessible name. */
 export function spokenPercent(label: PrescribedPercent): string {
-  return `${label.percent} percent of ${label.basis}`;
+  return `${label.percent} percent of ${label.pricedOff ?? label.basis}`;
 }
 
 /**
