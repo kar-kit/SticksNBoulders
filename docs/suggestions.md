@@ -192,11 +192,14 @@ coach's prescription for the set about to be done, and
 target and keeps its reps and RPE. [Fact] It has done so since merge b15ca3f
 (6 Oct 2026); before that it returned null and nothing reached an athlete.
 
-It still returns null, and so there is no suggestion, when the line names no
-RPE (a fixed weight or a bare percentage has nothing to autoregulate toward),
-names no rep count, or is a backoff set (its load is the coach's rule, and its
-RPE is where the run stops, not a target). A prescribed load also outranks a
-suggestion in prefill, so the marker never sits on the coach's own number.
+It still returns null, and so there is no suggestion from the RPE engine, when
+the line names no RPE (a fixed weight or a bare percentage has nothing to
+autoregulate toward) or is a backoff set (its load is the coach's rule, and its
+RPE is where the run stops, not a target). A line with an RPE and the Reps cell
+blank ("@8") borrows the reps of the set just logged (13 Dec 2026), so it
+behaves like "N x @8" where N is what the athlete did, span limit and all. A
+prescribed load also outranks a suggestion in prefill, so the marker never sits
+on the coach's own number.
 
 So a suggestion appears for an athlete whose coach allows it (direct), when the
 set just logged was a working set with an RPE, and the next prescribed set
@@ -293,6 +296,41 @@ closes that one case by naming a default.
   the coach gave no load: sets beyond the prescription.
 - **The coach's switch.** Direct only.
 
+### Blank load, and free logging (13 Dec 2026)
+
+Joey's live test block had a Squat line with Sets set and Reps and Load blank
+("No load yet" in the builder). He logged 60 x 3 @ RPE 5 and 100 x 2 @ RPE 6 and
+got a plain repeat: no load text means no kind, so the percentage-only rule
+above did not see it. The athlete rates the set by feel, so the same default
+target applies.
+
+- **Which lines.** `usesDefaultTarget` in `lib/programming/session-plan.ts`:
+  `isPercentOnly` (a bare "75%") or `isBlankLoad` (nothing in the Load cell,
+  not even spaces). `isPercentOnly` keeps its meaning; the sibling exists so
+  its name stays true. Not fixed weights ("142.5": the coach's number), not
+  capped lines, not backoffs, and not words the app cannot read ("heavy" is
+  freeform, so not blank). Each is pinned by a test.
+- **Same rule.** `percentLineSuggestion`: target RPE 8, same reps, +10% cap,
+  one step minimum, upward only, direct mode only, Suggested marker and note.
+- **Add set.** As above, after the prescription is done or once a planned row
+  is dismissed. **Free logging:** an exercise with no prescription line at all
+  gets the same rule on Add set, from its last logged set.
+- **Waiting rows.** The logger lays every prescribed set out up front, so with
+  Sets 3 the third row is already waiting after two sets are logged, and Add set
+  adds a fourth behind it (no suggestion there: the suggestion only counts when
+  nothing is planned, `addRow`). So `prescribeNewRows` also prices the
+  untouched waiting rows of a blank-load line, from the LATEST working set,
+  each time a set is logged or the latest one is corrected. A row the athlete
+  has touched is never repriced; editing a suggested load drops the marker; if
+  the new anchor gives nothing (RPE 8 or harder), the row goes back to
+  repeating the set. Percentage-only waiting rows stay on the session-basis and
+  easy-set-offer paths; fixed, capped, RPE and backoff rows are unchanged.
+- **Known edge.** A failed set reprices nothing (`refreshBehind`), so a waiting
+  row keeps the suggestion priced off the set before it.
+- **Honest fallback.** A refused suggestion renders exactly as before: the row
+  repeats the last set with no marker and no note. The only text that mentions
+  a suggestion is the "suggested from" line, built from a suggestion that exists.
+
 ### What the switch resolves to with no coach (checked 12 Dec 2026)
 
 [Fact] `modeForAthlete([])` is `direct` (tested), and the logger reads only
@@ -325,7 +363,7 @@ on the coach's own number" true.
 [Unverified] Nobody has confirmed any of these with the coach: that an easy
 set should inform a percentage at all (it reverses F10's refusal of RPE under
 6 for the chip and for Add set), the four-reps-in-reserve reading, the +10%
-caps, the one-step threshold, the default target RPE 8 on percentage lines,
+caps, the one-step threshold, the default target RPE 8 on percentage lines, blank-load lines and free logging, waiting rows of a blank-load line carrying a suggestion, a blank Reps cell taking the logged reps,
 and the session max becoming upward-only. They ship as defaults and are one
 constant or one condition each.
 [SME to confirm] with Ruairi.
@@ -371,7 +409,7 @@ set was prefilled is stored.
 | `lib/strength/plates.ts` | `LOADABLE_INCREMENT_KG`, `roundToLoadable` (moved here) |
 | `lib/coach/suggestion-mode.ts` | Order 28: the two modes, the default, the athlete's fold over links |
 | `lib/logging/suggestion-gate.ts` | The one place a suggestion enters the logger, and the switch on it |
-| `lib/logging/set-targets.ts` | The seam: the prescribed target's reps and RPE, null when there is nothing to aim at |
+| `lib/logging/set-targets.ts` | The seam: the prescribed target's reps and RPE (reps borrowed from the logged set when the Reps cell is blank), null when there is nothing to aim at |
 | `lib/logging/plan.ts` | `PlannedRow.suggested`, set when a row is built from a suggestion |
 | `components/logging/set-row.tsx`, `load-cell.tsx` | The *Suggested* chip on the load cell |
 | `lib/coach/suggestion-mode-store.ts`, `use-suggestion-mode.ts` | Reads, the device cache, the coach's write |
