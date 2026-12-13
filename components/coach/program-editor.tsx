@@ -33,13 +33,18 @@ import {
   describeBackoffCell,
   describeLoad,
   draftWeeks,
+  formatRepsCell,
+  formatRestCell,
   GRID_COLUMNS,
   loadPreview,
   moveCell,
   OPTIONAL_COLUMNS,
   optionShown,
+  parseSetsCell,
+  parseShorthand,
   previewDate,
   rememberedReference,
+  splitReference,
   weekState,
   type Column,
   type GridColumn,
@@ -65,6 +70,18 @@ import { bumpPlan, lineAt, type Bump } from "@/lib/programming/bump";
 import type { BlockTree, DayTree, Prescription, ProgramOpInput, ProgramTree, WeekTree } from "@/lib/programming/program";
 import type { EditorLanding, EditorView } from "@/lib/coach/adjust-program";
 import { fetchLoggedDayIds, fetchProgramTree, sendProgramOp } from "@/lib/programming/program-store";
+import {
+  applySetOp,
+  groupLines,
+  headerOf,
+  planGroup,
+  resizeSets,
+  runPlan,
+  setRowsOf,
+  type GroupPlan,
+  type SetRow,
+  type SetSpec,
+} from "@/lib/programming/set-rows";
 
 /**
  * The Program Editor. Order 19. The screen that has to beat Excel.
@@ -188,6 +205,41 @@ function cellAt(row: number, col: GridColumn | OptionalColumn | number): string 
   if (typeof col === "number") return `${row}-${col}`;
   return `${row}-${(OPTIONAL_COLUMNS as readonly string[]).includes(col) ? col : GRID_COLUMNS.indexOf(col as GridColumn)}`;
 }
+
+/**
+ * An exercise is a header row (exercise, warm-up, sets, video, its options)
+ * over one row per set (reps, load, rest, note). The columns are shared, so
+ * each kind of row holds some of them; the arrow keys step between what exists.
+ */
+const SET_COLUMNS = ["reps", "load", "rest", "notes"] as const satisfies readonly GridColumn[];
+type SetColumn = (typeof SET_COLUMNS)[number];
+const SET_WORD: Record<SetColumn, string> = { reps: "reps", load: "load", rest: "rest", notes: "note" };
+const columnIndex = (column: GridColumn) => GRID_COLUMNS.indexOf(column);
+const HEAD_CELLS: ReadonlySet<number> = new Set((["exercise", "warmup", "sets", "video"] as const).map(columnIndex));
+const SET_CELLS: ReadonlySet<number> = new Set(SET_COLUMNS.map(columnIndex));
+
+/** Phone card spans for a set row: reps beside rest, then load and note full width. */
+const PHONE_SPAN_SET: Record<SetColumn, string> = {
+  reps: "col-span-4",
+  load: "col-span-8",
+  rest: "col-span-4",
+  notes: "col-span-8",
+};
+
+type GridRow =
+  | { kind: "head"; group: Prescription[]; gi: number; key: string }
+  | { kind: "set"; group: Prescription[]; gi: number; key: string; set: SetRow };
+
+const totalSets = (group: readonly Prescription[]) => group.reduce((n, line) => n + line.setCount, 0);
+
+/** The group as one line for the cells that speak for the exercise: total sets, the backoff of its last line. */
+const headerLine = (group: readonly Prescription[]): Prescription => ({
+  ...group[0],
+  setCount: totalSets(group),
+  backoff: headerOf(group).backoff,
+});
+
+const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 const VIEWS = [
   { value: "week", label: "Week" },
@@ -351,17 +403,20 @@ export function ProgramEditor({
     const section = document.getElementById(`day-${to.dayId}`);
     if (!section) return;
     section.scrollIntoView({ block: "start" });
-    const day = tree.blocks.flatMap((b) => b.weeks).flatMap((w) => w.days).find((d) => d.id === to.dayId);
-    const row = to.lineId ? (day?.prescriptions.findIndex((l) => l.id === to.lineId) ?? -1) : to.focusDay ? 0 : -1;
-    const cell = row >= 0 ? section.querySelector<HTMLButtonElement>(`[data-cell="${row}-0"]`) : null;
-    if (cell && !cell.disabled) cell.focus({ preventScroll: true });
+    // A line is its set rows (and, for the first line of an exercise, the header above them).
+    const traced = to.lineId ? [...section.querySelectorAll(`tr[data-line="${to.lineId}"]`)] : [];
+    const cell = traced.length
+      ? traced[0].querySelector<HTMLElement>("[data-cell]")
+      : to.focusDay
+        ? section.querySelector<HTMLElement>("[data-cell]")
+        : null;
+    if (cell && !(cell as HTMLButtonElement).disabled) cell.focus({ preventScroll: true });
     else if (to.focusDay) section.focus({ preventScroll: true });
     // And tinted for a moment, so the eye finds it after the jump: the line
     // traced from a clip, or the whole day opened from the calendar. The
     // scroll itself stays instant -- a long smooth scroll down a block is
     // the motion that makes people feel sick, and the tint does the work.
-    const line = to.lineId ? section.querySelector(`tr[data-line="${to.lineId}"]`) : null;
-    if (line) line.querySelectorAll(":scope > td").forEach((td) => flash(td, "landed"));
+    if (traced.length) traced.forEach((tr) => tr.querySelectorAll(":scope > td").forEach((td) => flash(td, "landed")));
     else flash(section, "landed");
   }, [tree, showingWeek, landings]);
 
@@ -483,6 +538,42 @@ export function ProgramEditor({
       }
     }
     return rowId;
+  };
+
+  /**
+   * Saves what changed in one exercise's set rows. Edits that only touch lines
+   * already there are cell writes (shown at once, put back if refused); adding
+   * or removing a line is structural, so those are sent in order and the tree
+   * read back. Returns the reason it did not save, or null.
+   */
+  const writeGroup = async (
+    dayId: string,
+    dayLineIds: readonly string[],
+    group: readonly Prescription[],
+    plan: GroupPlan,
+    report = false,
+  ): Promise<string | null> => {
+    if (plan.adds.length === 0 && plan.removes.length === 0) {
+      for (const op of plan.updates) {
+        const line = group.find((l) => op.op === "updatePrescription" && l.id === op.prescriptionId);
+        if (!line) continue;
+        const failed = await editLine(line, op);
+        if (failed) return failed;
+      }
+      return null;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await runPlan(plan, { send: sendProgramOp, dayId, dayLineIds }, group);
+      return null;
+    } catch (failure) {
+      if (report) failed(failure);
+      return failure instanceof Error ? failure.message : "That did not save.";
+    } finally {
+      await reload();
+      setBusy(false);
+    }
   };
 
   const createExercise = async (name: string): Promise<Exercise | null> => {
@@ -1143,6 +1234,7 @@ export function ProgramEditor({
                       run={run}
                       editLine={editLine}
                       insertLine={insertLine}
+                      writeGroup={writeGroup}
                       createExercise={createExercise}
                       onMove={(step) => moveDay(week, day.id, step)}
                       actions={(title) => [
@@ -1263,6 +1355,15 @@ interface DayEditorProps {
   run: (op: ProgramOpInput) => Promise<string | null>;
   editLine: (line: Prescription, op: ProgramOpInput) => Promise<string | null>;
   insertLine: (op: ProgramOpInput, claim: (rowId: string, line: Prescription | null) => ProgramOpInput[]) => Promise<string | null>;
+  /** Saves what changed in one exercise's rows; the message when it did not save. */
+  writeGroup: (
+    dayId: string,
+    dayLineIds: readonly string[],
+    group: readonly Prescription[],
+    plan: GroupPlan,
+    /** Say a refusal above the grid too: for a write with no cell to say it beside. */
+    report?: boolean,
+  ) => Promise<string | null>;
   createExercise: (name: string) => Promise<Exercise | null>;
   /** F28: Alt+Up/Down on the day's name moves the day one place. */
   onMove?: (step: 1 | -1) => void;
@@ -1301,6 +1402,7 @@ function DayEditor({
   run,
   editLine,
   insertLine,
+  writeGroup,
   createExercise,
   onMove,
   actions,
@@ -1316,6 +1418,8 @@ function DayEditor({
    */
   const [added, setAdded] = useState<ReadonlySet<string>>(new Set());
   const [errors, setErrors] = useState<Record<string, string>>({});
+  /** Times the server turned a cell's save down: each puts the cell's text back, which a typed-in cell would otherwise keep. */
+  const [refusals, setRefusals] = useState<Record<string, number>>({});
   const [swapping, setSwapping] = useState<string | null>(null);
   /** Removing this day: dimmed until the tree comes back without it, or back if it failed. */
   const [leaving, setLeaving] = useState(false);
@@ -1342,22 +1446,46 @@ function DayEditor({
     [day.prescriptions, gone, pending],
   );
   const pendingOf = (lineId: string) => pending.find((p) => p.key === lineId) ?? null;
+  // An exercise's adjacent lines read as one block: a header, then a row per
+  // set. A line just added, or claimed from a placeholder, stays its own block
+  // so the row the coach is typing into keeps its element.
+  const groups = useMemo(
+    () => groupLines(lines, (l) => aliases.has(l.id) || pending.some((p) => p.key === l.id)),
+    [lines, aliases, pending],
+  );
+  const rows = useMemo<GridRow[]>(() => {
+    const out: GridRow[] = [];
+    groups.forEach((group, gi) => {
+      const key = aliases.get(group[0].id) ?? group[0].id;
+      out.push({ kind: "head", group, gi, key });
+      for (const set of setRowsOf(group)) out.push({ kind: "set", group, gi, key: `${key}:set${set.index}`, set });
+    });
+    return out;
+  }, [groups, aliases]);
   const lineArrived = useArrivals(
-    lines.map((l) => aliases.get(l.id) ?? l.id),
+    rows.map((r) => r.key),
     day.id,
   );
+  // What a write queued a moment ago needs: the latest rows, not the render it was queued in.
+  const latest = useRef({ groups, day });
+  useEffect(() => {
+    latest.current = { groups, day };
+  });
+  /** Writes to the day's exercises go out one at a time, each planned from the rows as the last one left them. */
+  const writes = useRef<Promise<unknown>>(Promise.resolve());
 
   // A new line takes the focus once the tree that holds it has arrived.
   useEffect(() => {
     if (!focusAfter) return;
-    const row = lines.findIndex((l) => l.id === focusAfter.lineId);
-    if (row < 0) return;
+    const head = rows.findIndex((r) => r.kind === "head" && r.group.some((l) => l.id === focusAfter.lineId));
+    if (head < 0) return;
+    const row = (SET_COLUMNS as readonly string[]).includes(focusAfter.col) ? head + 1 : head;
     grid.current?.querySelector<HTMLElement>(`[data-cell="${cellAt(row, focusAfter.col)}"]`)?.focus();
     void (async () => {
       await Promise.resolve();
       setFocusAfter(null);
     })();
-  }, [focusAfter, lines]);
+  }, [focusAfter, rows]);
 
   const section = useRef<HTMLElement>(null);
   const focusCell = (row: number, col: number | OptionalColumn) =>
@@ -1396,7 +1524,7 @@ function DayEditor({
     caret: { atStart: boolean; atEnd: boolean } = { atStart: true, atEnd: true },
   ): { row: number; col: number | OptionalColumn } | null => {
     const walk = (step: 1 | -1) => {
-      for (let r = row + step; r >= 0 && r < lines.length; r += step) {
+      for (let r = row + step; r >= 0 && r < rows.length; r += step) {
         if (grid.current?.querySelector(`[data-cell="${cellAt(r, option)}"]`)) return { row: r, col: option };
       }
       return null;
@@ -1419,16 +1547,18 @@ function DayEditor({
   const onKey = (event: React.KeyboardEvent<HTMLElement>, row: number, col: number | OptionalColumn) => {
     const target = event.currentTarget as HTMLInputElement;
     if (event.altKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
-      // Moving a line, the one bulk edit a day needs before Order 20's.
+      // Moving an exercise (all its set rows), the one bulk edit a day needs before Order 20's.
       event.preventDefault();
-      const to = event.key === "ArrowUp" ? row - 1 : row + 1;
-      if (to < 0 || to >= lines.length) return;
+      const from = rows[row]?.gi ?? -1;
+      const to = event.key === "ArrowUp" ? from - 1 : from + 1;
+      if (from < 0 || to < 0 || to >= groups.length) return;
       // A line still on its way has no id to put in an order.
-      if (pendingOf(lines[row].id) || pendingOf(lines[to].id)) return;
-      const ids = lines.map((l) => l.id);
-      [ids[row], ids[to]] = [ids[to], ids[row]];
+      if (groups[from].some((l) => pendingOf(l.id)) || groups[to].some((l) => pendingOf(l.id))) return;
+      const order = [...groups];
+      [order[from], order[to]] = [order[to], order[from]];
+      const ids = order.flat().filter((l) => !pendingOf(l.id)).map((l) => l.id);
       void run({ op: "reorder", level: "prescriptions", parentId: day.id, orderedIds: ids }).then(() =>
-        setFocusAfter({ lineId: lines[row].id, col: typeof col === "number" ? GRID_COLUMNS[col] : col }),
+        setFocusAfter({ lineId: groups[from][0].id, col: typeof col === "number" ? GRID_COLUMNS[col] : col }),
       );
       return;
     }
@@ -1443,7 +1573,9 @@ function DayEditor({
         : undefined;
     const next =
       typeof col === "number"
-        ? moveCell({ row, col }, event.key, { rows: lines.length, cols: GRID_COLUMNS.length }, caret)
+        ? moveCell({ row, col }, event.key, { rows: rows.length, cols: GRID_COLUMNS.length }, caret, (r, c) =>
+            (rows[r]?.kind === "head" ? HEAD_CELLS : SET_CELLS).has(c),
+          )
         : moveInOption(row, col, event.key, caret);
     if (event.key === "Enter") {
       event.preventDefault();
@@ -1465,47 +1597,184 @@ function DayEditor({
     }
   };
 
-  /** `cell` is the grid cell, tinted saved or refused once the answer is in. */
-  const commit = async (line: Prescription, column: Exclude<Column, "exercise">, text: string, cell: Element | null) => {
-    const result = commitCell(line, column, text, exercises);
-    const key = `${line.id}:${column}`;
+  const clearError = (key: string) =>
+    setErrors((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+
+  /** A cell's answer: the reason it was refused beside it, and the cell tinted saved or refused. */
+  const settle = (key: string, failed: string | null, cell: Element | null) => {
+    if (failed) {
+      setErrors((prev) => ({ ...prev, [key]: failed }));
+      setRefusals((prev) => ({ ...prev, [key]: (prev[key] ?? 0) + 1 }));
+    }
+    flash(cell, failed ? "failed" : "saved");
+  };
+
+  /**
+   * Changes one exercise's rows. `build` is given the exercise's rows as the
+   * last write left them and returns what they should become; the plan that
+   * gets there is the fewest writes (`planGroup`), sent after any write
+   * already on its way. Null from `build` means nothing to do.
+   */
+  const write = (
+    firstLineId: string,
+    build: (group: Prescription[]) => { sets: SetSpec[]; header: ReturnType<typeof headerOf> } | null,
+  ): Promise<string | null> => {
+    const job = async (): Promise<string | null> => {
+      const group = latest.current.groups.find((g) => g[0].id === firstLineId);
+      const next = group ? build(group) : null;
+      if (!group || !next) return null;
+      const plan = planGroup(group, next.sets, next.header);
+      const failed = await writeGroup(
+        day.id,
+        latest.current.day.prescriptions.map((l) => l.id),
+        group,
+        plan,
+      );
+      // The tree this write produced has to be on screen before the next one is planned.
+      await tick();
+      return failed;
+    };
+    const result = writes.current.then(job);
+    writes.current = result.catch(() => null);
+    return result;
+  };
+
+  /** Warm-up, pause, backoff and video belong to the exercise: one write, to the line each one lives on. */
+  const commitHeader = async (
+    group: Prescription[],
+    column: "warmup" | "pause" | "backoff" | "video",
+    text: string,
+    cell: Element | null,
+  ) => {
+    const first = group[0];
+    const key = `${first.id}:${column}`;
+    const result = commitCell(headerLine(group), column, text, exercises);
+    if ("unchanged" in result) return;
+    if ("error" in result || result.op.op !== "updatePrescription") {
+      setErrors((prev) => ({ ...prev, [key]: "error" in result ? result.error : "That did not save." }));
+      flash(cell, "failed");
+      return;
+    }
+    clearError(key);
+    const { warmupSets, pauseSeconds, backoff, videoRequired } = result.op;
+    const failed = await write(first.id, (current) => ({
+      sets: setRowsOf(current).map((r) => r.spec),
+      header: {
+        ...headerOf(current),
+        ...(warmupSets !== undefined ? { warmupSets } : {}),
+        ...(pauseSeconds !== undefined ? { pauseSeconds } : {}),
+        ...(backoff !== undefined ? { backoff } : {}),
+        ...(videoRequired !== undefined ? { videoRequired } : {}),
+      },
+    }));
+    settle(key, failed, cell);
+  };
+
+  /**
+   * The Sets cell: how many rows. A new row copies the last; fewer drops from
+   * the end. `5x3 @8` still fills reps and load on every row at once.
+   */
+  const commitSets = async (group: Prescription[], text: string, cell: Element | null) => {
+    const first = group[0];
+    const key = `${first.id}:sets`;
+    if (text.trim() === String(totalSets(group))) return;
+    const shorthand = parseShorthand(text);
+    const parsed = shorthand ?? parseSetsCell(text);
+    if (!parsed.ok) {
+      setErrors((prev) => ({ ...prev, [key]: parsed.reason }));
+      flash(cell, "failed");
+      return;
+    }
+    const typed = shorthand?.ok ? shorthand.value : null;
+    const count = typed ? typed.setCount : (parsed.value as number);
+    if (typed?.load !== undefined && typed.load.length > 120) {
+      setErrors((prev) => ({ ...prev, [key]: "Load is 120 characters at most" }));
+      flash(cell, "failed");
+      return;
+    }
+    clearError(key);
+    const failed = await write(first.id, (current) => {
+      let sets = setRowsOf(current).map((r) => r.spec);
+      if (typed) {
+        const named = typed.load !== undefined ? splitReference(typed.load, exercises) : null;
+        sets = sets.map((spec) => ({
+          ...spec,
+          reps: typed.reps,
+          repMax: typed.repMax,
+          ...(named ? { load: named.load.trim() || null } : {}),
+          ...(named && named.reference !== undefined ? { referenceExerciseId: named.reference } : {}),
+        }));
+      }
+      return { sets: resizeSets(sets, count), header: headerOf(current) };
+    });
+    settle(key, failed, cell);
+  };
+
+  /** One set row's cell: that set alone changes, and the rows around it keep what they had. */
+  const commitSet = async (
+    row: Extract<GridRow, { kind: "set" }>,
+    column: SetColumn,
+    text: string,
+    cell: Element | null,
+  ) => {
+    const first = row.group[0];
+    const key = `${first.id}:set${row.set.index}:${column}`;
+    // A whole line typed into one set (`3x5 @8`) has nowhere to go: say so.
+    if ((column === "reps" || column === "load") && parseShorthand(text)) {
+      setErrors((prev) => ({ ...prev, [key]: "One set here: type reps or a load. Use Sets for 3x5" }));
+      flash(cell, "failed");
+      return;
+    }
+    const virtual: Prescription = { ...row.set.line, setCount: 1, ...row.set.spec };
+    const result = commitCell(virtual, column, text, exercises);
     if ("unchanged" in result) return;
     if ("error" in result) {
       setErrors((prev) => ({ ...prev, [key]: result.error }));
       flash(cell, "failed");
       return;
     }
-    setErrors((prev) => {
-      const next = { ...prev };
-      delete next[key];
-      return next;
+    clearError(key);
+    const failed = await write(first.id, (current) => {
+      const sets = setRowsOf(current).map((r) => r.spec);
+      if (row.set.index >= sets.length) return null;
+      sets[row.set.index] = applySetOp(sets[row.set.index], result.op);
+      return { sets, header: headerOf(current) };
     });
-    const failed = await editLine(line, result.op);
-    if (failed) setErrors((prev) => ({ ...prev, [key]: failed }));
-    flash(cell, failed ? "failed" : "saved");
+    settle(key, failed, cell);
   };
 
   const exerciseCell = (lineId: string) => grid.current?.querySelector(`tr[data-line="${lineId}"] > td`) ?? null;
-  const swapExercise = async (line: Prescription, exerciseId: string) => {
-    if (exerciseId === line.exerciseId) return;
-    const failed = await editLine(line, { op: "updatePrescription", prescriptionId: line.id, exerciseId });
-    flash(exerciseCell(line.id), failed ? "failed" : "saved");
+  const swapExercise = async (group: Prescription[], exerciseId: string) => {
+    if (exerciseId === group[0].exerciseId) return;
+    let failed: string | null = null;
+    for (const line of group) {
+      failed = await editLine(line, { op: "updatePrescription", prescriptionId: line.id, exerciseId });
+      if (failed) break;
+    }
+    flash(exerciseCell(group[0].id), failed ? "failed" : "saved");
   };
 
-  const removeLine = async (line: Prescription) => {
-    if (pendingOf(line.id)) {
+  const removeGroup = async (group: Prescription[]) => {
+    const first = group[0];
+    if (pendingOf(first.id)) {
       // No id yet: fade it now, remove it the moment it has one.
-      cancelled.current.add(line.id);
-      setPending((prev) => prev.map((p) => (p.key === line.id ? { ...p, status: "cancelled" } : p)));
+      cancelled.current.add(first.id);
+      setPending((prev) => prev.map((p) => (p.key === first.id ? { ...p, status: "cancelled" } : p)));
       return;
     }
-    setLeavingLines((prev) => new Set(prev).add(line.id));
-    const done = await run({ op: "removePrescription", prescriptionId: line.id });
-    if (done !== null) return;
+    const ids = group.map((l) => l.id);
+    setLeavingLines((prev) => new Set([...prev, ...ids]));
+    const failed = await writeGroup(day.id, [], group, { updates: [], removes: ids, adds: [], kept: [] }, true);
+    if (!failed) return;
     // Refused: back it comes, where it was.
     const without = (prev: ReadonlySet<string>) => {
       const next = new Set(prev);
-      next.delete(line.id);
+      for (const id of ids) next.delete(id);
       return next;
     };
     setLeavingLines(without);
@@ -1513,9 +1782,9 @@ function DayEditor({
   };
 
   /** The + menu's "Add pause": the field appears, empty, with the keyboard in it. */
-  const addOption = (line: Prescription, option: OptionalColumn) => {
-    setAdded((prev) => new Set(prev).add(`${line.id}:${option}`));
-    setFocusAfter({ lineId: line.id, col: option });
+  const addOption = (group: Prescription[], option: OptionalColumn) => {
+    setAdded((prev) => new Set(prev).add(`${group[0].id}:${option}`));
+    setFocusAfter({ lineId: group[0].id, col: option });
   };
 
   /**
@@ -1523,36 +1792,34 @@ function DayEditor({
    * field with it. The field stays up until that save lands, so a refusal
    * leaves the value where it was, in view, with the reason beside it.
    */
-  const removeOption = async (line: Prescription, option: OptionalColumn) => {
-    const key = `${line.id}:${option}`;
+  const removeOption = async (group: Prescription[], option: OptionalColumn) => {
+    const key = `${group[0].id}:${option}`;
     setAdded((prev) => {
       const next = new Set(prev);
       next.delete(key);
       return next;
     });
-    setErrors((prev) => {
-      const next = { ...prev };
-      delete next[key];
-      return next;
-    });
-    await commit(line, option, "", exerciseCell(line.id));
+    clearError(key);
+    await commitHeader(group, option, "", exerciseCell(group[0].id));
   };
 
   /** One option's field, under the exercise: its name, the cell, then what a rule means or why it was refused. */
-  const optionField = (line: Prescription, row: number, option: OptionalColumn, waiting: boolean) => {
-    const key = `${line.id}:${option}`;
+  const optionField = (group: Prescription[], row: number, option: OptionalColumn, waiting: boolean) => {
+    const line = headerLine(group);
+    const gi = rows[row]?.gi ?? 0;
+    const key = `${group[0].id}:${option}`;
     return (
       <div key={option} className="mt-1">
         <label className="flex items-center gap-2">
           <span className="w-16 flex-none font-mono text-label uppercase text-muted-2">{COLUMN_LABEL[option]}</span>
           <CellInput
             data-cell={cellAt(row, option)}
-            aria-label={`${COLUMN_LABEL[option]}, line ${row + 1}`}
+            aria-label={`${COLUMN_LABEL[option]}, line ${gi + 1}`}
             aria-invalid={errors[key] ? true : undefined}
             disabled={!editable || waiting}
             value={cellText(line, option)}
             onKeyDown={(e) => onKey(e, row, option)}
-            onBlur={(e) => void commit(line, option, e.target.value, e.currentTarget.closest("td"))}
+            onBlur={(e) => void commitHeader(group, option, e.target.value, e.currentTarget.closest("td"))}
             className={cn(
               "h-10 min-w-0 flex-1 rounded-control border bg-surface-2 px-2 text-action text-foreground tabular-nums transition-control focus:outline-none md:h-9 md:text-ui",
               errors[key] ? "border-danger-line" : "border-border focus:border-accent-line",
@@ -1791,39 +2058,146 @@ function DayEditor({
           </tr>
         </thead>
         <tbody ref={grid} className="block md:table-row-group">
-          {lines.map((line, row) => {
-            const name = names.get(line.exerciseId) ?? "Exercise";
-            const loadKind = describeLoad(
-              line.load,
-              line.referenceExerciseId ? (names.get(line.referenceExerciseId) ?? "another lift") : null,
-            );
-            const preview = previewFor(line, day);
-            const waiting = pendingOf(line.id);
-            const out = leavingLines.has(line.id) || (waiting !== null && waiting.status !== "saving");
-            const rowKey = aliases.get(line.id) ?? line.id;
+          {rows.map((r, row) => {
+            const { group, gi } = r;
+            const first = group[0];
+            const name = names.get(first.exerciseId) ?? "Exercise";
+            const waiting = pendingOf(first.id);
+            const out = group.some((l) => leavingLines.has(l.id)) || (waiting !== null && waiting.status !== "saving");
+            const fade = (e: React.AnimationEvent<HTMLElement>) => {
+              if (!out || e.target !== e.currentTarget || r.kind !== "head") return;
+              if (waiting?.status === "refused") setPending((prev) => prev.filter((p) => p.key !== first.id));
+              else if (!waiting) setGone((prev) => new Set([...prev, ...group.map((l) => l.id)]));
+            };
+
+            if (r.kind === "set") {
+              const { set } = r;
+              const n = set.index + 1;
+              const line = set.line;
+              const loadKind = describeLoad(
+                set.spec.load,
+                set.spec.referenceExerciseId ? (names.get(set.spec.referenceExerciseId) ?? "another lift") : null,
+              );
+              const preview = previewFor(line, day);
+              return (
+                <tr
+                  key={r.key}
+                  data-line={line.id}
+                  data-set={n}
+                  aria-label={`${title} line ${gi + 1}: ${name}, set ${n}`}
+                  aria-hidden={out || undefined}
+                  onAnimationEnd={fade}
+                  className={cn(
+                    "align-top",
+                    "max-md:grid max-md:grid-cols-12 max-md:gap-x-2 max-md:gap-y-2 max-md:py-1.5",
+                    out ? "pointer-events-none animate-row-out" : lineArrived(r.key) && "animate-fade-in",
+                  )}
+                >
+                  <td className="flash-host col-span-12 px-0 md:w-48 md:px-1 md:py-0.5">
+                    <span className="block px-2 font-mono text-label uppercase text-muted-2 md:pt-2.5">Set {n}</span>
+                  </td>
+                  <td aria-hidden="true" className="max-md:hidden" />
+                  <td aria-hidden="true" className="max-md:hidden" />
+                  {SET_COLUMNS.map((column) => {
+                    const col = columnIndex(column);
+                    const key = `${first.id}:set${set.index}:${column}`;
+                    const text =
+                      column === "reps"
+                        ? formatRepsCell(set.spec.reps, set.spec.repMax)
+                        : column === "rest"
+                          ? formatRestCell(set.spec.restSeconds)
+                          : column === "load"
+                            ? (set.spec.load ?? "")
+                            : (set.spec.notes ?? "");
+                    return (
+                      <td
+                        key={column}
+                        data-label={COLUMN_LABEL[column]}
+                        className={cn(
+                          "flash-host px-0 md:px-1 md:py-0.5",
+                          PHONE_CELL,
+                          PHONE_SPAN_SET[column],
+                          column === "reps" || column === "rest" ? "md:w-16" : "",
+                          column === "load" ? "md:w-64" : "",
+                        )}
+                      >
+                        <CellInput
+                          data-cell={`${row}-${col}`}
+                          aria-label={`${name} set ${n} ${SET_WORD[column]}`}
+                          aria-invalid={errors[key] ? true : undefined}
+                          disabled={!editable}
+                          value={text}
+                          // The reference is part of what the load cell shows, so
+                          // `70% of bench` over a stored `70%` puts the cell back.
+                          revision={`${refusals[key] ?? 0}${column === "load" ? (set.spec.referenceExerciseId ?? "") : ""}`}
+                          onKeyDown={(e) => onKey(e, row, col)}
+                          onBlur={(e) => {
+                            // No id yet: held, and sent the moment there is one.
+                            if (waiting) {
+                              const held = queued.current.get(line.id) ?? new Map();
+                              held.set(column, e.target.value);
+                              queued.current.set(line.id, held);
+                              return;
+                            }
+                            void commitSet(r, column, e.target.value, e.currentTarget.closest("td"));
+                          }}
+                          className={cn(
+                            "h-10 w-full rounded-control border bg-surface-2 px-2 text-action text-foreground tabular-nums transition-control focus:outline-none md:h-9 md:text-ui",
+                            errors[key] ? "border-danger-line" : "border-border focus:border-accent-line",
+                          )}
+                        />
+                        {column === "load" ? (
+                          // What the typing landed as. The bare-8 and 75%% cases
+                          // are caught here or not at all.
+                          <span className="block px-1 pt-0.5 text-caption text-muted" data-kind={loadKind.kind ?? "none"}>
+                            {loadKind.label}
+                          </span>
+                        ) : null}
+                        {column === "load" ? (
+                          // What the athlete will get: the kilos and the max
+                          // behind them, or why there are none -- said here,
+                          // where the coach can still set the max.
+                          <LoadPreviewLine preview={preview} athleteId={athleteId} editable={editable} onMaxAdded={onMaxAdded} />
+                        ) : null}
+                        {errors[key] ? (
+                          <span
+                            key={errors[key]}
+                            role="alert"
+                            className="block px-1 pt-0.5 text-caption text-danger-line motion-safe:animate-rise-in"
+                          >
+                            {errors[key]}
+                          </span>
+                        ) : null}
+                      </td>
+                    );
+                  })}
+                  <td aria-hidden="true" className="max-md:hidden" />
+                  <td aria-hidden="true" className="max-md:hidden" />
+                </tr>
+              );
+            }
+
+            const head = headerLine(group);
             return (
               <tr
                 // A claimed line keeps its placeholder's key, so it is the same row.
-                key={rowKey}
-                data-line={line.id}
-                aria-label={`${title} line ${row + 1}: ${name}`}
+                key={r.key}
+                data-line={first.id}
+                aria-label={`${title} line ${gi + 1}: ${name}`}
                 aria-busy={waiting?.status === "saving" || undefined}
                 aria-hidden={out || undefined}
-                onAnimationEnd={(e) => {
-                  if (!out || e.target !== e.currentTarget) return;
-                  if (waiting?.status === "refused") setPending((prev) => prev.filter((p) => p.key !== line.id));
-                  else if (!waiting) setGone((prev) => new Set(prev).add(line.id));
-                }}
+                onAnimationEnd={fade}
                 className={cn(
                   "align-top",
                   "max-md:grid max-md:grid-cols-12 max-md:gap-x-2 max-md:gap-y-2 max-md:border-t max-md:border-border max-md:py-3 max-md:first:border-t-0 max-md:first:pt-0",
+                  "md:border-t md:border-border md:first:border-t-0",
                   // Rows fade rather than slide: a table row is the one
                   // box a transform does not reliably move.
-                  out ? "pointer-events-none animate-row-out" : lineArrived(rowKey) && "animate-fade-in",
+                  out ? "pointer-events-none animate-row-out" : lineArrived(r.key) && "animate-fade-in",
                 )}
               >
                 <td className="flash-host col-span-8 px-0 md:w-48 md:px-1 md:py-0.5">
-                  {swapping === line.id ? (
+                  {swapping === first.id ? (
                     // Escape with the list already shut, or leaving the field,
                     // backs out of the swap with the line as it was; picking
                     // one puts the keyboard back on the exercise cell.
@@ -1833,7 +2207,7 @@ function DayEditor({
                         if (e.key !== "Escape" || e.currentTarget.querySelector('[aria-expanded="true"]')) return;
                         e.preventDefault();
                         setSwapping(null);
-                        setFocusAfter({ lineId: line.id, col: "exercise" });
+                        setFocusAfter({ lineId: first.id, col: "exercise" });
                       }}
                       onBlur={(e) => {
                         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setSwapping(null);
@@ -1842,19 +2216,19 @@ function DayEditor({
                     <ExerciseTypeahead
                       exercises={exercises}
                       limit={exercises.length || undefined}
-                      label={`Exercise for line ${row + 1}`}
+                      label={`Exercise for line ${gi + 1}`}
                       placeholder={name}
                       autoFocus
                       onSelect={async (exercise) => {
                         setSwapping(null);
-                        setFocusAfter({ lineId: line.id, col: "exercise" });
-                        await swapExercise(line, exercise.id);
+                        setFocusAfter({ lineId: first.id, col: "exercise" });
+                        await swapExercise(group, exercise.id);
                       }}
                       onCreate={async (typed) => {
                         setSwapping(null);
-                        setFocusAfter({ lineId: line.id, col: "exercise" });
+                        setFocusAfter({ lineId: first.id, col: "exercise" });
                         const created = await createExercise(typed);
-                        if (created) await swapExercise(line, created.id);
+                        if (created) await swapExercise(group, created.id);
                       }}
                     />
                     </div>
@@ -1864,11 +2238,11 @@ function DayEditor({
                       data-cell={`${row}-0`}
                       // Swapping the exercise of a line with no id would have nothing to write to.
                       disabled={!editable || waiting !== null}
-                      onClick={() => setSwapping(line.id)}
+                      onClick={() => setSwapping(first.id)}
                       onKeyDown={(e) => {
                         if (e.key === "Enter" || e.key === "F2") {
                           e.preventDefault();
-                          setSwapping(line.id);
+                          setSwapping(first.id);
                           return;
                         }
                         onKey(e, row, 0);
@@ -1880,13 +2254,16 @@ function DayEditor({
                     </button>
                   )}
                   {OPTIONAL_COLUMNS.map((option) =>
-                    optionShown(line, option, added.has(`${line.id}:${option}`)) ? optionField(line, row, option, waiting !== null) : null,
+                    optionShown(head, option, added.has(`${first.id}:${option}`))
+                      ? optionField(group, row, option, waiting !== null)
+                      : null,
                   )}
                 </td>
                 {GRID_COLUMNS.slice(1).map((column, offset) => {
                   const col = offset + 1;
-                  const key = `${line.id}:${column}`;
-                  const text = cellText(line, column as Exclude<GridColumn, "exercise">);
+                  if (!HEAD_CELLS.has(col)) return <td key={column} aria-hidden="true" className="max-md:hidden" />;
+                  const key = `${first.id}:${column}`;
+                  const text = cellText(head, column as Exclude<GridColumn, "exercise">);
                   return (
                     <td
                       key={column}
@@ -1895,9 +2272,7 @@ function DayEditor({
                         "flash-host px-0 md:px-1 md:py-0.5",
                         PHONE_CELL,
                         PHONE_SPAN[column as Exclude<GridColumn, "exercise">],
-                        column === "warmup" || column === "sets" || column === "reps" || column === "rest" ? "md:w-16" : "",
-                        // Wide enough for "→ 142.5 kg · Squat training max 190, set 12 Sep" on two lines.
-                        column === "load" ? "md:w-64" : "",
+                        column === "warmup" || column === "sets" ? "md:w-16" : "",
                         column === "video" ? "md:w-16" : "",
                       )}
                     >
@@ -1907,54 +2282,41 @@ function DayEditor({
                         <input
                           type="checkbox"
                           data-cell={`${row}-${col}`}
-                          aria-label={`Video required, line ${row + 1}`}
+                          aria-label={`Video required, line ${gi + 1}`}
                           disabled={!editable || waiting !== null}
-                          checked={line.videoRequired}
-                          onChange={(e) => void commit(line, "video", e.target.checked ? "Yes" : "No", e.currentTarget.closest("td"))}
+                          checked={head.videoRequired}
+                          onChange={(e) => void commitHeader(group, "video", e.target.checked ? "Yes" : "No", e.currentTarget.closest("td"))}
                           onKeyDown={(e) => onKey(e, row, col)}
                           className="mt-2 size-6 accent-accent-fill focus:outline-2 focus:outline-accent-line md:mx-3 md:mt-2.5 md:size-4"
                         />
                       ) : (
-                      <CellInput
-                        data-cell={`${row}-${col}`}
-                        aria-label={`${COLUMN_LABEL[column]}, line ${row + 1}`}
-                        aria-invalid={errors[key] ? true : undefined}
-                        disabled={!editable}
-                        value={text}
-                        // The reference is part of what the load cell shows, so
-                        // `70% of bench` over a stored `70%` puts the cell back.
-                        revision={column === "load" ? (line.referenceExerciseId ?? "") : undefined}
-                        onKeyDown={(e) => onKey(e, row, col)}
-                        onBlur={(e) => {
-                          const field = column as Exclude<Column, "exercise">;
-                          // No id yet: held, and sent the moment there is one.
-                          if (waiting) {
-                            const held = queued.current.get(line.id) ?? new Map();
-                            held.set(field, e.target.value);
-                            queued.current.set(line.id, held);
-                            return;
-                          }
-                          void commit(line, field, e.target.value, e.currentTarget.closest("td"));
-                        }}
-                        className={cn(
-                          "h-10 w-full rounded-control border bg-surface-2 px-2 text-action text-foreground tabular-nums transition-control focus:outline-none md:h-9 md:text-ui",
-                          errors[key] ? "border-danger-line" : "border-border focus:border-accent-line",
-                        )}
-                      />
+                        <CellInput
+                          data-cell={`${row}-${col}`}
+                          aria-label={`${COLUMN_LABEL[column]}, line ${gi + 1}`}
+                          aria-invalid={errors[key] ? true : undefined}
+                          disabled={!editable}
+                          value={text}
+                          revision={String(refusals[key] ?? 0)}
+                          onKeyDown={(e) => onKey(e, row, col)}
+                          onBlur={(e) => {
+                            const field = column as Exclude<Column, "exercise">;
+                            // No id yet: held, and sent the moment there is one.
+                            if (waiting) {
+                              const held = queued.current.get(first.id) ?? new Map();
+                              held.set(field, e.target.value);
+                              queued.current.set(first.id, held);
+                              return;
+                            }
+                            const cell = e.currentTarget.closest("td");
+                            if (column === "sets") void commitSets(group, e.target.value, cell);
+                            else void commitHeader(group, "warmup", e.target.value, cell);
+                          }}
+                          className={cn(
+                            "h-10 w-full rounded-control border bg-surface-2 px-2 text-action text-foreground tabular-nums transition-control focus:outline-none md:h-9 md:text-ui",
+                            errors[key] ? "border-danger-line" : "border-border focus:border-accent-line",
+                          )}
+                        />
                       )}
-                      {column === "load" ? (
-                        // What the typing landed as. The bare-8 and 75%% cases
-                        // are caught here or not at all.
-                        <span className="block px-1 pt-0.5 text-caption text-muted" data-kind={loadKind.kind ?? "none"}>
-                          {loadKind.label}
-                        </span>
-                      ) : null}
-                      {column === "load" ? (
-                        // What the athlete will get: the kilos and the max
-                        // behind them, or why there are none -- said here,
-                        // where the coach can still set the max.
-                        <LoadPreviewLine preview={preview} athleteId={athleteId} editable={editable} onMaxAdded={onMaxAdded} />
-                      ) : null}
                       {errors[key] ? (
                         <span
                           key={errors[key]}
@@ -1972,23 +2334,23 @@ function DayEditor({
                   {editable ? (
                     <div className="flex items-start justify-end">
                       <Menu
-                        label={`Options for line ${row + 1}`}
+                        label={`Options for line ${gi + 1}`}
                         glyph="+"
                         float
                         disabled={out || waiting !== null}
                         className="[&>button]:size-9 max-md:[&>button]:size-10"
                         items={OPTIONAL_COLUMNS.map((option) => {
                           const word = COLUMN_LABEL[option].toLowerCase();
-                          return optionShown(line, option, added.has(`${line.id}:${option}`))
-                            ? { label: `Remove ${word}`, onSelect: () => void removeOption(line, option) }
-                            : { label: `Add ${word}`, onSelect: () => addOption(line, option) };
+                          return optionShown(head, option, added.has(`${first.id}:${option}`))
+                            ? { label: `Remove ${word}`, onSelect: () => void removeOption(group, option) }
+                            : { label: `Add ${word}`, onSelect: () => addOption(group, option) };
                         })}
                       />
                       <button
                         type="button"
-                        aria-label={`Remove line ${row + 1}`}
+                        aria-label={`Remove line ${gi + 1}`}
                         disabled={out}
-                        onClick={() => void removeLine(line)}
+                        onClick={() => void removeGroup(group)}
                         className="h-10 min-w-10 rounded-control px-2 text-muted transition-control press hover:bg-surface-2 hover:text-foreground focus-visible:bg-surface-2 focus-visible:text-foreground md:h-9 md:min-w-0"
                       >
                         ×

@@ -115,7 +115,11 @@ it("opens on the traced week, in its own block, with the traced line focused", a
   // label arrives on a separate fetch, so wait for that too.
   await waitFor(() => expect(scrolled).toHaveBeenCalledTimes(1));
   expect(heavy.contains(document.activeElement)).toBe(true);
-  await waitFor(() => expect(document.activeElement?.closest("tr")).toHaveAccessibleName("Heavy squat line 2: Squat"));
+  // The day's two squat lines read as one exercise now (a header and a row per
+  // set), so the traced line is the fourth set row of line 1.
+  await waitFor(() =>
+    expect(document.activeElement?.closest("tr")).toHaveAccessibleName("Heavy squat line 1: Squat, set 4"),
+  );
 });
 
 it("opens where it always did without a landing, or with one that is not in this program", async () => {

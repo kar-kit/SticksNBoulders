@@ -666,18 +666,38 @@ export function moveCell(
   key: string,
   size: { rows: number; cols: number },
   caret: { atStart: boolean; atEnd: boolean } = { atStart: true, atEnd: true },
+  /**
+   * Which cells exist, when rows differ: an exercise's header row holds the
+   * exercise, warm-up, sets and video, and each set row under it holds reps,
+   * load, rest and note. Up and down land on the nearest cell of the row
+   * they reach; left and right step to the next cell that exists. Omitted,
+   * every row has every column, as before.
+   */
+  exists?: (row: number, col: number) => boolean,
 ): CellAt | null {
+  const has = (row: number, col: number) => !exists || exists(row, col);
   const clampRow = (row: number) => Math.max(0, Math.min(size.rows - 1, row));
+  const nearest = (row: number, col: number): CellAt | null => {
+    for (let gap = 0; gap < size.cols; gap++) {
+      if (col - gap >= 0 && has(row, col - gap)) return { row, col: col - gap };
+      if (col + gap < size.cols && has(row, col + gap)) return { row, col: col + gap };
+    }
+    return null;
+  };
+  const sideways = (step: 1 | -1): CellAt | null => {
+    for (let col = at.col + step; col >= 0 && col < size.cols; col += step) if (has(at.row, col)) return { row: at.row, col };
+    return null;
+  };
   switch (key) {
     case "ArrowUp":
-      return at.row > 0 ? { row: at.row - 1, col: at.col } : null;
+      return at.row > 0 ? nearest(at.row - 1, at.col) : null;
     case "ArrowDown":
     case "Enter":
-      return at.row < size.rows - 1 ? { row: clampRow(at.row + 1), col: at.col } : null;
+      return at.row < size.rows - 1 ? nearest(clampRow(at.row + 1), at.col) : null;
     case "ArrowLeft":
-      return caret.atStart && at.col > 0 ? { row: at.row, col: at.col - 1 } : null;
+      return caret.atStart ? sideways(-1) : null;
     case "ArrowRight":
-      return caret.atEnd && at.col < size.cols - 1 ? { row: at.row, col: at.col + 1 } : null;
+      return caret.atEnd ? sideways(1) : null;
     default:
       return null;
   }

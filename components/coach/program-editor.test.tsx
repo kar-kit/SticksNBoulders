@@ -175,18 +175,20 @@ describe("the Program Editor grid", () => {
     ]);
     expect(await within(day).findByRole("row", { name: "Squat day line 1: Squat" })).toBeInTheDocument();
     expect(within(day).getByText("RPE 8 · athlete picks the weight")).toBeInTheDocument();
-    expect(within(day).getByText("Percent · 75% of training max")).toBeInTheDocument();
+    // Each set has its own row, and its own read of what the load landed as.
+    expect(within(day).getAllByText("Percent · 75% of training max")).toHaveLength(3);
+    expect(within(day).getAllByRole("row", { name: /^Squat day line 1: Squat, set \d$/ })).toHaveLength(4);
   });
 
   it("saves a cell when it is left, sending only that field, and re-labels the load", async () => {
     const user = userEvent.setup();
     await ready();
-    const load = screen.getByRole("textbox", { name: "Load, line 2" });
+    const load = screen.getByRole("textbox", { name: "Squat set 1 load" });
     await user.clear(load);
     await user.type(load, "75% @8");
     await user.tab();
     await waitFor(() =>
-      expect(store.send).toHaveBeenCalledWith({ op: "updatePrescription", prescriptionId: "l2", load: "75% @8" }),
+      expect(store.send).toHaveBeenCalledWith({ op: "updatePrescription", prescriptionId: "l1", load: "75% @8" }),
     );
     expect(screen.getByText("Capped · 75% of training max, stop at RPE 8")).toBeInTheDocument();
   });
@@ -217,52 +219,53 @@ describe("the Program Editor grid", () => {
     await waitFor(() =>
       expect(store.send).toHaveBeenCalledWith({ op: "updatePrescription", prescriptionId: "l1", warmupSets: 2 }),
     );
-    // Tab walks sets -> reps -> load: with no pause on the line, nothing sits between.
+    // Tab walks warm-up -> sets -> video along the exercise's own row, and the arrows go on down into its set rows.
     await user.tab();
-    await user.tab();
-    expect(screen.getByRole("textbox", { name: "Load, line 1" })).toHaveFocus();
+    expect(screen.getByRole("checkbox", { name: "Video required, line 1" })).toHaveFocus();
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByRole("textbox", { name: "Squat set 1 note" })).toHaveFocus();
   });
 
-  it("flags a line video-required from the keyboard, sending only that field", async () => {
+  it("flags an exercise video-required from the keyboard, writing that one field to each of its lines", async () => {
     const user = userEvent.setup();
     await ready();
-    const toggle = screen.getByRole("checkbox", { name: "Video required, line 2" });
+    const toggle = screen.getByRole("checkbox", { name: "Video required, line 1" });
     expect(toggle).not.toBeChecked();
-    // Video is the last cell, straight after Note.
-    await user.click(screen.getByRole("textbox", { name: "Note, line 2" }));
+    // Video is the last cell of the exercise's row, straight after Sets.
+    await user.click(screen.getByRole("textbox", { name: "Sets, line 1" }));
     await user.keyboard("{ArrowRight}");
     expect(toggle).toHaveFocus();
     await user.keyboard(" ");
-    await waitFor(() =>
-      expect(store.send).toHaveBeenCalledWith({ op: "updatePrescription", prescriptionId: "l2", videoRequired: true }),
-    );
-    await waitFor(() => expect(screen.getByRole("checkbox", { name: "Video required, line 2" })).toBeChecked());
-    await user.keyboard("{ArrowUp}");
-    expect(screen.getByRole("checkbox", { name: "Video required, line 1" })).toHaveFocus();
+    // A flagged line asks for a clip on each of its sets, so every line of the exercise carries the flag.
+    await waitFor(() => {
+      expect(store.send).toHaveBeenCalledWith({ op: "updatePrescription", prescriptionId: "l1", videoRequired: true });
+      expect(store.send).toHaveBeenCalledWith({ op: "updatePrescription", prescriptionId: "l2", videoRequired: true });
+    });
+    await waitFor(() => expect(screen.getByRole("checkbox", { name: "Video required, line 1" })).toBeChecked());
   });
 
   it("puts a cell back when the server refuses it", async () => {
     store.send.mockRejectedValueOnce(new Error("not-allowed"));
     const user = userEvent.setup();
     await ready();
-    const reps = screen.getByRole("textbox", { name: "Reps, line 1" });
+    const reps = screen.getByRole("textbox", { name: "Squat set 1 reps" });
     await user.clear(reps);
     await user.type(reps, "3");
     await user.tab();
     expect(await screen.findByRole("alert")).toHaveTextContent("not-allowed");
-    expect(screen.getByRole("textbox", { name: "Reps, line 1" })).toHaveValue("5");
+    expect(screen.getByRole("textbox", { name: "Squat set 1 reps" })).toHaveValue("5");
   });
 
   it("moves down a column with the arrow keys and Enter, like a spreadsheet", async () => {
     const user = userEvent.setup();
     await ready();
-    await user.click(screen.getByRole("textbox", { name: "Load, line 1" }));
+    await user.click(screen.getByRole("textbox", { name: "Squat set 1 load" }));
     await user.keyboard("{ArrowDown}");
-    expect(screen.getByRole("textbox", { name: "Load, line 2" })).toHaveFocus();
+    expect(screen.getByRole("textbox", { name: "Squat set 2 load" })).toHaveFocus();
     await user.keyboard("{ArrowUp}");
-    expect(screen.getByRole("textbox", { name: "Load, line 1" })).toHaveFocus();
+    expect(screen.getByRole("textbox", { name: "Squat set 1 load" })).toHaveFocus();
     await user.keyboard("{Enter}");
-    expect(screen.getByRole("textbox", { name: "Load, line 2" })).toHaveFocus();
+    expect(screen.getByRole("textbox", { name: "Squat set 2 load" })).toHaveFocus();
   });
 
   it("adds a line by typing the exercise, never by hunting a list", async () => {
@@ -303,12 +306,14 @@ describe("the Program Editor grid", () => {
   it("does not touch an existing line's flag when its exercise is swapped for one with a default", async () => {
     const user = userEvent.setup();
     await ready();
-    await user.click(screen.getAllByRole("button", { name: "Squat" })[1]);
-    await user.type(screen.getByRole("combobox", { name: "Exercise for line 2" }), "deadl");
+    await user.click(screen.getByRole("button", { name: "Squat" }));
+    await user.type(screen.getByRole("combobox", { name: "Exercise for line 1" }), "deadl");
     await user.click(await screen.findByRole("option", { name: "Deadlift" }));
-    await waitFor(() =>
-      expect(store.send).toHaveBeenCalledWith({ op: "updatePrescription", prescriptionId: "l2", exerciseId: "deadlift" }),
-    );
+    // The whole exercise swaps: each of its lines, and only the exercise.
+    await waitFor(() => {
+      expect(store.send).toHaveBeenCalledWith({ op: "updatePrescription", prescriptionId: "l1", exerciseId: "deadlift" });
+      expect(store.send).toHaveBeenCalledWith({ op: "updatePrescription", prescriptionId: "l2", exerciseId: "deadlift" });
+    });
   });
 
   it("creates a variation the library lacks in the athlete's library, then uses it", async () => {
@@ -376,18 +381,20 @@ describe("the Program Editor grid", () => {
     expect(screen.queryByRole("button", { name: "+ Block" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^\+ Week/ })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Wed" })).toBeDisabled();
-    expect(screen.getByRole("textbox", { name: "Load, line 1" })).toBeDisabled();
+    expect(screen.getByRole("textbox", { name: "Squat set 1 load" })).toBeDisabled();
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Remove line/ })).not.toBeInTheDocument();
   });
 
-  it("removes exactly the line whose × was pressed", async () => {
+  it("removes exactly the exercise whose × was pressed, every line of it", async () => {
+    store.tree = twoDays();
     const user = userEvent.setup();
-    await ready();
-    await user.click(screen.getByRole("button", { name: "Remove line 2" }));
+    const day = await ready();
+    await user.click(within(day).getByRole("button", { name: "Remove line 1" }));
     await waitFor(() => expect(store.send).toHaveBeenCalledWith({ op: "removePrescription", prescriptionId: "l2" }));
-    expect(store.send).toHaveBeenCalledTimes(1);
-    expect(store.send).not.toHaveBeenCalledWith(expect.objectContaining({ prescriptionId: "l1" }));
+    expect(store.send).toHaveBeenCalledWith({ op: "removePrescription", prescriptionId: "l1" });
+    expect(store.send).toHaveBeenCalledTimes(2);
+    expect(store.send).not.toHaveBeenCalledWith(expect.objectContaining({ prescriptionId: "l3" }));
   });
 
   it("says so when the program cannot be read, rather than showing an empty grid", async () => {
@@ -515,8 +522,9 @@ describe("pause and backoff are options on a line (F34)", () => {
     expect(screen.getByRole("textbox", { name: "Backoff, line 1" })).toHaveFocus();
     await user.keyboard("-10%x3");
     await user.tab();
+    // The rule runs after the exercise's own sets, so it is written to the last line of them.
     await waitFor(() =>
-      expect(store.send).toHaveBeenCalledWith({ op: "updatePrescription", prescriptionId: "l1", backoff: "3 x 90%" }),
+      expect(store.send).toHaveBeenCalledWith({ op: "updatePrescription", prescriptionId: "l2", backoff: "3 x 90%" }),
     );
     expect(await screen.findByText("3 sets at 90% of today's top set")).toBeInTheDocument();
   });
@@ -534,8 +542,9 @@ describe("pause and backoff are options on a line (F34)", () => {
   it("shows a backoff the line already holds, and what it does", async () => {
     withOptions({}, { backoff: "3 x 90%" });
     await ready();
-    expect(screen.queryByRole("textbox", { name: "Backoff, line 1" })).not.toBeInTheDocument();
-    expect(screen.getByRole("textbox", { name: "Backoff, line 2" })).toHaveValue("3 x 90%");
+    // The rule sits on the exercise's last line, so the one header shows it.
+    expect(screen.queryByRole("textbox", { name: "Backoff, line 2" })).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Backoff, line 1" })).toHaveValue("3 x 90%");
     expect(screen.getByText("3 sets at 90% of today's top set")).toBeInTheDocument();
   });
 
@@ -677,16 +686,21 @@ describe("a percentage of another lift (docs/reference-lift.md)", () => {
     const day = await ready();
     // Squat has a training max, so the own-exercise 75% resolves: no warning.
     expect(within(day).queryByText(/No Squat training max/)).not.toBeInTheDocument();
-    const load = screen.getByRole("textbox", { name: "Load, line 2" });
+    const load = screen.getByRole("textbox", { name: "Squat set 1 load" });
     await user.clear(load);
     await user.type(load, "75% of bench");
     await user.tab();
     await waitFor(() =>
-      expect(store.send).toHaveBeenCalledWith({ op: "updatePrescription", prescriptionId: "l2", referenceExerciseId: "bench" }),
+      expect(store.send).toHaveBeenCalledWith({
+        op: "updatePrescription",
+        prescriptionId: "l1",
+        load: "75%",
+        referenceExerciseId: "bench",
+      }),
     );
     expect(within(day).getByText("Percent · 75% of Bench Press (training max)")).toBeInTheDocument();
     // The stored load stays as the grammar knows it.
-    expect(screen.getByRole("textbox", { name: "Load, line 2" })).toHaveValue("75%");
+    expect(screen.getByRole("textbox", { name: "Squat set 1 load" })).toHaveValue("75%");
     expect(await within(day).findByText('No Bench Press training max for Joey · they see "75% of Bench Press"')).toBeInTheDocument();
   });
 
@@ -712,13 +726,16 @@ describe("a percentage of another lift (docs/reference-lift.md)", () => {
   it("warns on an own-exercise percentage with no max, as the resolver's comment always claimed", async () => {
     athleteMaxes.entries = [];
     const day = await ready();
-    expect(await within(day).findByText('No Squat training max for Joey · they see "75%"')).toBeInTheDocument();
+    // One warning under each of the three 75% sets.
+    await waitFor(() =>
+      expect(within(day).getAllByText('No Squat training max for Joey · they see "75%"')).toHaveLength(3),
+    );
   });
 
   it("says nothing about maxes it could not read: unknown is not missing", async () => {
     athleteMaxes.fail = true;
     const day = await ready();
-    await within(day).findByText("Percent · 75% of training max");
+    await within(day).findAllByText("Percent · 75% of training max");
     expect(within(day).queryByText(/training max for/)).not.toBeInTheDocument();
   });
 });
@@ -1123,7 +1140,7 @@ describe("dates from the start date", () => {
 describe("the kilos under every percentage", () => {
   it("shows what the percentage resolves to and the max behind it", async () => {
     const day = await ready();
-    expect(await within(day).findByText("→ 150 kg · Squat training max 200, set 1 Sep")).toBeInTheDocument();
+    expect(await within(day).findAllByText("→ 150 kg · Squat training max 200, set 1 Sep")).toHaveLength(3);
   });
 
   it("adds a missing max from beside the cell, then prices the line off it", async () => {
@@ -1134,18 +1151,18 @@ describe("the kilos under every percentage", () => {
     });
     const user = userEvent.setup();
     const day = await ready();
-    expect(await within(day).findByText('No Squat training max for Joey · they see "75%"')).toBeInTheDocument();
-    await user.click(within(day).getByRole("button", { name: "Add one" }));
+    expect(await within(day).findAllByText('No Squat training max for Joey · they see "75%"')).toHaveLength(3);
+    await user.click(within(day).getAllByRole("button", { name: "Add one" })[0]);
     await user.type(within(day).getByRole("textbox", { name: "Squat training max, kg" }), "180{Enter}");
     expect(athleteMaxes.set).toHaveBeenCalledWith({ athleteId: "joey", exerciseId: "squat", kind: "training", valueKg: 180 });
-    expect(await within(day).findByText("→ 135 kg · Squat training max 180, set 1 Sep")).toBeInTheDocument();
+    expect(await within(day).findAllByText("→ 135 kg · Squat training max 180, set 1 Sep")).toHaveLength(3);
     expect(store.send).not.toHaveBeenCalled();
   });
 
   it("says the maxes could not be read rather than showing nothing", async () => {
     athleteMaxes.fail = true;
     const day = await ready();
-    expect(await within(day).findByText("Could not read Joey's maxes · kilos unknown")).toBeInTheDocument();
+    expect((await within(day).findAllByText("Could not read Joey's maxes · kilos unknown")).length).toBeGreaterThan(0);
   });
 });
 
@@ -1168,16 +1185,18 @@ const twoDays = (): ProgramTree => {
 
 describe("keyboard-first entry", () => {
   it("fills sets, reps and load from 5x3 @8 typed into the sets cell, in one write", async () => {
+    store.tree = twoDays();
     const user = userEvent.setup();
     await ready();
-    const sets = screen.getByRole("textbox", { name: "Sets, line 2" });
+    const bench = await screen.findByRole("region", { name: "Bench day" });
+    const sets = within(bench).getByRole("textbox", { name: "Sets, line 1" });
     await user.clear(sets);
     await user.type(sets, "5x3 @8");
     await user.tab();
     await waitFor(() =>
       expect(store.send).toHaveBeenCalledWith({
         op: "updatePrescription",
-        prescriptionId: "l2",
+        prescriptionId: "l3",
         setCount: 5,
         reps: 3,
         repMax: null,
@@ -1185,31 +1204,53 @@ describe("keyboard-first entry", () => {
       }),
     );
     expect(store.send).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("textbox", { name: "Sets, line 2" })).toHaveValue("5");
-    expect(screen.getByRole("textbox", { name: "Load, line 2" })).toHaveValue("@8");
+    expect(within(bench).getByRole("textbox", { name: "Sets, line 1" })).toHaveValue("5");
+    expect(within(bench).getByRole("textbox", { name: "Bench Press set 5 load" })).toHaveValue("@8");
   });
 
-  it("keeps the keyboard in the cell Tab moved to, even when the save changes that cell", async () => {
+  it("types 5x3 @8 into the sets cell of an exercise with several lines: every set row takes it", async () => {
     const user = userEvent.setup();
     await ready();
-    const sets = screen.getByRole("textbox", { name: "Sets, line 2" });
+    const sets = screen.getByRole("textbox", { name: "Sets, line 1" });
+    await user.clear(sets);
+    await user.type(sets, "5x3 @8");
+    await user.tab();
+    // All five rows are the same set, so they are one line: the first keeps its id, the second goes.
+    await waitFor(() => expect(store.send).toHaveBeenCalledWith({ op: "removePrescription", prescriptionId: "l2" }));
+    expect(store.send).toHaveBeenCalledWith({
+      op: "updatePrescription",
+      prescriptionId: "l1",
+      setCount: 5,
+      reps: 3,
+      repMax: null,
+    });
+  });
+
+  it("keeps the keyboard in the cell Enter moved to, even when the save changes that cell", async () => {
+    store.tree = twoDays();
+    const user = userEvent.setup();
+    await ready();
+    const bench = await screen.findByRole("region", { name: "Bench day" });
+    const sets = within(bench).getByRole("textbox", { name: "Sets, line 1" });
     await user.clear(sets);
     await user.type(sets, "5x3");
-    await user.tab();
-    const reps = screen.getByRole("textbox", { name: "Reps, line 2" });
+    await user.keyboard("{Enter}");
+    const reps = within(bench).getByRole("textbox", { name: "Bench Press set 1 reps" });
     await waitFor(() => expect(reps).toHaveValue("3"));
     expect(reps).toHaveFocus();
     await user.keyboard("{Backspace}4");
     await user.tab();
+    // Set 1 now differs from the four after it: one line of one set, and a line of four.
     await waitFor(() =>
-      expect(store.send).toHaveBeenLastCalledWith({ op: "updatePrescription", prescriptionId: "l2", reps: 4, repMax: null }),
+      expect(store.send).toHaveBeenCalledWith({ op: "updatePrescription", prescriptionId: "l3", setCount: 1, reps: 4, repMax: null }),
     );
+    expect(store.send).toHaveBeenCalledWith(expect.objectContaining({ op: "addPrescription", setCount: 4, reps: 3 }));
   });
 
   it("goes from a day's last row to its Add exercise field on Enter, to type the next line", async () => {
     const user = userEvent.setup();
     const day = await ready();
-    await user.click(screen.getByRole("textbox", { name: "Load, line 2" }));
+    await user.click(screen.getByRole("textbox", { name: "Squat set 4 load" }));
     await user.keyboard("{Enter}");
     expect(within(day).getByRole("combobox", { name: "Add exercise to Squat day" })).toHaveFocus();
   });
@@ -1219,22 +1260,26 @@ describe("keyboard-first entry", () => {
     const user = userEvent.setup();
     await ready();
     const bench = await screen.findByRole("region", { name: "Bench day" });
-    await user.click(screen.getAllByRole("textbox", { name: "Reps, line 2" })[0]);
+    await user.click(screen.getByRole("textbox", { name: "Squat set 4 reps" }));
     await user.keyboard("{ArrowDown}");
-    expect(within(bench).getByRole("textbox", { name: "Reps, line 1" })).toHaveFocus();
+    expect(within(bench).getByRole("textbox", { name: "Bench Press set 1 reps" })).toHaveFocus();
+    // Up from the first set row reaches the exercise's own row (its Sets cell, the nearest),
+    // and from there on into the day above, in the same column.
     await user.keyboard("{ArrowUp}");
-    expect(within(screen.getByRole("region", { name: "Squat day" })).getByRole("textbox", { name: "Reps, line 2" })).toHaveFocus();
+    expect(within(bench).getByRole("textbox", { name: "Sets, line 1" })).toHaveFocus();
+    await user.keyboard("{ArrowUp}");
+    expect(within(screen.getByRole("region", { name: "Squat day" })).getByRole("textbox", { name: "Sets, line 1" })).toHaveFocus();
   });
 
   it("backs out of an exercise swap with Escape, onto the exercise cell, changing nothing", async () => {
     const user = userEvent.setup();
     await ready();
-    await user.click(screen.getAllByRole("button", { name: "Squat" })[1]);
-    const field = screen.getByRole("combobox", { name: "Exercise for line 2" });
+    await user.click(screen.getByRole("button", { name: "Squat" }));
+    const field = screen.getByRole("combobox", { name: "Exercise for line 1" });
     await user.type(field, "dead");
     await user.keyboard("{Escape}{Escape}");
-    expect(screen.queryByRole("combobox", { name: "Exercise for line 2" })).not.toBeInTheDocument();
-    await waitFor(() => expect(screen.getAllByRole("button", { name: "Squat" })[1]).toHaveFocus());
+    expect(screen.queryByRole("combobox", { name: "Exercise for line 1" })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Squat" })).toHaveFocus());
     expect(store.send).not.toHaveBeenCalled();
   });
 });
@@ -1437,50 +1482,50 @@ describe("motion", () => {
       el.dispatchEvent(new Event("webkitAnimationEnd", { bubbles: true }));
     });
 
-  it("takes a removed line off the grid when its fade ends, before the server has answered", async () => {
+  it("takes a removed exercise off the grid when its fade ends, before the server has answered", async () => {
     let answer: (value: { rowId: string }) => void = () => {};
     store.send.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
     const user = userEvent.setup();
     const day = await ready();
-    await user.click(within(day).getByRole("button", { name: "Remove line 2" }));
+    await user.click(within(day).getByRole("button", { name: "Remove line 1" }));
 
     // Fading: still in the document, already out of the accessibility tree.
-    const row = rowOf("l2")!;
+    const row = rowOf("l1")!;
     expect(row).toBeInTheDocument();
     expect(row).toHaveAttribute("aria-hidden", "true");
-    expect(within(day).queryByRole("row", { name: /line 2/ })).not.toBeInTheDocument();
+    expect(within(day).queryByRole("row", { name: /line 1/ })).not.toBeInTheDocument();
 
     ended(row);
+    expect(rowOf("l1")).toBeNull();
     expect(rowOf("l2")).toBeNull();
-    expect(rowOf("l1")).not.toBeNull();
 
     const without = tree();
-    without.blocks[0].weeks[0].days[0].prescriptions.pop();
+    without.blocks[0].weeks[0].days[0].prescriptions = [];
     store.tree = without;
-    answer({ rowId: "l2" });
-    await waitFor(() => expect(within(day).queryByRole("button", { name: "Remove line 2" })).not.toBeInTheDocument());
+    answer({ rowId: "l1" });
+    await waitFor(() => expect(within(day).queryByRole("button", { name: "Remove line 1" })).not.toBeInTheDocument());
   });
 
-  it("puts a removed line back where it was when the server refuses", async () => {
+  it("puts a removed exercise back where it was when the server refuses", async () => {
     store.send.mockRejectedValueOnce(new Error("not-allowed"));
     const user = userEvent.setup();
     const day = await ready();
-    await user.click(within(day).getByRole("button", { name: "Remove line 2" }));
-    ended(rowOf("l2")!);
+    await user.click(within(day).getByRole("button", { name: "Remove line 1" }));
+    ended(rowOf("l1")!);
     expect(await screen.findByRole("alert")).toHaveTextContent("not-allowed");
-    expect(within(day).getByRole("row", { name: "Squat day line 2: Squat" })).not.toHaveAttribute("aria-hidden");
+    expect(within(day).getByRole("row", { name: "Squat day line 1: Squat" })).not.toHaveAttribute("aria-hidden");
   });
 
   it("tints a cell saved once the server takes it, and refused when it cannot be saved", async () => {
     const user = userEvent.setup();
     await ready();
-    const reps = screen.getByRole("textbox", { name: "Reps, line 1" });
+    const reps = screen.getByRole("textbox", { name: "Squat set 1 reps" });
     await user.clear(reps);
     await user.type(reps, "3");
     await user.tab();
     await waitFor(() => expect(cellOf(reps)).toHaveAttribute("data-flash", "saved"));
 
-    const sets = screen.getByRole("textbox", { name: "Sets, line 2" });
+    const sets = screen.getByRole("textbox", { name: "Sets, line 1" });
     await user.clear(sets);
     await user.type(sets, "0");
     await user.tab();
@@ -1491,7 +1536,7 @@ describe("motion", () => {
     store.send.mockRejectedValueOnce(new Error("not-allowed"));
     const user = userEvent.setup();
     await ready();
-    const reps = screen.getByRole("textbox", { name: "Reps, line 1" });
+    const reps = screen.getByRole("textbox", { name: "Squat set 1 reps" });
     await user.clear(reps);
     await user.type(reps, "3");
     await user.tab();
@@ -1586,15 +1631,15 @@ describe("motion", () => {
       const day = await ready();
       await add(user, day, "bench", "Bench Press");
 
-      const row = within(day).getByRole("row", { name: "Squat day line 3: Bench Press" });
+      const row = within(day).getByRole("row", { name: "Squat day line 2: Bench Press" });
       expect(held).toHaveLength(1);
       expect(row).toHaveAttribute("aria-busy", "true");
-      await waitFor(() => expect(within(row).getByRole("textbox", { name: "Sets, line 3" })).toHaveFocus());
+      await waitFor(() => expect(within(row).getByRole("textbox", { name: "Sets, line 2" })).toHaveFocus());
       // Nothing to write to yet: no exercise swap, no video toggle.
       expect(within(row).getByRole("button", { name: /Bench Press/ })).toBeDisabled();
       expect(within(row).getByRole("checkbox")).toBeDisabled();
       // Nor an option to add to it.
-      expect(within(row).getByRole("button", { name: "Options for line 3" })).toBeDisabled();
+      expect(within(row).getByRole("button", { name: "Options for line 2" })).toBeDisabled();
     });
 
     it("holds what is typed into it, then sends it once the line has an id, in the same row", async () => {
@@ -1602,12 +1647,13 @@ describe("motion", () => {
       const user = userEvent.setup();
       const day = await ready();
       await add(user, day, "bench", "Bench Press");
-      const row = within(day).getByRole("row", { name: "Squat day line 3: Bench Press" });
-      const sets = within(row).getByRole("textbox", { name: "Sets, line 3" });
+      const row = within(day).getByRole("row", { name: "Squat day line 2: Bench Press" });
+      const sets = within(row).getByRole("textbox", { name: "Sets, line 2" });
       await waitFor(() => expect(sets).toHaveFocus());
       await user.clear(sets);
       await user.type(sets, "4");
-      await user.tab(); // reps
+      // Leaving a cell holds what was typed; the exercise's own row, then its one set row.
+      await user.click(within(row).getByRole("button", { name: /Bench Press/ }).closest("tr")!.nextElementSibling!.querySelector("input")!);
       await user.tab(); // load
       await user.keyboard("75%");
       await user.tab(); // rest
@@ -1627,10 +1673,10 @@ describe("motion", () => {
       expect(real).not.toHaveAttribute("aria-busy");
       expect(sets).toBeInTheDocument();
       expect(sets).toHaveValue("4");
-      expect(within(real).getByRole("textbox", { name: "Rest, line 3" })).toHaveFocus();
+      expect(within(real.nextElementSibling as HTMLElement).getByRole("textbox", { name: "Bench Press set 1 rest" })).toHaveFocus();
       // Folded into the tree the real row first renders from, so what the cell
       // shows under it already reads the held load.
-      expect(within(real).getByText("Percent · 75% of training max")).toBeInTheDocument();
+      expect(within(real.nextElementSibling as HTMLElement).getByText("Percent · 75% of training max")).toBeInTheDocument();
     });
 
     it("will not move a line past one that has no id yet", async () => {
@@ -1638,7 +1684,7 @@ describe("motion", () => {
       const user = userEvent.setup();
       const day = await ready();
       await add(user, day, "bench", "Bench Press");
-      const sets2 = within(day).getByRole("textbox", { name: "Sets, line 2" });
+      const sets2 = within(day).getByRole("textbox", { name: "Sets, line 1" });
       sets2.focus();
       await user.keyboard("{Alt>}{ArrowDown}{/Alt}");
       expect(store.send.mock.calls.some(([op]) => op.op === "reorder")).toBe(false);
@@ -1649,7 +1695,7 @@ describe("motion", () => {
       const user = userEvent.setup();
       const day = await ready();
       await add(user, day, "bench", "Bench Press");
-      const row = within(day).getByRole("row", { name: "Squat day line 3: Bench Press" });
+      const row = within(day).getByRole("row", { name: "Squat day line 2: Bench Press" });
       held[0].reject(new Error("not-allowed"));
       expect(await screen.findByRole("alert")).toHaveTextContent("not-allowed");
       expect(row).toHaveAttribute("aria-hidden", "true");
@@ -1662,13 +1708,13 @@ describe("motion", () => {
       const user = userEvent.setup();
       const day = await ready();
       await add(user, day, "bench", "Bench Press");
-      await user.click(within(day).getByRole("button", { name: "Remove line 3" }));
-      expect(within(day).queryByRole("row", { name: /line 3/ })).not.toBeInTheDocument();
+      await user.click(within(day).getByRole("button", { name: "Remove line 2" }));
+      expect(within(day).queryByRole("row", { name: /line 2/ })).not.toBeInTheDocument();
 
       store.tree = withLine("l3", "bench");
       held[0].resolve({ rowId: "l3" });
       await waitFor(() => expect(store.send).toHaveBeenCalledWith({ op: "removePrescription", prescriptionId: "l3" }));
-      expect(within(day).queryByRole("row", { name: /line 3/ })).not.toBeInTheDocument();
+      expect(within(day).queryByRole("row", { name: /line 2/ })).not.toBeInTheDocument();
     });
 
     it("sends two quick adds one after the other, in the order they were typed", async () => {
@@ -1677,8 +1723,8 @@ describe("motion", () => {
       const day = await ready();
       await add(user, day, "bench", "Bench Press");
       await add(user, day, "dead", "Deadlift");
-      expect(within(day).getByRole("row", { name: "Squat day line 3: Bench Press" })).toBeInTheDocument();
-      expect(within(day).getByRole("row", { name: "Squat day line 4: Deadlift" })).toBeInTheDocument();
+      expect(within(day).getByRole("row", { name: "Squat day line 2: Bench Press" })).toBeInTheDocument();
+      expect(within(day).getByRole("row", { name: "Squat day line 3: Deadlift" })).toBeInTheDocument();
       expect(held).toHaveLength(1);
 
       store.tree = withLine("l3", "bench");
