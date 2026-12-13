@@ -16,6 +16,7 @@ import { cardioLine, durationCell, spokenCardioLine, spokenDuration, type Cardio
 import { formatNumber } from "@/lib/logging/prefill";
 import { loadIn, loadLabel, loadNumber, unitName, type UnitPreference } from "@/lib/units";
 import type { PrKind } from "@/lib/strength/pr";
+import { spokenPercent, type PrescribedPercent } from "@/lib/logging/plan";
 
 /**
  * The set row. An athlete touches this 20 to 40 times a session, one-handed.
@@ -42,7 +43,10 @@ import type { PrKind } from "@/lib/strength/pr";
  * them means anything for a stairmaster in this version.
  */
 
-const GRID = "26px 1fr 58px 58px var(--set-row-last)";
+// The first column holds the set number and, under it, the prescribed
+// percentage: 30px is what "100%" at the label size needs, 4px more than the
+// number alone did, taken from the load column.
+const GRID = "30px 1fr 58px 58px var(--set-row-last)";
 
 /**
  * How far a row has to travel left before letting go deletes it.
@@ -181,6 +185,19 @@ export interface SetRowProps {
   /** Cardio rows not logged yet: opens the pad on the time, or on the level. */
   onPressDuration?: () => void;
   onPressLevel?: () => void;
+  /**
+   * The RPE the coach prescribed for this set. Rows not logged yet show it in
+   * the empty RPE cell as a dashed target. It is never the row's `rpe`: an
+   * untouched cell logs no RPE, and once the athlete picks one that value
+   * replaces it.
+   */
+  targetRpe?: number | null;
+  /**
+   * The percentage the row's load was priced from, as a small label under the
+   * set number. Information only: not tappable, not an input. On logged rows
+   * too, so a tick does not take it away.
+   */
+  percent?: PrescribedPercent | null;
 }
 
 export function SetRow({
@@ -217,6 +234,8 @@ export function SetRow({
   cardio = false,
   onPressDuration,
   onPressLevel,
+  targetRpe = null,
+  percent = null,
 }: SetRowProps) {
   const planned = state === "planned";
   const active = state === "active";
@@ -275,6 +294,9 @@ export function SetRow({
   // the confirm, so the switch in the sheet is visibly on the right set, and
   // after it, in the Log and in History, where it reads as part of the record.
   const failed = !cardio && set.failed === true;
+  // The coach's RPE, as a target, in a cell still to fill; warm-ups never ask.
+  const aimRpe = editing && !warmup && !cardio ? targetRpe : null;
+  const percentShown = !cardio && !warmup && percent ? percent : null;
 
   const label = (
     <span
@@ -378,6 +400,18 @@ export function SetRow({
             label
           )}
 
+          {percentShown ? (
+            // Under the set number, out of the grid: it adds no row height and
+            // no column of its own, and a tap goes through to the row. The
+            // muted token on the row's own surface clears AA at this size
+            // (lib/design/logger-target-contrast.test.ts). Said in full to a
+            // screen reader, who gets the basis the sighted label leaves out.
+            <span className="pointer-events-none absolute left-2.5 top-[calc(50%+10px)] text-label tabular-nums text-muted">
+              <span aria-hidden="true">{formatNumber(percentShown.percent)}%</span>
+              <span className="sr-only">{spokenPercent(percentShown)}</span>
+            </span>
+          ) : null}
+
           {cardio ? (
             <>
               <LoadCell
@@ -444,6 +478,7 @@ export function SetRow({
                   // Warm-ups never ask for RPE, so the cell is inert rather than empty.
                   editable={editing && !warmup}
                   placeholder={editing && !warmup ? "RPE" : "—"}
+                  target={aimRpe}
                   onPress={onPressRpe}
                   label={`${setLabel} RPE`}
                 />
