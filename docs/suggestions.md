@@ -430,6 +430,36 @@ coach who wrote a capped line as a hard ceiling for a heavy single may be
 surprised to see a later single suggested heavier; the switch is the coach's
 control, and it is per athlete, not per line.
 
+### Recording the planned RPE on tick (13 Dec 2026)
+
+Joey: "it should record the planned RPE on tick, it should still stay there, so
+we have an idea of it, so it doesn't just randomly disappear." Before this, a
+set ticked with the dashed target untouched logged `rpe: null` and its logged
+row showed a dash.
+
+- **The rule** (`rpeToLog`, `lib/logging/plan.ts`, used by `confirmSet`). On a
+  tick, a row that carries a prescribed RPE (`targetRpe`: a capped or RPE line)
+  and whose RPE cell the athlete did not answer logs that RPE. The logged row
+  shows it solid, like a picked value.
+- **What still logs none.** "Not sure" (an explicit answer, `rpeAnswered`), a
+  warm-up, a failed set, cardio, a backoff row (no prescribed RPE of its own),
+  and any row whose line prescribed no RPE (bare percentage, fixed weight,
+  blank load). A value the athlete picks always wins, the prescribed one
+  included.
+- **Stored as an ordinary `rpe`.** No schema change, no marker, nothing that
+  tells a tick from a pick afterwards.
+- [Fact] **A recorded planned RPE is an assumption, not a judgement.** The
+  athlete did not rate the set; the plan's number stands in for it. Joey
+  accepted that trade-off. It feeds everything an RPE feeds: the e1RM stored on
+  the set, the session max (`resolveExercise`, upward only), the next-set
+  suggestion, and plan-relative repricing above; [Inference] anything else that
+  reads a stored `rpe` (the athlete's RPE curve, what the coach sees on the
+  set) reads it too. For plan-relative repricing it is quiet by construction: a
+  tick at the planned RPE is not an under-report, so an athlete who only ticks
+  never sees a repriced row. A tick-only athlete's e1RMs are the plan's
+  assumptions too; where that matters (a coach reading RPE trends), the dash
+  that used to mark "unrated" no longer does.
+
 ### What the switch resolves to with no coach (checked 12 Dec 2026)
 
 [Fact] `modeForAthlete([])` is `direct` (tested), and the logger reads only
@@ -510,7 +540,7 @@ set was prefilled is stored.
 | `lib/coach/suggestion-mode.ts` | Order 28: the two modes, the default, the athlete's fold over links |
 | `lib/logging/suggestion-gate.ts` | The one place a suggestion enters the logger, and the switch on it |
 | `lib/logging/set-targets.ts` | The seam: the prescribed target's reps and RPE (reps borrowed from the logged set when the Reps cell is blank), null when there is nothing to aim at |
-| `lib/logging/plan.ts` | `PlannedRow.suggested`, set when a row is built from a suggestion |
+| `lib/logging/plan.ts` | `PlannedRow.suggested`, set when a row is built from a suggestion; `rpeToLog`, the RPE a tick records |
 | `components/logging/set-row.tsx`, `load-cell.tsx` | The *Suggested* chip on the load cell |
 | `lib/coach/suggestion-mode-store.ts`, `use-suggestion-mode.ts` | Reads, the device cache, the coach's write |
 | `appwrite/documents/suggestion-mode-admin.ts` | Who may set it: the coach on an active link, nobody else |

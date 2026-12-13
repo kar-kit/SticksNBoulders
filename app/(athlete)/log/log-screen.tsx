@@ -60,6 +60,7 @@ import {
   plannedIndex,
   refreshBehind,
   rowsOf,
+  rpeToLog,
   swapRows,
   withoutCalibration,
   type PlannedRow,
@@ -1363,7 +1364,9 @@ export function LogScreen() {
         : {
             loadKg: row.loadKg as number,
             reps: row.reps as number,
-            rpe: row.rpe,
+            // The athlete's pick, or the plan's RPE when they ticked without
+            // rating it (an assumption, lib/logging/plan.ts `rpeToLog`).
+            rpe: rpeToLog(row),
             isWarmup: row.isWarmup,
             ...(row.failed ? { failed: true } : {}),
           }),
@@ -1978,7 +1981,7 @@ export function LogScreen() {
         value={focused.rpe}
         prescribed={focused.targetRpe ?? null}
         onSelect={(value) => {
-          updateFocused((row) => ({ ...row, rpe: value }));
+          updateFocused((row) => ({ ...row, rpe: value, rpeAnswered: true }));
           setRpeOpen(false);
         }}
         failed={focused.failed === true}

@@ -45,6 +45,26 @@ export function spokenPercent(label: PrescribedPercent): string {
 }
 
 /**
+ * The RPE a tick logs for a row not logged yet.
+ *
+ * What the athlete picked, when they picked one. Otherwise, for a row whose
+ * line prescribed an RPE (`targetRpe`: a capped or RPE line, never a backoff),
+ * the prescribed one: the dashed target becomes the set's RPE, so the logged
+ * row shows it solid and nothing "randomly disappears" (Joey, 13 Dec 2026).
+ *
+ * That is an ASSUMPTION, not a judgement: the athlete ticked without rating
+ * the set. It is stored as an ordinary `rpe` and feeds what an RPE feeds
+ * (e1RM, the session max, the next-set suggestion). Not for "Not sure"
+ * (`rpeAnswered`: an explicit answer, logged as null), a warm-up, a failed
+ * set, or a row with no prescribed RPE. Cardio rows never come here.
+ */
+export function rpeToLog(row: Pick<PlannedRow, "rpe" | "rpeAnswered" | "isWarmup" | "failed" | "targetRpe">): RpeValue | null {
+  if (row.rpe !== null) return row.rpe;
+  if (row.rpeAnswered || row.isWarmup || row.failed || row.targetRpe === undefined) return null;
+  return row.targetRpe;
+}
+
+/**
  * A row not logged yet. On a cardio exercise (F23) it is typed into
  * `durationSeconds` and `level` and its load and reps stay null; which cells
  * a row shows is the exercise's kind, read by the screen, not anything here.
@@ -94,6 +114,12 @@ export interface PlannedRow extends CardioValues {
   targetRpe?: PrescribableRpe;
   /** The percentage the row's line prescribed, for the label under the set number. Stamped with `targetRpe`. */
   prescribedPercent?: PrescribedPercent;
+  /**
+   * The athlete answered the RPE sheet for this row, "Not sure" included. A
+   * tick then logs what they said (`rpe`, null for "Not sure") and never
+   * falls back to the plan's number (`rpeToLog`).
+   */
+  rpeAnswered?: boolean;
   /**
    * Why the load is what it is, when the athlete did not type it: "suggested
    * from RPE 7 @ 170". Only ever set by a suggestion the coach's switch let
