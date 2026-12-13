@@ -2088,10 +2088,14 @@ describe("one row per set under each exercise", () => {
       const rows = dayLines() as unknown as Array<Record<string, unknown>>;
       if (op.op === "updatePrescription") {
         const row = rows.find((r) => r.id === op.prescriptionId)!;
-        const { op: _op, prescriptionId: _id, ...fields } = op;
+        const fields = { ...op } as Record<string, unknown>;
+        delete fields.op;
+        delete fields.prescriptionId;
         Object.assign(row, fields);
       } else if (op.op === "addPrescription") {
-        const { op: _op, dayId: _day, ...fields } = op;
+        const fields = { ...op } as Record<string, unknown>;
+        delete fields.op;
+        delete fields.dayId;
         rows.push({ ...line(`n${++made}`, "squat", rows.length, {}), ...fields } as never);
       } else if (op.op === "removePrescription") {
         rows.splice(rows.findIndex((r) => r.id === op.prescriptionId), 1);
