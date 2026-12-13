@@ -773,8 +773,18 @@ export function prescribeNewRows(
     const percent = prescribedPercentOf(target);
     if (targetRpe !== null) priced.targetRpe = targetRpe;
     else delete priced.targetRpe;
-    if (percent) priced.prescribedPercent = percent;
+    // A calibrated row's load is no longer the percentage of the max the coach
+    // priced: 157.5 under a "95%" label is 98.4% of a 160 training max, and a
+    // screen reader would say so aloud. The label describes how the COACH
+    // priced the load, so it goes with the coach's number; the note below
+    // carries that number instead.
+    if (percent && !calibrated) priced.prescribedPercent = percent;
     else delete priced.prescribedPercent;
+    // The athlete sees both numbers, the app's and the coach's, to choose
+    // between: "suggested from RPE 6 @ 127.5 · plan 150".
+    if (calibrated && prefill.source === "suggested" && target.loadKg !== null) {
+      priced.note = `${prefill.note} · plan ${loadNumber(target.loadKg, unit)}`;
+    }
     if (offer) priced.offer = offer;
     else delete priced.offer;
     return priced;
