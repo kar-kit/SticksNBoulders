@@ -45,6 +45,14 @@ export interface LoadCellProps {
    */
   marker?: string;
   /**
+   * What the coach prescribed for this cell, shown while `value` is null: a
+   * dashed, accent-tinted number that reads as something to aim at, not as
+   * something entered. It is display only. It is never `value`, so nothing
+   * downstream can mistake it for what the athlete logged; the moment a value
+   * exists it is the cell's own and this is ignored. Editable cells only.
+   */
+  target?: number | null;
+  /**
    * How the value reads, when it is not a plain number: a cardio row's time
    * as "20:30" (F23). Plain `formatNumber` when absent.
    */
@@ -62,18 +70,24 @@ export function LoadCell({
   onPress,
   label,
   marker,
+  target = null,
   format = formatNumber,
   className,
 }: LoadCellProps) {
   const markerId = useId();
+  const targetId = useId();
   const empty = value === null;
-  const text = empty ? placeholder : format(value);
+  const aiming = empty && editable && target !== null;
+  const text = empty ? (aiming ? format(target) : placeholder) : format(value);
 
   const content = cn(
-    SIZES[size],
+    // The target keeps the size of a value but not its colour: the accent
+    // fill, the token cleared for text on the tinted surface (see
+    // lib/design/logger-target-contrast.test.ts).
+    aiming ? SIZES[size].replace("text-foreground", "text-accent-fill") : SIZES[size],
     // An empty cell's placeholder is a label, not a value: drop it to mono and
     // mute it so it never reads as a logged number.
-    empty && "font-mono text-meta font-medium tracking-[0.06em] text-muted-2",
+    empty && !aiming && "font-mono text-meta font-medium tracking-[0.06em] text-muted-2",
     align === "center" ? "justify-center" : "justify-start",
   );
 
@@ -90,19 +104,30 @@ export function LoadCell({
       type="button"
       onClick={onPress}
       aria-label={label}
-      aria-describedby={marker ? markerId : undefined}
+      // The target is the cell's description, not its name: the name stays
+      // "Set 1 RPE" whether or not the coach prescribed one.
+      aria-describedby={marker ? markerId : aiming ? targetId : undefined}
+      data-target={aiming ? "" : undefined}
       className={cn(
         // `tap`: the cell gives under the thumb (scale 0.97) and the fill
         // steps to surface-2 while held, so a tap that opens the pad is seen.
-        "tap relative flex h-12 items-center rounded-chip border bg-surface active:bg-surface-2",
+        "tap relative flex h-12 items-center rounded-chip border active:bg-surface-2",
+        // A target is a dashed outline over a faint accent wash: a different
+        // thing from the solid box an entered number sits in.
+        aiming ? "border-dashed bg-[color-mix(in_srgb,var(--accent-fill)_8%,var(--surface))]" : "bg-surface",
         align === "left" ? "px-2.5" : "px-1",
-        focused ? "border-accent-line" : "border-border",
+        focused ? "border-accent-line" : aiming ? "border-muted-2" : "border-border",
         "focus-visible:border-accent-line focus-visible:outline-none",
         content,
         className,
       )}
     >
       {text}
+      {aiming ? (
+        <span id={targetId} className="sr-only">
+          Prescribed {text}, not logged
+        </span>
+      ) : null}
       {marker ? (
         // A filled chip, not an outline: the fill token is the one cleared for
         // small text (5.68:1 with --on-accent). It straddles the border so the

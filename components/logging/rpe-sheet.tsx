@@ -53,6 +53,12 @@ export interface RpeSheetProps {
   /** Titles the sheet, e.g. 1 renders "RPE · SET 1". */
   setIndex: number;
   value: RpeValue | null;
+  /**
+   * The RPE the coach prescribed for this set, marked on its chip and in the
+   * header. Only a mark: it is not selected, not committed, and tapping it
+   * is the same one-tap pick as any other chip.
+   */
+  prescribed?: RpeValue | null;
   /** Null means the athlete chose "Not sure". */
   onSelect: (value: RpeValue | null) => void;
   /** Drawn inside a sheet that owns the edge and the fill (LogSheet). */
@@ -62,12 +68,15 @@ export interface RpeSheetProps {
   onToggleFailed?: (failed: boolean) => void;
 }
 
-function chipClasses(selected: boolean, half: boolean) {
+function chipClasses(selected: boolean, half: boolean, prescribed = false) {
   return cn(
     "flex h-14 items-center justify-center rounded-control font-semibold",
     // Halves get a smaller size so "6.5" and "6" optically match in width.
     half ? "text-title" : "text-value-sm",
     selected ? "bg-accent-fill font-bold text-on-accent" : "bg-surface-2 text-foreground",
+    // The coach's number wears the dashed outline its cell had, so the chip
+    // reads as the one the cell was showing. A chosen chip keeps its fill.
+    prescribed && !selected && "border border-dashed border-muted-2",
     "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-line",
   );
 }
@@ -81,12 +90,23 @@ function wordChipClasses(active: boolean) {
   );
 }
 
-export function RpeSheet({ setIndex, value, onSelect, inSheet = false, failed = false, onToggleFailed }: RpeSheetProps) {
+export function RpeSheet({
+  setIndex,
+  value,
+  prescribed = null,
+  onSelect,
+  inSheet = false,
+  failed = false,
+  onToggleFailed,
+}: RpeSheetProps) {
   const isHalf = (v: RpeValue) => !Number.isInteger(v);
   // Seeded from the value, not synced to it: the sheet is mounted per opening,
   // and once open the athlete's own taps decide whether the row shows.
   const [underSixOpen, setUnderSixOpen] = useState(() => isUnderSix(value));
   const underSixId = `rpe-under-six-${setIndex}`;
+  // The mark is a description, not part of the chip's name: the chip is "8"
+  // whether or not the coach asked for it.
+  const prescribedId = `rpe-prescribed-${setIndex}`;
 
   return (
     <section
@@ -98,8 +118,13 @@ export function RpeSheet({ setIndex, value, onSelect, inSheet = false, failed = 
     >
       <div className="flex items-center justify-between px-1 font-mono text-label text-muted-2">
         <span>RPE · SET {setIndex}</span>
-        <span>OPTIONAL</span>
+        <span>{prescribed !== null ? `PRESCRIBED ${formatNumber(prescribed)} · OPTIONAL` : "OPTIONAL"}</span>
       </div>
+      {prescribed !== null ? (
+        <span id={prescribedId} className="sr-only">
+          Prescribed by your coach
+        </span>
+      ) : null}
 
       <div className="grid grid-cols-6 gap-2">
         {WHOLE_ROW.map((v) => (
@@ -107,8 +132,9 @@ export function RpeSheet({ setIndex, value, onSelect, inSheet = false, failed = 
             key={v}
             type="button"
             aria-pressed={value === v}
+            aria-describedby={prescribed === v ? prescribedId : undefined}
             onClick={() => onSelect(v)}
-            className={chipClasses(value === v, isHalf(v))}
+            className={chipClasses(value === v, isHalf(v), prescribed === v)}
           >
             {formatNumber(v)}
           </button>
@@ -123,8 +149,9 @@ export function RpeSheet({ setIndex, value, onSelect, inSheet = false, failed = 
             key={v}
             type="button"
             aria-pressed={value === v}
+            aria-describedby={prescribed === v ? prescribedId : undefined}
             onClick={() => onSelect(v)}
-            className={chipClasses(value === v, isHalf(v))}
+            className={chipClasses(value === v, isHalf(v), prescribed === v)}
           >
             {formatNumber(v)}
           </button>
