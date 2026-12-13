@@ -1,7 +1,7 @@
 import type { SetForEstimate } from "@/lib/strength/e1rm";
 import { resolveMaxes, type EstimatedInput, type ReferenceMaxEntry } from "@/lib/strength/reference-max";
 import type { PrescribableRpe } from "@/lib/logging/set";
-import { resolvePrefill, suggestionNote } from "@/lib/logging/prefill";
+import { resolvePrefill, suggestionNote, type Suggestion } from "@/lib/logging/prefill";
 import { offerFromEasySet } from "@/lib/strength/easy-set-offer";
 import type { PlannedRow } from "@/lib/logging/plan";
 import { loadNumber, type UnitPreference } from "@/lib/units";
@@ -451,10 +451,34 @@ export function prefillFrom(target: SetTarget | null) {
 /**
  * A line that names a percentage and no RPE: "75%", not "75% @8" (capped, an
  * RPE ceiling the engine already reads) and not a fixed weight or a backoff.
- * The one kind of line `percentLineSuggestion` aims at its default target.
+ * Does NOT cover a line with no load text at all: that is `isBlankLoad`, and
+ * `usesDefaultTarget` is the two together.
  */
 export function isPercentOnly(target: SetTarget | null): boolean {
   return target !== null && !target.backoff && target.kind === "percent" && target.rpe === null;
+}
+
+/**
+ * A line with nothing in its Load cell: no weight, no percentage, no RPE, no
+ * words ("No load yet" in the builder). The athlete picks the weight and rates
+ * the set by feel.
+ *
+ * `kind` is null only here and on a backoff slot: any non-blank cell parses to
+ * some kind, even "heavy" (freeform), and freeform is deliberately NOT blank,
+ * since the coach said something the app cannot read.
+ */
+export function isBlankLoad(target: SetTarget | null): boolean {
+  return target !== null && !target.backoff && target.kind === null && target.rpe === null;
+}
+
+/**
+ * The lines the next-set suggestion aims at its default target (RPE 8, see
+ * lib/strength/percent-line-suggestion.ts): a bare percentage, or a blank
+ * load. Not a fixed weight ("142.5": the coach's number), not a capped line
+ * ("75% @8": the RPE engine's), not a backoff, not words the app cannot read.
+ */
+export function usesDefaultTarget(target: SetTarget | null): boolean {
+  return isPercentOnly(target) || isBlankLoad(target);
 }
 
 /** The fields prescription targets are computed from. */
@@ -496,6 +520,13 @@ function easyOfferFor(
 }
 
 /**
+ * The suggestion for an untouched waiting row, from the latest working set (or
+ * null when there is none). The caller applies the coach's switch and the
+ * engine; `prescribeNewRows` only decides which rows may carry one.
+ */
+export type WaitingSuggestion = (latest: LoggedForTarget | null) => Suggestion | null;
+
+/**
  * Gives rows that have just appeared in the logger's plan the coach's target
  * for the set each one will be.
  *
@@ -517,6 +548,10 @@ function easyOfferFor(
  * `offers` lets a percentage row carry an easy-set offer (`PlannedRow.offer`).
  * Off unless the caller says the coach's switch is `direct`: held means the
  * athlete sees no suggestion of any kind.
+ *
+ * `waitingSuggestion` prices a repriced row on a blank-load line off the
+ * latest working set (see `WaitingSuggestion`). Null, or a row of any other
+ * kind, and it is not consulted.
  */
 export function prescribeNewRows(
   before: readonly PlannedRow[],
@@ -525,6 +560,7 @@ export function prescribeNewRows(
   unit: UnitPreference = "kg",
   reprice: ReadonlySet<string> = new Set(),
   offers = false,
+  waitingSuggestion: WaitingSuggestion | null = null,
 ): PlannedRow[] {
   const seen = new Set(before.map((row) => row.clientSetId).filter((id) => !reprice.has(id)));
   if (after.every((row) => seen.has(row.clientSetId))) return [...after];
@@ -542,8 +578,18 @@ export function prescribeNewRows(
     const done = logged.filter((set) => !set.isWarmup).length;
     const target = targets[done + ahead] ?? null;
     if (!target) return row;
+    // A blank-load line has no number of the coach's to price an untouched
+    // waiting row by, so it takes the default-target suggestion off the latest
+    // working set, the row `refreshBehind` just reset to repeat it. Only rows
+    // being repriced (never a row the athlete has touched), and only on a
+    // blank-load line: every other kind prices as it always has.
+    const suggestion =
+      waitingSuggestion && reprice.has(row.clientSetId) && isBlankLoad(target)
+        ? waitingSuggestion(logged.filter((set) => !set.isWarmup).at(-1) ?? null)
+        : null;
     const prefill = resolvePrefill({
       ...prefillFrom(target),
+      ...(suggestion ? { suggestion } : {}),
       unit,
       previousSetThisSession:
         row.loadKg !== null && row.reps !== null ? { loadKg: row.loadKg, reps: row.reps } : null,

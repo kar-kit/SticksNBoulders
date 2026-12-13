@@ -123,8 +123,16 @@ vi.mock("@/lib/programming/use-prescribed", () => ({
 
 // Order 28. The target a prescription would supply (none exist yet -- Order
 // 22), and the link row the athlete reads the coach's switch from.
-const targets = vi.hoisted(() => ({ value: null as { reps: number; rpe: number } | null }));
-vi.mock("@/lib/logging/set-targets", () => ({ setTargetFor: () => targets.value }));
+// `real` runs the genuine setTargetFor instead, for the tests that exercise how a
+// prescription line (blank Reps cell, and so on) becomes a target.
+const targets = vi.hoisted(() => ({ value: null as { reps: number; rpe: number } | null, real: false }));
+vi.mock("@/lib/logging/set-targets", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/logging/set-targets")>();
+  return {
+    setTargetFor: (...args: Parameters<typeof actual.setTargetFor>) =>
+      targets.real ? actual.setTargetFor(...args) : targets.value,
+  };
+});
 
 const linkRead = vi.hoisted(() => ({
   rows: [] as Array<Record<string, unknown>>,
@@ -236,6 +244,7 @@ beforeEach(() => {
   clientIds = 0;
   prescribed.value = null;
   targets.value = null;
+  targets.real = false;
   linkRead.rows = [];
   linkRead.offline = false;
   profile.units = "kg";
@@ -1586,15 +1595,25 @@ describe("next-set load suggestions, behind the coach's switch (Order 28)", () =
     });
   });
 
-  it("suggests nothing without a prescribed target, even when the coach allows it", async () => {
+  it("suggests nothing from the RPE engine without a prescribed target, and repeats an RPE 8 set", async () => {
     coachChose("direct");
     targets.value = null;
     const { user } = setup({ active: session() });
     await waitFor(() => expect(localStorage.getItem("snb.suggestion-mode")).toContain('"direct"'));
     await addSquat(user);
-    await logTopSet(user);
+    // RPE 8 is already at the default target: free logging has nothing to add.
+    await user.click(screen.getByRole("button", { name: /weight in kilograms/ }));
+    for (const key of ["1", "7", "0"]) await user.click(screen.getByRole("button", { name: key }));
+    await user.click(screen.getByRole("button", { name: "Reps" }));
+    await user.click(screen.getByRole("button", { name: "5" }));
+    await user.click(screen.getByRole("button", { name: "Set 1 RPE" }));
+    await user.click(screen.getByRole("button", { name: "8" }));
+    await user.click(screen.getByRole("button", { name: "Log Set 1" }));
+    await waitFor(() => expect(logSet).toHaveBeenCalledTimes(1));
+    await user.click(screen.getByRole("button", { name: "Add a set to Squat" }));
     expect(await screen.findByRole("group", { name: "Set 2" })).toHaveTextContent("170");
     expect(screen.queryByText(/suggested from/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Suggested")).not.toBeInTheDocument();
   });
 });
 
@@ -4829,5 +4848,252 @@ describe("Add set on a percentage-only line (Joey's live test, Dec 2026)", () =>
     await user.click(screen.getByRole("button", { name: "Set 3 weight in kilograms" }));
     await user.click(screen.getByRole("button", { name: "1" }));
     expect(screen.queryByText("Suggested")).not.toBeInTheDocument();
+  });
+});
+
+describe("Add set on a line with a blank Reps or Load cell, and on free logging (Joey's live test, Dec 2026)", () => {
+  // His test block: a Squat line with Sets 3, Reps and Load BLANK ("No load yet"
+  // in the builder). He logged 60 x 3 @ RPE 5 and then 100 x 2 @ RPE 6, and Add
+  // set repeated 100 x 2. A blank load has no percentage, but the athlete said
+  // how hard the set was: it takes the default target (RPE 8), like "75%".
+  const line = (over: Record<string, unknown>) => ({
+    id: "sq",
+    programId: "p1",
+    weekId: "w1",
+    dayId: "d1",
+    exerciseId: "squat",
+    position: 0,
+    setCount: 3,
+    reps: null,
+    repMax: null,
+    load: null,
+    restSeconds: null,
+    notes: null,
+    loadKind: null,
+    updatedAt: "2026-10-01T00:00:00Z",
+    ...over,
+  });
+  const day = (over: Record<string, unknown>) => ({
+    status: "ready",
+    day: {
+      program: { id: "p1" },
+      week: { id: "w1" },
+      day: { id: "d1", label: "Day 1", notes: null },
+      prescriptions: [line(over)],
+    },
+    maxes: {
+      entries: [
+        { id: "m1", exerciseId: "squat", kind: "training", valueKg: 150, effectiveFrom: "2026-01-01T00:00:00Z", recordedBy: "coach" },
+      ],
+      estimated: new Map(),
+    },
+  });
+  const coachLinks = (mode: "direct" | "held") => {
+    linkRead.rows = [{ suggestions_mode: mode }];
+  };
+
+  beforeEach(() => {
+    targets.real = true;
+  });
+
+  type User = ReturnType<typeof userEvent.setup>;
+  const logRow = async (user: User, n: number, kg: string, reps: string, rpe: string, underSix: boolean) => {
+    await user.click(screen.getByRole("button", { name: `Set ${n} weight in kilograms` }));
+    for (const key of [...kg]) await user.click(screen.getByRole("button", { name: key }));
+    await user.click(screen.getByRole("button", { name: `Set ${n} reps` }));
+    await user.click(screen.getByRole("button", { name: reps }));
+    await user.click(screen.getByRole("button", { name: `Set ${n} RPE` }));
+    if (underSix) await user.click(screen.getByRole("button", { name: "Under 6" }));
+    await user.click(screen.getByRole("button", { name: rpe }));
+    await user.click(screen.getByRole("button", { name: `Log Set ${n}` }));
+    await waitFor(() => expect(logSet).toHaveBeenCalledTimes(n));
+  };
+  /**
+   * Rows are laid out up front (Sets 3 = three rows), so after two logged sets
+   * the third is already waiting. `add` also taps Add set, for a plan whose
+   * sets are all done.
+   */
+  const joeysSession = async (
+    user: User,
+    last: { kg: string; reps: string; rpe: string } = { kg: "100", reps: "2", rpe: "6" },
+    add = false,
+  ) => {
+    await screen.findByRole("group", { name: "Set 1" });
+    await logRow(user, 1, "60", "3", "5", true);
+    await screen.findByRole("group", { name: "Set 2" });
+    await logRow(user, 2, last.kg, last.reps, last.rpe, false);
+    if (add) await user.click(screen.getByRole("button", { name: "Add a set to Squat" }));
+  };
+  const open = async (mode: "direct" | "held" | null = "direct") => {
+    if (mode) coachLinks(mode);
+    const { user } = setup({ active: session({ programDayId: "d1" }) });
+    if (mode) await waitFor(() => expect(localStorage.getItem("snb.suggestion-mode")).toContain(`"${mode}"`));
+    return user;
+  };
+
+  describe("a blank load (no text at all)", () => {
+    beforeEach(() => {
+      prescribed.value = day({ load: null });
+    });
+
+    it("Joey's exact flow: Sets 3, no reps, no load; 60 x 3 @ 5 then 100 x 2 @ 6; the waiting Set 3 reads 105, Suggested", async () => {
+      const user = await open();
+      await joeysSession(user);
+      const next = await screen.findByRole("group", { name: "Set 3" });
+      expect(next).toHaveTextContent("105");
+      expect(screen.getAllByText("Suggested")).toHaveLength(1);
+      expect(screen.getByText("suggested from RPE 6 @ 100")).toBeInTheDocument();
+    });
+
+    it("prices from the latest working set only: a hard set after it takes the suggestion back to a repeat", async () => {
+      prescribed.value = day({ load: null, setCount: 4 });
+      const user = await open();
+      await joeysSession(user);
+      // Rows 3 and 4 both wait, both priced off 100 x 2 @ 6.
+      expect(await screen.findByRole("group", { name: "Set 4" })).toHaveTextContent("105");
+      await logRow(user, 3, "105", "2", "9", false);
+      // The new anchor is RPE 9: no suggestion, the row repeats 105 x 2.
+      const last = await screen.findByRole("group", { name: "Set 4" });
+      expect(last).toHaveTextContent("105");
+      expect(screen.queryByText("Suggested")).not.toBeInTheDocument();
+      expect(screen.queryByText(/suggested from/)).not.toBeInTheDocument();
+    });
+
+    it("never touches a waiting row the athlete has edited: 102.5 stays, unmarked, as later sets are logged", async () => {
+      prescribed.value = day({ load: null, setCount: 4 });
+      const user = await open();
+      await joeysSession(user);
+      await screen.findByRole("group", { name: "Set 4" });
+      await user.click(screen.getByRole("button", { name: "Set 4 weight in kilograms" }));
+      for (const key of ["1", "0", "2", "Decimal point", "5"]) await user.click(screen.getByRole("button", { name: key }));
+      expect(screen.getByRole("group", { name: "Set 4" })).toHaveTextContent("102.5");
+      // Log Set 3 (its suggestion 105 x 2) at RPE 6: Set 4 is the athlete's now.
+      await logRow(user, 3, "105", "2", "6", false);
+      const edited = screen.getByRole("group", { name: "Set 4" });
+      expect(edited).toHaveTextContent("102.5");
+      expect(edited).not.toHaveTextContent("Suggested");
+    });
+
+    it("Add set once every prescribed set is done suggests too (the plan has no waiting row)", async () => {
+      prescribed.value = day({ load: null, setCount: 2 });
+      const user = await open();
+      await joeysSession(user, undefined, true);
+      const next = await screen.findByRole("group", { name: "Set 3" });
+      expect(next).toHaveTextContent("105");
+      expect(screen.getByText("Suggested")).toBeInTheDocument();
+    });
+
+    it("repeats the set when the coach holds suggestions, waiting rows included", async () => {
+      const user = await open("held");
+      await joeysSession(user);
+      expect(await screen.findByRole("group", { name: "Set 3" })).toHaveTextContent("100");
+      expect(screen.queryByText("Suggested")).not.toBeInTheDocument();
+      expect(screen.queryByText(/suggested from/)).not.toBeInTheDocument();
+    });
+
+    it("repeats an RPE 8 set: nothing is lighter, and nothing implies one was tried", async () => {
+      const user = await open();
+      await joeysSession(user, { kg: "100", reps: "2", rpe: "8" });
+      expect(await screen.findByRole("group", { name: "Set 3" })).toHaveTextContent("100");
+      expect(screen.queryByText("Suggested")).not.toBeInTheDocument();
+      expect(screen.queryByText(/suggested from/)).not.toBeInTheDocument();
+    });
+
+    it("an athlete with no coach link resolves to direct and gets it too", async () => {
+      linkRead.rows = [];
+      const user = await open(null);
+      await waitFor(() => expect(localStorage.getItem("snb.suggestion-mode")).toContain('"direct"'));
+      await joeysSession(user);
+      expect(await screen.findByRole("group", { name: "Set 3" })).toHaveTextContent("105");
+    });
+  });
+
+  describe("lines that stay without a suggestion", () => {
+    it("a fixed weight ('142.5') is the coach's number: Add set repeats the set", async () => {
+      prescribed.value = day({ load: "142.5" });
+      const user = await open();
+      await joeysSession(user);
+      expect(await screen.findByRole("group", { name: "Set 3" })).toHaveTextContent("142.5");
+      expect(screen.queryByText("Suggested")).not.toBeInTheDocument();
+      expect(screen.queryByText(/suggested from/)).not.toBeInTheDocument();
+    });
+
+    it("the coach's own words ('heavy') are not a blank load either", async () => {
+      prescribed.value = day({ load: "heavy" });
+      const user = await open();
+      await joeysSession(user);
+      expect(await screen.findByRole("group", { name: "Set 3" })).toHaveTextContent("100");
+      expect(screen.queryByText(/suggested from/)).not.toBeInTheDocument();
+    });
+
+    it("a backoff set repeats rather than suggesting: its load is the coach's rule", async () => {
+      prescribed.value = day({ setCount: 1, reps: 2, load: "@6", backoff: "2 x 90%" });
+      const user = await open();
+      await screen.findByRole("group", { name: "Set 1" });
+      await logRow(user, 1, "100", "2", "6", false);
+      await user.click(screen.getByRole("button", { name: "Add a set to Squat" }));
+      const next = await screen.findByRole("group", { name: "Set 2" });
+      expect(next).toHaveTextContent("90");
+      expect(screen.queryByText(/suggested from/)).not.toBeInTheDocument();
+    });
+  });
+
+  describe("an RPE line with the Reps cell blank ('@8')", () => {
+    beforeEach(() => {
+      prescribed.value = day({ load: "@8", setCount: 2 });
+    });
+
+    // The prescription lays every set out up front, so Add set only prices a
+    // row when none is waiting: the athlete has dismissed the planned one.
+    const addAfterDismissing = async (user: User) => {
+      await user.click(screen.getByRole("button", { name: "Remove planned Set 2" }));
+      await user.click(screen.getByRole("button", { name: "Add a set to Squat" }));
+    };
+
+    it("aims at the line's RPE with the logged reps: 100 x 2 @ RPE 6 gives 105 x 2", async () => {
+      const user = await open();
+      await screen.findByRole("group", { name: "Set 1" });
+      await logRow(user, 1, "100", "2", "6", false);
+      await addAfterDismissing(user);
+      const next = await screen.findByRole("group", { name: "Set 2" });
+      expect(next).toHaveTextContent("105");
+      expect(screen.getByText("Suggested")).toBeInTheDocument();
+    });
+
+    it("keeps the engine's span limit: 60 x 3 @ RPE 5 is too far from 8 to suggest", async () => {
+      const user = await open();
+      await screen.findByRole("group", { name: "Set 1" });
+      await logRow(user, 1, "60", "3", "5", true);
+      await addAfterDismissing(user);
+      expect(await screen.findByRole("group", { name: "Set 2" })).toHaveTextContent("60");
+      expect(screen.queryByText(/suggested from/)).not.toBeInTheDocument();
+    });
+  });
+
+  describe("free logging: no prescription line for the exercise at all", () => {
+    const addSquat = async (user: User) => {
+      await user.type(screen.getByRole("combobox"), "squat");
+      await user.click(screen.getByRole("option", { name: "Squat" }));
+    };
+    const freeSession = async (mode: "direct" | "held", rpe: string) => {
+      coachLinks(mode);
+      const { user } = setup({ active: session() });
+      await waitFor(() => expect(localStorage.getItem("snb.suggestion-mode")).toContain(`"${mode}"`));
+      await addSquat(user);
+      await logRow(user, 1, "100", "2", rpe, false);
+      await user.click(screen.getByRole("button", { name: "Add a set to Squat" }));
+    };
+
+    it("offers the default-target suggestion after a rated working set: 100 x 2 @ 6 gives 105, Suggested", async () => {
+      await freeSession("direct", "6");
+      expect(await screen.findByRole("group", { name: "Set 2" })).toHaveTextContent("105");
+      expect(screen.getByText("Suggested")).toBeInTheDocument();
+    });
+
+    it("repeats when held, and for a set already at RPE 8", async () => {
+      await freeSession("held", "6");
+      expect(await screen.findByRole("group", { name: "Set 2" })).toHaveTextContent("100");
+      expect(screen.queryByText("Suggested")).not.toBeInTheDocument();
+    });
   });
 });
