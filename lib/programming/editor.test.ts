@@ -5,6 +5,7 @@ import {
   commitCell,
   commitProgression,
   describeLoad,
+  LOAD_HINT,
   draftWeeks,
   loadPreview,
   moveCell,
@@ -58,9 +59,11 @@ describe("the load cell's indicator", () => {
     expect(describeLoad("75%%").kind).toBe("freeform");
   });
 
-  it("says what an empty load cell takes, rather than a bare \"No load\" that reads as a fault", () => {
-    expect(describeLoad("")).toEqual({ kind: null, label: "No load yet · type 75%, @8 or 142.5" });
-    expect(describeLoad(null)).toEqual({ kind: null, label: "No load yet · type 75%, @8 or 142.5" });
+  it("says nothing on an empty load cell: what it takes is in the column header, once", () => {
+    expect(describeLoad("")).toEqual({ kind: null, label: "" });
+    expect(describeLoad(null)).toEqual({ kind: null, label: "" });
+    expect(LOAD_HINT).toBe("75%, @8 or 142.5");
+    expect(describeLoad(null, "Bench Press").label).toBe("No load · a percentage here is of Bench Press");
   });
 });
 

@@ -1,4 +1,4 @@
-import type { InputHTMLAttributes } from "react";
+import type { InputHTMLAttributes, Ref } from "react";
 import { cn } from "@/lib/cn";
 
 export interface TextFieldProps extends Omit<InputHTMLAttributes<HTMLInputElement>, "size"> {
@@ -8,6 +8,8 @@ export interface TextFieldProps extends Omit<InputHTMLAttributes<HTMLInputElemen
   invalid?: boolean;
   /** `lg` is the 56px auth field; `md` the 48px field used everywhere else. */
   size?: "md" | "lg";
+  /** React 19 hands `ref` to a function component as a prop. */
+  ref?: Ref<HTMLInputElement>;
 }
 
 const SIZES = {

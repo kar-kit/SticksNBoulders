@@ -1,5 +1,6 @@
 import { parsePrescription, resolvePrescription, type PrescriptionKind } from "./prescription";
 import { describeBackoff, formatBackoff, parseBackoff } from "./backoff";
+import { composeRpe, parseRpeCell, splitRpe } from "./set-rows";
 import type { Prescription, ProgramOpInput, ProgramTree, WeekTree } from "./program";
 import { basisMaxesFor, referenceOf } from "./session-plan";
 import {
@@ -38,6 +39,7 @@ export const COLUMNS = [
   "reps",
   "pause",
   "load",
+  "rpe",
   "rest",
   "notes",
   "backoff",
@@ -55,8 +57,15 @@ export const OPTIONAL_COLUMNS = ["pause", "backoff"] as const;
 export type OptionalColumn = (typeof OPTIONAL_COLUMNS)[number];
 
 /** The columns every line shows, left to right: what the headers, the arrow keys and `data-cell` count. */
-export type GridColumn = Exclude<Column, OptionalColumn>;
-export const GRID_COLUMNS = COLUMNS.filter((c): c is GridColumn => !(OPTIONAL_COLUMNS as readonly Column[]).includes(c));
+export type GridColumn = Exclude<Column, OptionalColumn | "warmup" | "sets">;
+/**
+ * The builder grid draws no Sets or Warm-up column: an exercise is one row per
+ * set, and a warm-up is a tag on a row. Both stay columns for the line-level
+ * readers (`cellText`, `commitCell`, the progression shorthand).
+ */
+export const GRID_COLUMNS = COLUMNS.filter(
+  (c): c is GridColumn => !(OPTIONAL_COLUMNS as readonly Column[]).includes(c) && c !== "warmup" && c !== "sets",
+);
 
 /**
  * Whether a line draws an optional field. `added` is the coach having just
@@ -80,8 +89,8 @@ const BASIS_WORDS: Record<MaxKind, string> = {
 
 const trim = (value: number) => (Number.isInteger(value) ? String(value) : String(Number(value.toFixed(2))));
 
-/** What an empty load cell says: what it takes, not that something is wrong. */
-export const EMPTY_LOAD = "No load yet · type 75%, @8 or 142.5";
+/** The one-time hint for the Load column: what the cell takes. It sits in the column header, not on every row. */
+export const LOAD_HINT = "75%, @8 or 142.5";
 
 /**
  * What the coach's typing landed as, in words, shown beside the load cell.
@@ -100,9 +109,9 @@ export function describeLoad(
   reference?: string | null,
 ): { kind: PrescriptionKind | null; label: string } {
   const spec = text ? parsePrescription(text) : null;
-  // An empty cell says what it takes. The bare "No load" read as a fault on
-  // a row that simply had not been typed yet (Joey's screenshot, Oct 2026).
-  if (!spec) return { kind: null, label: reference ? `No load · a percentage here is of ${reference}` : EMPTY_LOAD };
+  // An empty cell says nothing unless a percentage typed here would be of
+  // another lift: what it takes is in the column header (`LOAD_HINT`).
+  if (!spec) return { kind: null, label: reference ? `No load · a percentage here is of ${reference}` : "" };
   const of = (percent: number, basis: MaxKind) =>
     reference ? `${trim(percent)}% of ${reference} (${BASIS_WORDS[basis]})` : `${trim(percent)}% of ${BASIS_WORDS[basis]}`;
   switch (spec.kind) {
@@ -520,6 +529,10 @@ export function cellText(line: Prescription, column: Exclude<Column, "exercise">
       return formatPauseCell(line.pauseSeconds);
     case "load":
       return line.load ?? "";
+    case "rpe": {
+      const { rpe } = splitRpe(line.load);
+      return rpe === null ? "" : trim(rpe);
+    }
     case "rest":
       return formatRestCell(line.restSeconds);
     case "notes":
@@ -601,6 +614,14 @@ export function commitCell(
         },
       };
     }
+    case "rpe": {
+      // The RPE lives in the load text (`@7`, `75% @8`), so this writes the load.
+      const parsed = parseRpeCell(text);
+      if (!parsed.ok) return { error: parsed.reason };
+      const composed = composeRpe(splitRpe(line.load).load, parsed.value);
+      if (!composed.ok) return { error: composed.reason };
+      return composed.load === (line.load?.trim() || null) ? { unchanged: true } : { op: { ...base, load: composed.load ?? "" } };
+    }
     case "rest": {
       const parsed = parseRestCell(text);
       return parsed.ok ? { op: { ...base, restSeconds: parsed.value } } : { error: parsed.reason };
@@ -666,18 +687,46 @@ export function moveCell(
   key: string,
   size: { rows: number; cols: number },
   caret: { atStart: boolean; atEnd: boolean } = { atStart: true, atEnd: true },
+  /**
+   * Which cells exist, when rows differ: an exercise's header row holds the
+   * exercise, warm-up, sets and video, and each set row under it holds reps,
+   * load, rest and note. Up and down land on the nearest cell of the row
+   * they reach; left and right step to the next cell that exists. Omitted,
+   * every row has every column, as before.
+   */
+  exists?: (row: number, col: number) => boolean,
 ): CellAt | null {
+  const has = (row: number, col: number) => !exists || exists(row, col);
   const clampRow = (row: number) => Math.max(0, Math.min(size.rows - 1, row));
+  const nearest = (row: number, col: number): CellAt | null => {
+    for (let gap = 0; gap < size.cols; gap++) {
+      if (col - gap >= 0 && has(row, col - gap)) return { row, col: col - gap };
+      if (col + gap < size.cols && has(row, col + gap)) return { row, col: col + gap };
+    }
+    return null;
+  };
+  const sideways = (step: 1 | -1): CellAt | null => {
+    for (let col = at.col + step; col >= 0 && col < size.cols; col += step) if (has(at.row, col)) return { row: at.row, col };
+    return null;
+  };
+  // Up and down pass over a row that holds no cell at all (a set row's "+ Set" strip).
+  const vertical = (step: 1 | -1): CellAt | null => {
+    for (let row = at.row + step; row >= 0 && row < size.rows; row += step) {
+      const found = nearest(clampRow(row), at.col);
+      if (found) return found;
+    }
+    return null;
+  };
   switch (key) {
     case "ArrowUp":
-      return at.row > 0 ? { row: at.row - 1, col: at.col } : null;
+      return vertical(-1);
     case "ArrowDown":
     case "Enter":
-      return at.row < size.rows - 1 ? { row: clampRow(at.row + 1), col: at.col } : null;
+      return vertical(1);
     case "ArrowLeft":
-      return caret.atStart && at.col > 0 ? { row: at.row, col: at.col - 1 } : null;
+      return caret.atStart ? sideways(-1) : null;
     case "ArrowRight":
-      return caret.atEnd && at.col < size.cols - 1 ? { row: at.row, col: at.col + 1 } : null;
+      return caret.atEnd ? sideways(1) : null;
     default:
       return null;
   }
