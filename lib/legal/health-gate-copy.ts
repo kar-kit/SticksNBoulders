@@ -52,6 +52,21 @@ export const HEALTH_GATE_COPY = {
   repliesOff: "Replies are off",
 } as const;
 
+/**
+ * The camera's own line while video is off: what and why, and where to turn it
+ * back on. The full paragraph in HEALTH_GATE_COPY.video stays one tap away
+ * beside it. A separate export, not a key of HEALTH_GATE_COPY, so the tests
+ * that read every value of that object still describe the same text.
+ */
+export const HEALTH_VIDEO_OFF_LINE: Record<Closed, string> = {
+  withdrawn: `Video is off. ${because.withdrawn} ${WHERE}`,
+  never: `Video is off. ${because.never} ${WHERE}`,
+  outdated: `Video is off. ${because.outdated} ${WHERE}`,
+};
+
+/** The label of the disclosure that opens the full HEALTH_GATE_COPY.video text. */
+export const HEALTH_VIDEO_OFF_MORE = "What happens to my clips";
+
 /** Me, Privacy: what the switch does, before and after it is used. */
 export const HEALTH_SWITCH_COPY = {
   /** Shown while the switch is off because the person turned it off. */
