@@ -804,6 +804,20 @@ describe("a 401 is still the end of the road for 'no circle team' (F9)", () => {
     expect(server.posts).toHaveLength(2);
   });
 
+  it("still drops it when a transient failure comes between the two 401s", async () => {
+    // 401, refresh, then a 503 and a backoff, then the 401 again: the retry
+    // loop must not turn that second 401 into "held, signed out".
+    server.script.set(1, "no-circle");
+    server.script.set(2, "error");
+    server.script.set(3, "no-circle");
+    const result = await upload();
+
+    expect(result).toMatchObject({ ok: false, retryable: false, uploadedCount: 0 });
+    expect(result).not.toHaveProperty("authExpired");
+    expect(server.jwts).toEqual(["jwt-1", "jwt-2", "jwt-2"]);
+    expect(fake.sleeps).toEqual([500]);
+  });
+
   it("still drops it when a transient failure came first", async () => {
     server.script.set(1, "error");
     server.script.set(2, "no-circle");

@@ -98,8 +98,9 @@ and online state are injected through `deps` so the tests run on fake time).
   (retries included), rather than waiting for a 401. This does not use up the
   one reactive refresh below.
 - **401 is unchanged.** It is never backed off. One refresh per attempt; a 401
-  straight after that refresh still means no circle team and drops the clip; a
-  401 on a later chunk after a refresh worked is kept as pending.
+  straight after that refresh still means no circle team and drops the clip,
+  even if a 5xx and a backoff came between the two 401s; a 401 on a later
+  chunk after a refresh worked is kept as pending.
 - **Stopping.** Every wait ends at once when the caller's signal aborts, so the
   health-consent stop on Me is not held up by a retry.
 

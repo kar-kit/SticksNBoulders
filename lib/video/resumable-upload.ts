@@ -318,7 +318,11 @@ export async function uploadResumable(
     const startedAt = deps.now();
     const spent = () => deps.now() - startedAt;
     let tries = 0;
-    // The one resend straight after a reactive refresh, which F9 hangs on.
+    // Whether this chunk's token is one the reactive refresh minted. Any 401
+    // on it is a verdict (F9), however many transient failures come between:
+    // inside one chunk's five minutes a fresh token is nowhere near its
+    // fifteen, so a retry after a 503 must not turn the second 401 back into
+    // "wait for sign-in".
     let justRefreshed = false;
     // The failure to report if retrying has to stop; null before the first.
     let last: Failure | null = null;
@@ -391,8 +395,6 @@ export async function uploadResumable(
         resync = false;
         continue;
       }
-      justRefreshed = false;
-
       // Any other 4xx is the server saying no: retrying it is a loop.
       if (!outcome.retryable) return outcome;
 
