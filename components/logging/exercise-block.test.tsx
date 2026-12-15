@@ -290,3 +290,44 @@ describe("ExerciseBlock — a cardio exercise (F23)", () => {
     expect(screen.getByLabelText("Set 1 weight in kilograms")).toHaveTextContent("100");
   });
 });
+
+describe("ExerciseBlock — the coach's note under the name", () => {
+  it("renders no element at all without a note, so nothing is reserved under the name", () => {
+    for (const target of [undefined, null, []] as const) {
+      const { container, unmount } = render(<ExerciseBlock name="Squat" sets={[logged("a")]} target={target} />);
+      expect(screen.queryByRole("list", { name: "Squat coach notes" })).not.toBeInTheDocument();
+      expect(container.querySelector("ul")).toBeNull();
+      unmount();
+    }
+  });
+
+  it("renders one note exactly as given", () => {
+    render(<ExerciseBlock name="Squat" sets={[logged("a")]} target={["Brace, then drive through the floor"]} />);
+    const list = screen.getByRole("list", { name: "Squat coach notes" });
+    expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "Brace, then drive through the floor",
+    ]);
+  });
+
+  it("renders several set-prefixed notes one per line", () => {
+    render(<ExerciseBlock name="Squat" sets={[logged("a")]} target={["Sets 1 to 2: easy", "Set 4: grind it"]} />);
+    const items = within(screen.getByRole("list", { name: "Squat coach notes" })).getAllByRole("listitem");
+    expect(items.map((li) => li.textContent)).toEqual(["Sets 1 to 2: easy", "Set 4: grind it"]);
+  });
+
+  it("keeps a note's line breaks in the DOM text and styles them to show (class guard only)", () => {
+    render(<ExerciseBlock name="Squat" sets={[logged("a")]} target={["Brace.\nDrive."]} />);
+    const item = within(screen.getByRole("list", { name: "Squat coach notes" })).getByRole("listitem");
+    expect(item.textContent).toBe("Brace.\nDrive.");
+    expect(item.className).toContain("whitespace-pre-line");
+  });
+
+  it("carries wrap classes for a long note; jsdom cannot prove the 360px layout (class guard only)", () => {
+    const long = "Pause at the bottom for a full two count then drive up without losing tightness " + "x".repeat(60);
+    render(<ExerciseBlock name="Squat" sets={[logged("a")]} target={[long]} />);
+    const item = within(screen.getByRole("list", { name: "Squat coach notes" })).getByRole("listitem");
+    expect(item.className).toContain("break-words");
+    expect(item.className).not.toContain("whitespace-nowrap");
+    expect(item.className).not.toContain("truncate");
+  });
+});

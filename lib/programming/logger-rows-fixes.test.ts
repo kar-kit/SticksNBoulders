@@ -3,9 +3,10 @@ import type { Prescription } from "./program";
 import { planDay, plannedNotes, prescribedPercentOf, referenceLookup, targetsFor } from "./session-plan";
 
 /**
- * Follow-ups to Kenny's review of PR #195 (logger-rows-fixes): the ceiling a
- * capped line stops at comes back as one muted line, and the percentage's
- * spoken basis follows the max that really priced the load.
+ * Follow-ups to Kenny's review of PR #195 (logger-rows-fixes): the percentage's
+ * spoken basis follows the max that really priced the load. The capped line's
+ * "Stop at RPE n" line that review added is gone: the line under the exercise
+ * name is now the coach's note and nothing else.
  */
 
 let seq = 0;
@@ -34,43 +35,35 @@ const MAXES = { training: 160 };
 const notes = (plan: ReturnType<typeof day>, logged: Parameters<typeof targetsFor>[2] = []) =>
   plannedNotes(plan, targetsFor(plan, MAXES, logged));
 
-describe("the ceiling of a capped line", () => {
-  it("is one short line saying where to stop", () => {
-    expect(notes(day(line({ load: "75% @8" })))).toEqual(["Stop at RPE 8"]);
-    expect(notes(day(line({ setCount: 3, reps: 5, load: "75% @9.5" })))).toEqual(["Stop at RPE 9.5"]);
+describe("a capped line under the exercise name", () => {
+  it("says nothing without a note: the ceiling is no longer spelt out", () => {
+    expect(notes(day(line({ load: "75% @8" })))).toEqual([]);
+    expect(notes(day(line({ setCount: 3, reps: 5, load: "75% @9.5" })))).toEqual([]);
+    expect(notes(day(line({ setCount: 3, reps: 5, load: "75% @8", pauseSeconds: 2 })))).toEqual([]);
   });
 
-  it("is said once per line however many sets it has, not once per set", () => {
-    expect(notes(day(line({ setCount: 4, reps: 3, load: "80% @8" })))).toHaveLength(1);
+  it("gives only the coach's note when it has one", () => {
+    expect(notes(day(line({ setCount: 3, reps: 5, load: "75% @8", pauseSeconds: 2, notes: "belt" })))).toEqual(["belt"]);
   });
 
-  it("is not said for an uncapped line: an RPE target, a percentage, a fixed load", () => {
-    expect(notes(day(line({ load: "@8" })))).toEqual([]);
-    expect(notes(day(line({ load: "75%" })))).toEqual([]);
-    expect(notes(day(line({ load: "142.5" })))).toEqual([]);
-  });
-
-  it("leads the line it joins, with the pause and the note after it", () => {
-    expect(notes(day(line({ setCount: 3, reps: 5, load: "75% @8", pauseSeconds: 2, notes: "belt" })))).toEqual([
-      "Stop at RPE 8 · 2s pause · belt",
-    ]);
-  });
-
-  it("takes the set prefix when an exercise has several lines, and only for the capped ones", () => {
+  it("takes the set prefix when an exercise has several lines, and only for the ones with a note", () => {
     expect(
       notes(
         day(
-          line({ setCount: 1, load: "60% @6" }),
+          line({ setCount: 1, load: "60% @6", notes: "easy" }),
           line({ setCount: 2, load: "70%" }),
-          line({ setCount: 3, load: "80% @8" }),
+          line({ setCount: 3, load: "80% @8", notes: "grind it" }),
+          line({ setCount: 1, load: "90% @9" }),
         ),
       ),
-    ).toEqual(["Set 1: Stop at RPE 6", "Sets 4 to 6: Stop at RPE 8"]);
+    ).toEqual(["Set 1: easy", "Sets 4 to 6: grind it"]);
   });
 
-  it("is still said when the percentage has no max to price it", () => {
-    const plan = day(line({ load: "75% @8" }));
-    expect(plannedNotes(plan, targetsFor(plan, {}))).toEqual(["Stop at RPE 8"]);
+  it("is the same when the percentage has no max to price it", () => {
+    const capped = day(line({ load: "75% @8" }));
+    expect(plannedNotes(capped, targetsFor(capped, {}))).toEqual([]);
+    const noted = day(line({ load: "75% @8", notes: "belt" }));
+    expect(plannedNotes(noted, targetsFor(noted, {}))).toEqual(["belt"]);
   });
 });
 

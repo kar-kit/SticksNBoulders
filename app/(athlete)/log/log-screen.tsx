@@ -1767,11 +1767,11 @@ export function LogScreen() {
   })();
 
   /**
-   * What the coach wrote that the set rows cannot show, for one exercise
-   * block: a pause, a backoff rule, a note. The set count, reps, load,
-   * percentage, RPE and video are on the rows, so this is null when the lines
-   * say nothing beyond them. `lineSummaries` and the next-set line still
-   * serve Today, My Program and the coach's Athlete View.
+   * The coach's note for one exercise block, one string per line that has one
+   * (`plannedNotes`), or null when none does so the block renders nothing
+   * under the name. Everything else the coach prescribed is on the rows;
+   * `lineSummaries` and the next-set line still serve Today, My Program and
+   * the coach's Athlete View.
    */
   const targetFor = (exerciseId: string): string[] | null => {
     const logged = setsOfBlock(exerciseId);

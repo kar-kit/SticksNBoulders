@@ -424,7 +424,8 @@ repriced it, because each existing path misses it for its own reason:
 [Fact] **A change of meaning to know about.** A capped line ("75% @8") has meant
 "stop at RPE 8", a ceiling. Joey asked for it to behave as a target the
 athlete's own ratings can move: an under-rating reprices later capped rows up.
-The ceiling is still said above the rows ("Stop at RPE 8"), and the row's
+The Log row no longer spells the ceiling out ("Stop at RPE 8" now lives only in
+`lineSummaries`; see `docs/programs.md`, "In the logger"), and the row's
 suggestion is only ever a suggestion the athlete can overwrite. [Inference] A
 coach who wrote a capped line as a hard ceiling for a heavy single may be
 surprised to see a later single suggested heavier; the switch is the coach's

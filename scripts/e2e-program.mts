@@ -331,7 +331,8 @@ try {
   await athletePage.waitForURL(/\/log$/, { timeout: 20000 });
   const squat = athletePage.getByRole("region", { name: "Squat" });
   check("Log Session opens on the prescribed squat", await squat.waitFor({ timeout: 20000 }).then(() => true).catch(() => false));
-  check("with the coach's lines above the rows", await squat.getByRole("list", { name: "Squat prescribed" }).getByText("3 × 5 · 150 kg (75%)").waitFor({ timeout: 10000 }).then(() => true).catch(() => false));
+  check("a line with no coach's note puts nothing under the name", (await squat.getByRole("list", { name: "Squat coach notes" }).count()) === 0);
+  check("the rows carry the percentage the line prescribed", await squat.getByRole("group", { name: "Set 1" }).getByText("75 percent of training max").waitFor({ timeout: 10000 }).then(() => true).catch(() => false));
   const first = squat.getByRole("group", { name: "Set 1" });
   check("and set 1 already holds the target", ((await first.innerText().catch(() => "")) ?? "").includes("150"));
   await athletePage.screenshot({ path: ".shots/program-log-390.png", fullPage: true });
