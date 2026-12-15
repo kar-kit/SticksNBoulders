@@ -143,8 +143,8 @@ describe("picking up an interrupted upload", () => {
   });
 
   /**
-   * Signed out is not the file's fault. Counting it would let five app starts
-   * without a session delete a clip nobody ever refused.
+   * Signed out is not the file's fault. Counting it would let a long sign-in
+   * outage spend the cap on a clip nobody ever refused.
    */
   it("keeps a clip blocked on sign-in, and does not count the attempt against it", async () => {
     store.pendingUploads.mockResolvedValue([pending({ attempts: 99 })]);

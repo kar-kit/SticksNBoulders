@@ -130,6 +130,13 @@ describe("parking", () => {
     expect(shouldPark(stored, retryAt + PARK_AFTER_MS)).toBe(true);
   });
 
+  it("un-parking leaves the attempt count and the confirmed chunks alone", async () => {
+    await rememberUpload(entry({ attempts: 99, chunksConfirmed: 4 }));
+    await parkUpload("file-1", 5_000);
+    await unparkUpload("file-1", 6_000);
+    expect(await read()).toMatchObject({ attempts: 99, chunksConfirmed: 4 });
+  });
+
   it("un-park does nothing to a clip that is not parked, so a stray call cannot reset its clock", async () => {
     await rememberUpload(entry());
     await unparkUpload("file-1", 99_000);

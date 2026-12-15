@@ -56,7 +56,8 @@ export type UploadResult =
   /**
    * Did not finish, but the clip is kept on the phone and goes by itself --
    * on the next app start or the next sign-in, until it has been waiting for
-   * PARK_AFTER_DAYS (./park.ts), when it is parked. Never deleted for this.
+   * PARK_AFTER_DAYS (./park.ts), when it is parked, and deleted only at the attempt
+   * cap, with a notice (./park.ts, MAX_ATTEMPTS). Never deleted silently for this.
    */
   | { ok: false; reason: "pending"; message: string }
   /**
