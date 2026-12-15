@@ -140,7 +140,7 @@ export function ClipPlayer({
   const [loop, setLoop] = useState(true);
   // Which clip failed, and how, rather than whether one did. A boolean would
   // need an effect to clear it when the clip changes, and an effect that resets
-  // state on every prop change is a render the screen does not need -- the id
+  // state on every prop change is a render the screen does not need: the id
   // it failed on answers the question directly.
   const [failedClip, setFailedClip] = useState<{ clipId: string; failure: MediaFailure } | null>(null);
   const failure = failedClip?.clipId === clipId ? failedClip.failure : null;
@@ -155,11 +155,11 @@ export function ClipPlayer({
   const resumeAt = useRef<{ time: number; playing: boolean } | null>(null);
 
   const onError = (event: SyntheticEvent<HTMLVideoElement>) => {
-    // Read before anything else changes: this is the media error that decides
-    // the words, and it is only classified when the failure is final. An error
-    // that a fresh ticket might cure (the first one, with a `refreshSrc`) is
-    // not classified at all, because an expired ticket is a 404 and a 404 is
-    // code 4, the same as a codec this browser lacks.
+    // The code of this error decides the words, but only if nothing cures the
+    // failure first. A first error that a fresh ticket might cure is not shown:
+    // an expired ticket is a 404 and a 404 is code 4, the same as a codec this
+    // browser lacks. If the re-mint itself fails (offline, say), this first
+    // code is the only evidence there is, so it is kept for that case.
     const observed = mediaFailureOf(event.currentTarget.error);
     if (!refreshSrc || refreshing.current === clipId) {
       setFailedClip({ clipId, failure: observed });
@@ -171,10 +171,10 @@ export function ClipPlayer({
     const forClip = clipId;
     void refreshSrc()
       .catch(() => false)
-      // No fresh URL means there was no second media error to read: say the
-      // neutral line rather than a class we did not observe.
+      // No fresh URL: the media error we have is the first one. Code 2 stays
+      // the network line (the coach is offline); code 4 stays neutral.
       .then((ok) => {
-        if (!ok) setFailedClip({ clipId: forClip, failure: "other" });
+        if (!ok) setFailedClip({ clipId: forClip, failure: observed });
       });
   };
 

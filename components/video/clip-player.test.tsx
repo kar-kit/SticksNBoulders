@@ -110,6 +110,20 @@ describe("a ticket that expires while the clip is open", () => {
     expect(mint).toHaveBeenCalledTimes(1);
   });
 
+  it("says the network line, with Retry, when the first error was a network error and no fresh URL can be had", async () => {
+    const { container } = render(<Player mint={async () => null} />);
+    fireEvent.error(mediaFailing(videoIn(container), 2));
+    expect(await screen.findByText(COULD_NOT_LOAD)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+  });
+
+  it("keeps a first code 4 neutral when no fresh URL can be had, because a 404 is code 4 too", async () => {
+    const { container } = render(<Player mint={async () => null} />);
+    fireEvent.error(mediaFailing(videoIn(container), 4));
+    expect(await screen.findByText(DID_NOT_PLAY)).toBeInTheDocument();
+    expect(screen.queryByText(FORMAT)).not.toBeInTheDocument();
+  });
+
   it("refreshes again on the next expiry, once the fresh URL has played", async () => {
     const mint = vi
       .fn<() => Promise<string | null>>()
