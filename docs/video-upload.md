@@ -55,11 +55,33 @@ queue — the moment the app learns who it is writing as, and the moment anythin
 left over from a dead battery starts moving. Deliberately silent: the athlete
 already saw the set logged, and a clip finishing in the background is not news.
 
-Retries stop at `MAX_UPLOAD_ATTEMPTS = 5`. The failures this exists for are
-transient; anything surviving five separate app launches is broken in a way
-retrying will not fix, and tens of megabytes should not sit in a phone's quota
-forever. A permanent rejection (a 4xx such as wrong type or too large) drops
-immediately, because retrying a refusal is a loop, not resilience.
+A clip that has not uploaded is never deleted for being slow, and never for the
+number of app starts. Opening the app five times between sets is normal, so the
+old rule (the fifth failed start deleted the clip) is gone. Instead, once a
+clip has been waiting longer than `PARK_AFTER_DAYS` (14, `lib/video/park.ts`) it
+is **parked**: `resumeInterruptedUploads()` marks it (`parkedAt`), stops
+retrying it, and leaves the blob in IndexedDB. Nothing deletes a parked clip.
+That is for the athlete to choose, in a card that is not built yet. The retention
+period itself is still to be set (open question for Mr. Mackey: how long a
+health-adjacent video may sit on a phone).
+
+The pieces a card will call, none of them wired to any UI yet:
+
+- `parkedUploads()` (`pending-store.ts`) lists parked clips, and `isParked(entry)`
+  reads one entry. Filter on `athleteId`, as the other readers do.
+- `retryParkedUpload(athleteId, fileId)` un-parks a clip. It does not upload by
+  itself; the card then calls `resumeInterruptedUploads(athleteId)`. The age clock
+  restarts from the retry (`unparkedAt`), so the clip gets a full 14 days again.
+  `startedAt` stays the recording time.
+- `removeParkedUpload(athleteId, fileId)` deletes the phone copy of a parked clip.
+  It is the only way a parked clip goes, and it refuses a clip that is not parked.
+
+Age is counted from `startedAt`. An entry with no usable `startedAt` (written by
+an older build, or damaged) is never parked on missing data: its clock starts the
+first time it is seen. A clip held for health consent is not aged or parked while
+the consent is off, but the time it spent on the phone still counts once consent
+returns. A permanent rejection (a 4xx such as wrong type or too large) still
+drops immediately, because retrying a refusal is a loop, not resilience.
 
 An expired session is **not** a refusal. The JWT is minted once per attempt and
 lasts 15 minutes, so a long upload on gym wifi can outlive it. On a 401 the
@@ -71,8 +93,8 @@ first chunk (`e2e:video` asserts it) -- so it is a permanent refusal and the
 clip is dropped like any other. A 401 on a later chunk, after a refresh already
 worked, is kept as pending without a second mint. Signing back in re-runs `resumeInterruptedUploads()`, which
 carries on from the chunk the server last confirmed. A sign-in failure does not
-count towards `MAX_UPLOAD_ATTEMPTS` (`refundAttempt`), because five app starts
-while signed out would otherwise abandon a clip the server never refused. 408
+count as an attempt (`refundAttempt`), so the attempt count stays a record of
+tries against the file. 408
 and 429 are retried as well, matching the offline queue's `classify`.
 
 ### Retry inside the attempt
