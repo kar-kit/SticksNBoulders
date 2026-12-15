@@ -15,6 +15,7 @@ const store = vi.hoisted(() => ({
   rememberUpload: vi.fn(),
   parkUpload: vi.fn(),
   stampStartedAt: vi.fn(),
+  markHeld: vi.fn(),
 }));
 vi.mock("./pending-store", () => store);
 const transport = vi.hoisted(() => ({ uploadResumable: vi.fn() }));
@@ -59,6 +60,7 @@ beforeEach(() => {
   store.forgetUpload.mockResolvedValue(undefined);
   store.recordAttempt.mockResolvedValue(undefined);
   store.rememberUpload.mockResolvedValue(undefined);
+  store.markHeld.mockResolvedValue(undefined);
   offline.enqueue.mockResolvedValue(undefined);
   posters.startPoster.mockImplementation(async (_c: Blob, id: string) => `${id}_poster`);
   transport.uploadResumable.mockResolvedValue({ ok: true, fileId: "x" });
@@ -146,11 +148,10 @@ describe("clips already waiting on the phone", () => {
   });
 
   /**
-   * Parking is age-based and runs after the consent check, so a held clip is
-   * neither aged, parked nor stamped while the consent is off. Its time on the
-   * phone still counts once the consent is back (see the PR notes).
+   * Held clips are not aged while they cannot go up. The only write is the
+   * held-at clock; nothing is parked, stamped, counted or deleted.
    */
-  it("are not parked, stamped or deleted while the consent is not held, however old they are", async () => {
+  it("are not parked, stamped, counted or deleted while the consent is not held, however old they are", async () => {
     gate.held = false;
     const old = Date.now() - 60 * 24 * 60 * 60 * 1000;
     const noStart = entry({ fileId: "no-start" }) as Partial<PendingUpload>;
@@ -159,7 +160,51 @@ describe("clips already waiting on the phone", () => {
     expect(await resumeInterruptedUploads("joey")).toEqual({ resumed: 0, failed: 0 });
     expect(store.parkUpload).not.toHaveBeenCalled();
     expect(store.stampStartedAt).not.toHaveBeenCalled();
+    expect(store.recordAttempt).not.toHaveBeenCalled();
     expect(store.forgetUpload).not.toHaveBeenCalled();
+    expect(transport.uploadResumable).not.toHaveBeenCalled();
+  });
+
+  it("have their age clock moved to now at each app start while held, for this athlete's clips that are not parked", async () => {
+    gate.held = false;
+    store.pendingUploads.mockResolvedValue([
+      entry({ fileId: "mine" }),
+      entry({ fileId: "parked", parkedAt: 1 }),
+      entry({ fileId: "theirs", athleteId: "someone-else" }),
+    ]);
+    await resumeInterruptedUploads("joey", () => 777);
+    expect(store.markHeld.mock.calls).toEqual([["mine", 777]]);
+  });
+
+  /**
+   * The case the clock exists for: held for a month, consent comes back. The
+   * clip uploads, as the "turn it back on to upload it" message promises; it is
+   * not parked on the first pass without a try.
+   */
+  it("a clip held for 30 days is retried, not parked, when the consent returns", async () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const stored = new Map<string, PendingUpload>([["file-1", entry({ startedAt: Date.now() - 30 * DAY })]]);
+    store.pendingUploads.mockImplementation(async () => [...stored.values()]);
+    store.markHeld.mockImplementation(async (id: string, at: number) => {
+      stored.set(id, { ...stored.get(id)!, heldAt: at });
+    });
+
+    gate.held = false;
+    await resumeInterruptedUploads("joey");
+    expect(stored.get("file-1")?.heldAt).toEqual(expect.any(Number));
+
+    gate.held = true;
+    expect(await resumeInterruptedUploads("joey")).toEqual({ resumed: 1, failed: 0 });
+    expect(transport.uploadResumable).toHaveBeenCalledTimes(1);
+    expect(store.parkUpload).not.toHaveBeenCalled();
+  });
+
+  it("a clip held for 30 days with no held clock yet is parked, as any 30 day old clip is", async () => {
+    // The control for the test above: without the clock the same entry parks.
+    const DAY = 24 * 60 * 60 * 1000;
+    store.pendingUploads.mockResolvedValue([entry({ startedAt: Date.now() - 30 * DAY })]);
+    await resumeInterruptedUploads("joey");
+    expect(store.parkUpload).toHaveBeenCalledTimes(1);
     expect(transport.uploadResumable).not.toHaveBeenCalled();
   });
 

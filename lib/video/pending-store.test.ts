@@ -1,5 +1,6 @@
 import {
   forgetUpload,
+  markHeld,
   parkUpload,
   parkedUploads,
   pendingUploads,
@@ -158,6 +159,26 @@ describe("parking", () => {
     await rememberUpload(entry());
     await unparkUpload("file-1", 99_000);
     expect(await read()).not.toHaveProperty("unparkedAt");
+  });
+});
+
+describe("a clip held for health consent", () => {
+  it("gets its age clock moved on, and nothing else changes", async () => {
+    await rememberUpload(entry({ attempts: 3 }));
+    await markHeld("file-1", 50_000);
+
+    const stored = (await read())!;
+    expect(stored).toMatchObject({ heldAt: 50_000, attempts: 3, startedAt: 1_000 });
+    expect(isParked(stored)).toBe(false);
+    expect(shouldPark(stored, 50_000 + DAY)).toBe(false);
+  });
+
+  it("is left alone when parked or gone", async () => {
+    await rememberUpload(entry());
+    await parkUpload("file-1", 5_000);
+    await markHeld("file-1", 50_000);
+    expect(await read()).not.toHaveProperty("heldAt");
+    await expect(markHeld("missing", 1)).resolves.toBeUndefined();
   });
 });
 

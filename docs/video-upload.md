@@ -78,9 +78,12 @@ The pieces a card will call, none of them wired to any UI yet:
 
 Age is counted from `startedAt`. An entry with no usable `startedAt` (written by
 an older build, or damaged) is never parked on missing data: its clock starts the
-first time it is seen. A clip held for health consent is not aged or parked while
-the consent is off, but the time it spent on the phone still counts once consent
-returns. A permanent rejection (a 4xx such as wrong type or too large) still
+first time it is seen. A clip held for health consent is not aged while the
+consent is off: each app start moves its age clock to now (`heldAt`, the only
+write), so one held for a month is retried, not parked, when consent returns. A
+clip removed with `removeParkedUpload` leaves any partly uploaded file on the
+server; the orphan sweep keeps in-flight uploads on purpose, so that cleanup is an
+open item. A permanent rejection (a 4xx such as wrong type or too large) still
 drops immediately, because retrying a refusal is a loop, not resilience.
 
 An expired session is **not** a refusal. The JWT is minted once per attempt and

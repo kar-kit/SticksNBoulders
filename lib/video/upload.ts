@@ -4,6 +4,7 @@ import { ID } from "appwrite";
 import { enqueue } from "@/lib/offline/client";
 import {
   forgetUpload,
+  markHeld,
   parkUpload,
   pendingUploads,
   recordAttempt,
@@ -207,8 +208,16 @@ export async function resumeInterruptedUploads(
   // Only this athlete's. On a shared phone the last athlete's clip would
   // otherwise upload under the next one's session; it waits for its owner.
   // B1: held clips wait on the phone, untouched and not counted as attempts.
-  if (!(await consentAllows(athleteId))) return { resumed: 0, failed: 0 };
-  const pending = (await pendingUploads()).filter((entry) => entry.athleteId === athleteId);
+  const mine = (await pendingUploads()).filter((entry) => entry.athleteId === athleteId);
+  if (!(await consentAllows(athleteId))) {
+    // Held clips are not aged while they cannot go up: the clock is moved to
+    // now, so one held for a month is retried, not parked, when consent returns.
+    // That is the only write: no attempt counted, nothing parked or deleted.
+    const clock = now();
+    for (const entry of mine) if (!isParked(entry)) await markHeld(entry.fileId, clock);
+    return { resumed: 0, failed: 0 };
+  }
+  const pending = mine;
   let resumed = 0;
   let failed = 0;
 
@@ -289,8 +298,10 @@ export async function retryParkedUpload(
  * Remove, for a parked clip the athlete chose to let go. The only place a
  * parked clip is deleted, and only when this is called. Not wired to any UI yet.
  *
- * Deletes the copy on the phone. A partly uploaded file on the server is not
- * touched here; it is left for the orphan sweep (`npm run clips:sweep`).
+ * Deletes the copy on the phone only. A partly uploaded file on the server is
+ * not touched here, and the orphan sweep (`npm run clips:sweep`) keeps in-flight
+ * uploads on purpose (appwrite/backup/orphans.ts, rule 2), so it stays there
+ * until something else removes it. Whether and how to clean that up is open.
  *
  * Returns false, deleting nothing, when the clip is not parked, belongs to
  * another athlete, or is gone.

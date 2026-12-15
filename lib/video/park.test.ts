@@ -31,6 +31,12 @@ describe("shouldPark", () => {
     expect(shouldPark(entry, NOW + PARK_AFTER_MS)).toBe(true);
   });
 
+  it("counts age from the last time the clip was held for consent", () => {
+    const entry = { startedAt: NOW - 30 * DAY, heldAt: NOW };
+    expect(shouldPark(entry, NOW)).toBe(false);
+    expect(shouldPark(entry, NOW + PARK_AFTER_MS)).toBe(true);
+  });
+
   /**
    * Entries written by an older build, or damaged, may have no usable start.
    * The safe default is to never park on missing data: the caller starts the
@@ -66,6 +72,7 @@ describe("ageAnchor", () => {
     expect(ageAnchor({ startedAt: 10 })).toBe(10);
     expect(ageAnchor({ startedAt: 10, unparkedAt: 50 })).toBe(50);
     expect(ageAnchor({ unparkedAt: 50 })).toBe(50);
+    expect(ageAnchor({ startedAt: 10, heldAt: 70 })).toBe(70);
     expect(ageAnchor({})).toBeNull();
     expect(ageAnchor({ startedAt: Number.NaN })).toBeNull();
   });

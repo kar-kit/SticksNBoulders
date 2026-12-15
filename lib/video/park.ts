@@ -27,6 +27,12 @@ export interface Parkable {
   parkedAt?: number;
   /** Epoch ms of the last retry-now. Restarts the clock; `startedAt` is left alone. */
   unparkedAt?: number;
+  /**
+   * Epoch ms of the last app start at which the clip was waiting on health
+   * consent. Keeps the age clock from running while the clip cannot go up, so a
+   * clip held for a month is retried, not parked, when consent returns.
+   */
+  heldAt?: number;
 }
 
 const isTime = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
@@ -37,14 +43,15 @@ export function isParked(entry: Parkable): boolean {
 }
 
 /**
- * Where the age is counted from: the later of the first start and the last
- * retry-now, so a clip the athlete just chose to retry is not parked again on
- * the next app start. Null when neither is a usable time, which is how an entry
+ * Where the age is counted from: the latest of the first start, the last
+ * retry-now and the last time it was held for consent, so a clip the athlete
+ * just chose to retry, or that has only now been let go, is not parked on the
+ * next app start. Null when neither is a usable time, which is how an entry
  * with no `startedAt` shows up; the caller then starts the clock (see
  * `resumeInterruptedUploads`).
  */
 export function ageAnchor(entry: Parkable): number | null {
-  const times = [entry.startedAt, entry.unparkedAt].filter(isTime);
+  const times = [entry.startedAt, entry.unparkedAt, entry.heldAt].filter(isTime);
   return times.length === 0 ? null : Math.max(...times);
 }
 

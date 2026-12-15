@@ -50,6 +50,12 @@ export interface PendingUpload {
    * the clip is not parked again at once; `startedAt` stays the recording time.
    */
   unparkedAt?: number;
+  /**
+   * Epoch ms of the last app start where the clip was waiting on health
+   * consent (`markHeld`). Folded into the age clock by park.ts, so time spent
+   * unable to upload does not count towards parking.
+   */
+  heldAt?: number;
 }
 
 function promisify<T>(request: IDBRequest<T>): Promise<T> {
@@ -214,6 +220,22 @@ export async function stampStartedAt(fileId: string, now: number): Promise<void>
       if (existing && !(typeof existing.startedAt === "number" && Number.isFinite(existing.startedAt))) {
         await promisify(store.put({ ...existing, startedAt: now }));
       }
+    },
+    undefined,
+  );
+}
+
+/**
+ * Notes that a clip was waiting on health consent just now, so the age clock
+ * does not run while it cannot go up. Touches only `heldAt`: no attempt is
+ * counted, nothing is parked or deleted. No-op for a clip that is gone or parked.
+ */
+export async function markHeld(fileId: string, now: number): Promise<void> {
+  await withStore(
+    "readwrite",
+    async (store) => {
+      const existing = (await promisify(store.get(fileId))) as PendingUpload | undefined;
+      if (existing && !isParked(existing)) await promisify(store.put({ ...existing, heldAt: now }));
     },
     undefined,
   );
