@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   SLOW_AFTER_MS,
   clipCountLabel,
+  heldText,
   clipStatus,
   summariseClipStatuses,
   type ClipStatusInput,
@@ -117,7 +118,7 @@ describe("clipStatus: video is off while a clip waits", () => {
   it.each(["withdrawn", "never", "outdated"] as const)("%s: held, never 'uploading'", (consent) => {
     const status = clipStatus({ ...base, consent, entry });
     expect(status.kind).toBe("held");
-    expect(status.text).toBe("Waiting for video to be turned on");
+    expect(status.text).toBe("1 clip waiting. It sends when you turn video back on in Me.");
     expect(status.label).toBe(HEALTH_GATE_COPY.videoOff);
   });
 
@@ -168,12 +169,18 @@ describe("summaries for the Clips tab", () => {
     expect(summariseClipStatuses([])).toBeNull();
   });
   it("one clip says its own status", () => {
-    expect(summariseClipStatuses([sending(37)])).toEqual({ count: 1, kind: "sending", text: "Sending 37%" });
+    expect(summariseClipStatuses([sending(37)])).toEqual({ count: 1, prefix: "1 clip:", kind: "sending", text: "Sending 37%" });
   });
   it("several clips do not borrow one clip's percent", () => {
-    expect(summariseClipStatuses([sending(37), sending(90)])).toEqual({ count: 2, kind: "sending", text: "Sending" });
+    expect(summariseClipStatuses([sending(37), sending(90)])).toEqual({
+      count: 2,
+      prefix: "2 clips:",
+      kind: "sending",
+      text: "Sending",
+    });
     expect(summariseClipStatuses([sending(37, NOW - SLOW_AFTER_MS), sending(90)])).toEqual({
       count: 2,
+      prefix: "2 clips:",
       kind: "slow",
       text: "Slow signal. Still sending.",
     });
@@ -182,13 +189,24 @@ describe("summaries for the Clips tab", () => {
     const waiting = clipStatus({ ...base, entry });
     expect(summariseClipStatuses([sending(10), waiting])?.kind).toBe("waiting");
   });
-  it("held beats everything, and keeps its words for any count", () => {
+  it("held beats everything, and its text carries the count: no prefix", () => {
     const held = clipStatus({ ...base, consent: "outdated", entry });
-    expect(summariseClipStatuses([held, held])).toEqual({
-      count: 2,
+    expect(summariseClipStatuses([held])).toEqual({
+      count: 1,
+      prefix: null,
       kind: "held",
-      text: "Waiting for video to be turned on",
+      text: "1 clip waiting. It sends when you turn video back on in Me.",
     });
+    expect(summariseClipStatuses([held, held, held])).toEqual({
+      count: 3,
+      prefix: null,
+      kind: "held",
+      text: "3 clips waiting. They send when you turn video back on in Me.",
+    });
+  });
+  it("held wording is exactly Joey's, singular and plural", () => {
+    expect(heldText(1)).toBe("1 clip waiting. It sends when you turn video back on in Me.");
+    expect(heldText(2)).toBe("2 clips waiting. They send when you turn video back on in Me.");
   });
   it("counts in plain words", () => {
     expect(clipCountLabel(1)).toBe("1 clip");

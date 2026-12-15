@@ -1,4 +1,5 @@
 import { cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { HEALTH_GATE_COPY, HEALTH_VIDEO_OFF_LINE, HEALTH_VIDEO_OFF_MORE } from "@/lib/legal/health-gate-copy";
 
 /**
@@ -64,6 +65,22 @@ describe("video", () => {
     expect(screen.getByRole("status")).toHaveTextContent(HEALTH_VIDEO_OFF_LINE.withdrawn);
     expect(screen.getByRole("status")).not.toHaveTextContent(HEALTH_GATE_COPY.video.withdrawn);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("closed with a clip this camera started: the held line says it sends when video is back on", async () => {
+    ui.current = { status: "closed", reason: "withdrawn" };
+    let finish: (result: { ok: false; reason: "pending"; message: string }) => void = () => {};
+    const { attachClipToSet } = await import("@/lib/video/upload");
+    vi.mocked(attachClipToSet).mockImplementationOnce(
+      () => new Promise((resolve) => (finish = resolve as typeof finish)),
+    );
+    const { container } = render(<AttachVideo setId="s1" athleteId="a1" />);
+    // The button is disabled while video is off, so the pick comes from the input.
+    const input = container.querySelector("input[type=file]") as HTMLInputElement;
+    await userEvent.setup().upload(input, new File(["x"], "squat.mp4", { type: "video/mp4" }));
+    expect(await screen.findByText("1 clip waiting. It sends when you turn video back on in Me.")).toBeInTheDocument();
+    expect(screen.getByText(HEALTH_VIDEO_OFF_LINE.withdrawn)).toBeInTheDocument();
+    finish({ ok: false, reason: "pending", message: "kept" });
   });
 
   it.each(["withdrawn", "never", "outdated"] as const)(

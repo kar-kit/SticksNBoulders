@@ -73,6 +73,13 @@ export interface ClipStatusInput {
   online?: boolean;
 }
 
+/** What a clip held because video is off says. Joey's wording; the count is in the text. */
+export function heldText(count: number): string {
+  return count === 1
+    ? "1 clip waiting. It sends when you turn video back on in Me."
+    : `${count} clips waiting. They send when you turn video back on in Me.`;
+}
+
 const clampPercent = (percent: number): number => Math.min(100, Math.max(0, Math.round(percent)));
 
 export function clipStatus(input: ClipStatusInput): ClipStatus {
@@ -85,7 +92,7 @@ export function clipStatus(input: ClipStatusInput): ClipStatus {
     // Held: the clip stays on the phone and the app is not sending it. Not
     // "uploading", which is what the Feedback row used to say of it.
     if (inStore) {
-      return { kind: "held", label: HEALTH_GATE_COPY.videoOff, text: "Waiting for video to be turned on" };
+      return { kind: "held", label: HEALTH_GATE_COPY.videoOff, text: heldText(1) };
     }
     return { kind: "consent-off", label: HEALTH_GATE_COPY.videoOff, text: HEALTH_VIDEO_OFF_LINE[consent] };
   }
@@ -119,6 +126,8 @@ const PRIORITY: ClipStatusKind[] = ["held", "waiting", "slow", "sending"];
 
 export interface ClipSummary {
   count: number;
+  /** In front of the text ("2 clips:"). Null when the text already carries the count. */
+  prefix: string | null;
   kind: ClipStatusKind;
   text: string;
 }
@@ -133,8 +142,11 @@ export function summariseClipStatuses(statuses: readonly ClipStatus[]): ClipSumm
   const lead =
     PRIORITY.map((kind) => statuses.find((status) => status.kind === kind)).find((status) => status !== undefined) ??
     statuses[0];
-  if (statuses.length === 1) return { count: 1, kind: lead.kind, text: lead.text };
-  if (lead.kind === "sending") return { count: statuses.length, kind: "sending", text: "Sending" };
-  if (lead.kind === "slow") return { count: statuses.length, kind: "slow", text: "Slow signal. Still sending." };
-  return { count: statuses.length, kind: lead.kind, text: lead.text };
+  const count = statuses.length;
+  const prefix = `${clipCountLabel(count)}:`;
+  if (lead.kind === "held") return { count, prefix: null, kind: "held", text: heldText(count) };
+  if (count === 1) return { count, prefix, kind: lead.kind, text: lead.text };
+  if (lead.kind === "sending") return { count, prefix, kind: "sending", text: "Sending" };
+  if (lead.kind === "slow") return { count, prefix, kind: "slow", text: "Slow signal. Still sending." };
+  return { count, prefix, kind: lead.kind, text: lead.text };
 }

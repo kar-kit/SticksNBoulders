@@ -14,7 +14,7 @@ import { subscribeToQueue } from "@/lib/offline/client";
 import type { QueuedOp } from "@/lib/offline/queue";
 import { useUnits } from "@/lib/profile/units-context";
 import type { ClipSet } from "@/lib/review/queue";
-import { clipCountLabel, clipStatus, summariseClipStatuses } from "@/lib/video/clip-status";
+import { clipStatus, summariseClipStatuses } from "@/lib/video/clip-status";
 import { useClipConsent, useLiveUploads, usePendingClips, useSlowClock } from "@/lib/video/use-clip-status";
 import { fetchMyClips } from "@/lib/video/my-clips-store";
 import {
@@ -189,7 +189,7 @@ export function ClipsView() {
       {summary ? (
         <ClipStatusLine
           status={{ kind: summary.kind, label: summary.text, text: summary.text }}
-          prefix={`${clipCountLabel(summary.count)}:`}
+          prefix={summary.prefix ?? undefined}
         />
       ) : null}
 

@@ -318,14 +318,24 @@ describe("offline", () => {
     });
 
     it.each(["withdrawn", "never", "outdated"] as const)(
-      "with video off (%s) says it is waiting for video to be turned on, never uploading",
+      "with video off (%s) says the clip is waiting and sends when video is back on, never uploading",
       async (reason) => {
         health.ui = { status: "closed", reason };
         pending.uploads = [{ athleteId: "joey", setId: "st-9" }];
         render(<ClipsView />);
-        await said(/1 clip: Waiting for video to be turned on/);
+        await said(/^1 clip waiting\. It sends when you turn video back on in Me\.$/);
         expect(screen.queryByText(/uploading|sending/i)).not.toBeInTheDocument();
       },
     );
+
+    it("with video off and several clips, counts them and says they send", async () => {
+      health.ui = { status: "closed", reason: "withdrawn" };
+      pending.uploads = [
+        { athleteId: "joey", setId: "st-9" },
+        { athleteId: "joey", setId: "st-10" },
+      ];
+      render(<ClipsView />);
+      await said(/^2 clips waiting\. They send when you turn video back on in Me\.$/);
+    });
   });
 });

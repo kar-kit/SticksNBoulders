@@ -160,6 +160,12 @@ export function AttachVideo({
     entry: !closed && state.status === "pending" ? {} : null,
     progress: !closed && state.status === "uploading" ? { percent: state.percent, movedAt: state.movedAt } : null,
   });
+  // A clip this camera started that the switch is now holding. The camera
+  // only knows of one it just picked; the Clips tab counts the rest.
+  const held =
+    closed && (state.status === "uploading" || state.status === "pending")
+      ? clipStatus({ consent: health.reason, now: slowNow, entry: {} })
+      : null;
   const label = status.label;
 
   const asking = ask !== "none";
@@ -231,6 +237,7 @@ export function AttachVideo({
       {GATE_ON && isClosed(health) ? (
         <div data-health-gate="video" className="flex max-w-[220px] flex-col items-end gap-1 text-right">
           <ClipStatusLine status={status} />
+          {held ? <ClipStatusLine status={held} /> : null}
           {/* The full wording, one tap away: the line above is the short form. */}
           <details className="text-ui text-muted">
             <summary className="tap flex min-h-11 cursor-pointer items-center justify-end">{HEALTH_VIDEO_OFF_MORE}</summary>
