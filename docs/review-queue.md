@@ -196,9 +196,13 @@ it on would pass every test and fall over on the first real one.
 `Content-Type` is forwarded as Appwrite reports it, under `X-Content-Type-Options:
 nosniff`. For a real clip that is the stored mime type and correct. If it ever
 is not, the browser refuses to decode rather than guessing, and the coach gets
-the player's "would not play" message — which covers a mislabelled type as well
-as a link that has been withdrawn, so it is worth checking the response headers
-before assuming the athlete revoked access.
+the player's failure line. That line names no cause: a browser reports a 404 on
+the clip URL as `MEDIA_ERR_SRC_NOT_SUPPORTED` (code 4), the same as a codec it
+cannot decode, so a mislabelled type, a withdrawn link and an HEVC original all
+look alike to the page. Only `MEDIA_ERR_NETWORK` (code 2) says "Couldn't load
+this clip. Try again."; everything else says "This clip didn't play. Try again.",
+both with Retry (`lib/video/clip-failure.ts`). Check the response headers before
+assuming anything about the athlete's access.
 
 ## Clearing
 
