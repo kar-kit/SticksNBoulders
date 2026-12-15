@@ -48,13 +48,15 @@ export interface ClipStatusLineProps {
   /** Put in front of the text, on the same line: "1 clip:". */
   prefix?: string;
   beneathLabel?: boolean;
+  /** Leave out the second, quieter line. Default: shown. */
+  showHint?: boolean;
   className?: string;
 }
 
-export function ClipStatusLine({ status, prefix, beneathLabel = false, className }: ClipStatusLineProps) {
+export function ClipStatusLine({ status, prefix, beneathLabel = false, showHint = true, className }: ClipStatusLineProps) {
   const { dot, live } = present(status.kind);
   const showText = !(beneathLabel && status.text === status.label);
-  const lines = [showText ? status.text : null, status.hint ?? null].filter((line): line is string => line !== null);
+  const lines = [showText ? status.text : null, showHint ? (status.hint ?? null) : null].filter((line): line is string => line !== null);
   if (lines.length === 0) return null;
 
   return (

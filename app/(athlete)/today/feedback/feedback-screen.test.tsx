@@ -1,10 +1,12 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { FeedbackScreen } from "./feedback-screen";
 import type { Comment } from "@/lib/review/comments";
 import type { FeedbackSet } from "@/lib/review/feedback";
 import type { MyCoach } from "@/lib/coach/link-store";
 import type { Reaction } from "@/lib/review/reactions";
+import { SLOW_AFTER_MS } from "@/lib/video/clip-status";
+import { reportLiveUpload, resetLiveUploads } from "@/lib/video/live-uploads";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ back: vi.fn(), push: vi.fn() }) }));
 
@@ -45,7 +47,24 @@ const fetchClipUrls = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/review/queue-store", () => ({ fetchClipUrls }));
 
 vi.mock("@/lib/coach/link-store", () => ({ fetchMyCoach: async () => data.coach }));
-vi.mock("@/lib/video/pending-store", () => ({ pendingUploads: async () => data.pending }));
+const pendingListeners = vi.hoisted(() => new Set<() => void>());
+vi.mock("@/lib/video/pending-store", () => ({
+  pendingUploads: async () => data.pending,
+  subscribePendingUploads: (listener: () => void) => {
+    pendingListeners.add(listener);
+    return () => void pendingListeners.delete(listener);
+  },
+}));
+/** The pending store changed: what the real store reports after a write. */
+const pendingChanged = () => act(() => pendingListeners.forEach((listener) => listener()));
+
+const health = vi.hoisted(() => ({
+  ui: { status: "open" } as { status: "open" } | { status: "closed"; reason: "withdrawn" | "never" | "outdated" },
+}));
+vi.mock("@/lib/legal/health-gate-client", () => ({
+  useHealthConsent: () => health.ui,
+  isClosed: (ui: { status: string }) => ui.status === "closed",
+}));
 
 const submitComment = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/review/comment-store", () => ({ submitComment }));
@@ -90,6 +109,9 @@ beforeEach(() => {
   data.sets = new Map();
   data.coach = RUAIRI;
   data.pending = [];
+  pendingListeners.clear();
+  health.ui = { status: "open" };
+  resetLiveUploads();
   data.fail = false;
   data.reactions = [];
   fetchFeedback.mockImplementation(async () => {
@@ -241,14 +263,95 @@ describe("Coach feedback, a long season", () => {
   });
 });
 
-describe("Coach feedback, a clip still uploading", () => {
-  it("shows the set with a pending mark so the athlete knows the coach cannot see it yet", async () => {
+describe("Coach feedback, a clip not sent yet", () => {
+  const region = () => screen.findByRole("region", { name: "Clips not sent yet" });
+  const secondSquat: FeedbackSet = { ...squat, id: "set-2", setIndex: 3, videoFileId: undefined };
+
+  it("shows the set with the shared status and says the coach cannot see it yet", async () => {
     data.pending = [{ athleteId: "joey", setId: "set-1" }];
     data.sets = new Map([["set-1", squat]]);
     render(<FeedbackScreen />);
-    const section = await screen.findByRole("region", { name: "Still uploading" });
-    expect(within(section).getByText(/Ruairi can't see it yet/)).toBeInTheDocument();
+    const section = await region();
+    expect(within(section).getByText("Not sent yet. Open SNB with signal to finish.")).toBeInTheDocument();
+    expect(within(section).getByText("Ruairi can't see it yet.")).toBeInTheDocument();
     expect(fetchFeedback).toHaveBeenCalledWith("joey", ["set-1"]);
+    expect(within(section).queryByText(/uploading/i)).not.toBeInTheDocument();
+  });
+
+  it("says Sending with the percent while this tab uploads it, then Slow after 20 seconds still", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      data.pending = [{ athleteId: "joey", setId: "set-1" }];
+      data.sets = new Map([["set-1", squat]]);
+      render(<FeedbackScreen />);
+      const section = await region();
+      act(() => reportLiveUpload("set-1", 37, Date.now()));
+      expect(within(section).getByText("Sending 37%")).toBeInTheDocument();
+      // Hint is for the camera: this row says the status and who cannot see it.
+      expect(within(section).queryByText("Keep SNB open.")).not.toBeInTheDocument();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(SLOW_AFTER_MS + 100);
+      });
+      expect(within(section).getByText("Slow signal. Still sending, 37%.")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["withdrawn", "never", "outdated"] as const)(
+    "with video off (%s) says it is waiting for video to be turned on, not uploading",
+    async (reason) => {
+      health.ui = { status: "closed", reason };
+      data.pending = [{ athleteId: "joey", setId: "set-1" }];
+      data.sets = new Map([["set-1", squat]]);
+      render(<FeedbackScreen />);
+      const section = await region();
+      expect(within(section).getByText("Waiting for video to be turned on")).toBeInTheDocument();
+      expect(within(section).queryByText(/uploading|sending/i)).not.toBeInTheDocument();
+    },
+  );
+
+  it("drops the row when the clip leaves the pending store, with no second read of the feedback", async () => {
+    data.pending = [{ athleteId: "joey", setId: "set-1" }];
+    data.sets = new Map([["set-1", squat]]);
+    render(<FeedbackScreen />);
+    await region();
+    expect(fetchFeedback).toHaveBeenCalledTimes(1);
+
+    data.pending = [];
+    pendingChanged();
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Clips not sent yet" })).not.toBeInTheDocument());
+    expect(fetchFeedback).toHaveBeenCalledTimes(1);
+  });
+
+  it("adds a row for a clip picked after the screen loaded, fetching just that set", async () => {
+    data.comments = [comment({ id: "c1" })];
+    data.sets = new Map([["set-1", squat]]);
+    render(<FeedbackScreen />);
+    await screen.findByText("Hips shot up on rep two.");
+    expect(screen.queryByRole("region", { name: "Clips not sent yet" })).not.toBeInTheDocument();
+    expect(fetchFeedback).toHaveBeenCalledTimes(1);
+
+    // The next read knows the new set; the first one did not.
+    data.sets = new Map([["set-1", squat], ["set-2", secondSquat]]);
+    data.pending = [{ athleteId: "joey", setId: "set-2" }];
+    pendingChanged();
+
+    const section = await region();
+    expect(within(section).getByText("Not sent yet. Open SNB with signal to finish.")).toBeInTheDocument();
+    expect(fetchFeedback).toHaveBeenCalledTimes(2);
+    expect(fetchFeedback).toHaveBeenLastCalledWith("joey", ["set-2"]);
+    // The card the athlete was reading is still there, unmarked and unmoved.
+    expect(screen.getByText("Hips shot up on rep two.")).toBeInTheDocument();
+  });
+
+  it("stops listening when the screen goes", async () => {
+    const { unmount } = render(<FeedbackScreen />);
+    await screen.findByText(/Nothing from Ruairi yet/);
+    expect(pendingListeners.size).toBe(1);
+    unmount();
+    expect(pendingListeners.size).toBe(0);
   });
 });
 

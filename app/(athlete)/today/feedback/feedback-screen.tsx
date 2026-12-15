@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
-import { PendingDot } from "@/components/ui/sync-mark";
+import { ClipStatusLine } from "@/components/video/clip-status-line";
 import { FeedbackCard, SetContext } from "@/components/feedback/feedback-card";
 import { useSession } from "@/lib/auth/session-context";
 import { fetchMyCoach, type MyCoach } from "@/lib/coach/link-store";
@@ -28,6 +28,8 @@ import { useReactions } from "@/lib/review/use-reactions";
 import { fetchClipUrls } from "@/lib/review/queue-store";
 import { clipSource } from "@/lib/video/clip-source";
 import { pendingUploads } from "@/lib/video/pending-store";
+import { clipStatus, type ClipStatus } from "@/lib/video/clip-status";
+import { useClipConsent, useLiveUploads, usePendingClips, useSlowClock } from "@/lib/video/use-clip-status";
 
 /**
  * Coach Feedback. The athlete half of the review loop, replacing a WhatsApp
@@ -51,7 +53,6 @@ type Loaded = {
   reactions: Reaction[];
   /** Undefined when the lookup failed; null when there is genuinely no coach. */
   coach: MyCoach | null | undefined;
-  uploading: FeedbackSet[];
   seenAt: string | null;
   /** Clips whose thread was read in the Clips gallery since (F15): not "New". */
   setSeen: SetSeenMarks;
@@ -80,14 +81,8 @@ async function loadFeedback(viewerId: string): Promise<Loaded | { status: "faile
       fetchMyCoach().catch(() => undefined),
     ]);
 
-    const spokenAbout = new Set(comments.map((comment) => comment.setId));
-    const uploading = pending
-      .filter((setId) => !spokenAbout.has(setId))
-      .map((setId) => sets.get(setId))
-      .filter((set): set is FeedbackSet => set !== undefined);
-
     const order = buildFeedback(comments, sets, viewerId, seenAt, setSeen).map((card) => card.setId);
-    return { status: "ready", comments, sets, reactions, coach, uploading, seenAt, setSeen, order };
+    return { status: "ready", comments, sets, reactions, coach, seenAt, setSeen, order };
   } catch {
     return { status: "failed" };
   }
@@ -209,6 +204,49 @@ export function FeedbackScreen() {
   const coachName =
     state.status === "ready" && state.coach?.coachName ? state.coach.coachName : "your coach";
 
+  // Clips still on the phone, live: the pending store reports its writes, so a
+  // row appears when a clip is picked and goes when it lands, without a reload.
+  const waiting = usePendingClips(viewerId);
+  const live = useLiveUploads();
+  const consent = useClipConsent();
+  const slowNow = useSlowClock((waiting ?? []).flatMap((clip) => live.get(clip.setId)?.movedAt ?? []));
+
+  const unsent = useMemo<Array<{ set: FeedbackSet; status: ClipStatus }>>(() => {
+    if (state.status !== "ready" || !waiting) return [];
+    const spokenAbout = new Set(state.comments.map((comment) => comment.setId));
+    return waiting.flatMap((clip) => {
+      const set = state.sets.get(clip.setId);
+      if (!set || spokenAbout.has(clip.setId)) return [];
+      return [{ set, status: clipStatus({ entry: clip, progress: live.get(clip.setId) ?? null, consent, now: slowNow }) }];
+    });
+  }, [state, waiting, live, consent, slowNow]);
+
+  // A clip picked after the screen loaded is not among the sets it read, and
+  // the row needs the set's numbers. Fetch just those, once per new id; ones
+  // already known are kept as they were.
+  const unknownKey =
+    state.status === "ready" && waiting
+      ? waiting
+          .filter((clip) => !state.sets.has(clip.setId))
+          .map((clip) => clip.setId)
+          .join(",")
+      : "";
+  useEffect(() => {
+    if (!unknownKey || !viewerId) return;
+    let cancelled = false;
+    void fetchFeedback(viewerId, unknownKey.split(","))
+      .then(({ sets }) => {
+        if (cancelled) return;
+        setState((current) =>
+          current.status === "ready" ? { ...current, sets: new Map([...sets, ...current.sets]) } : current,
+        );
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [unknownKey, viewerId]);
+
   return (
     <div className="pt-8 flex flex-1 flex-col gap-5 pb-6">
       <header className="flex flex-col items-start gap-1">
@@ -234,17 +272,17 @@ export function FeedbackScreen() {
         />
       ) : (
         <>
-          {state.uploading.length > 0 ? (
-            <section aria-label="Still uploading" className="flex flex-col gap-2">
-              {state.uploading.map((set) => (
+          {unsent.length > 0 ? (
+            <section aria-label="Clips not sent yet" className="flex flex-col gap-2">
+              {unsent.map(({ set, status }) => (
                 <div
                   key={set.id}
                   className="flex items-center justify-between gap-3 rounded-control border border-dashed border-border p-3"
                 >
                   <SetContext set={set} exerciseName={exerciseName(set.exerciseId)} />
-                  <span className="flex flex-none items-center gap-2 text-ui text-muted">
-                    <PendingDot />
-                    Uploading — {coachName} can&apos;t see it yet
+                  <span className="flex flex-none flex-col items-end gap-0.5 text-right">
+                    <ClipStatusLine status={status} showHint={false} />
+                    <span className="text-ui text-muted">{coachName} can&apos;t see it yet.</span>
                   </span>
                 </div>
               ))}
