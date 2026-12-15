@@ -212,20 +212,30 @@ athlete's thumb:
   on the row, never `rpe`: a set ticked without touching the cell logs **no
   RPE**, so the suggestion engine only hears a number the athlete chose. The
   cell opens the unchanged RPE sheet, which marks the prescribed chip. A
-  backoff's "until RPE" is not a target (it is when the run stops) and stays in
-  the line's note.
+  backoff's "until RPE" is not a target (it is when the run stops) and is not
+  shown on the Log row at all; it is in `lineSummaries`.
 - **The prescribed percentage**, a small muted label under the set number
   (`prescribedPercent`, with what it is of: training max, tested max, e1RM or
   the reference lift). Information only. It is the percentage the coach wrote,
   not the repriced one, and it shows on a logged row too. Backoff rows and
   rows whose load is not a percentage carry none.
 
-What the rows cannot say stays above them, as one muted line per prescription
-line that has any (`plannedNotes`): the top of a rep range, a pause, a
-percentage's basis when it is not the training max, a freeform load in the
-coach's words, a backoff rule, the coach's note. Nothing there repeats the set
-count, reps, load, RPE or video. `lineSummaries` is unchanged: Today, My
-Program and the coach's Athlete View still read it.
+Under the exercise name there is one thing and one thing only: the coach's own
+note for the line (`plannedNotes`, from `line.notes`). Nothing is derived. A
+line with no note, or one that is only whitespace, renders no element at all,
+so no list, no gap and no reserved height. The note is trimmed and shown as
+typed. When the exercise has more than one line, each note carries the
+existing set prefix, "Set 2: ..." or "Sets 1 to 3: ...", so it says which sets
+it is about; a line without a note is left out. The text wraps, so it reads at
+360px. The accessible name of the list is "<Exercise> coach notes".
+
+This drops five things the Log row used to say (13 Dec 2026): the capped
+line's ceiling ("Stop at RPE 8", added after Kenny's review of #195 because
+the dashed target reads as "aim for 8"), the pause, the backoff rule, the top
+of a rep range and a freeform load. Nothing else on the row shows them. They
+are still in `lineSummaries`, which Today, My Program, the coach's Athlete View
+and the read API read unchanged, and the pause still rides in the snapshot
+stored on each set.
 
 ## Duplicate week and copy program (Order 20)
 
@@ -375,8 +385,9 @@ most lines have none, so it is an option a line carries (F34, below). Each is a
 one-field `updatePrescription` like every other cell; the pause field takes
 `2`, `2s` or `2 sec`. `copyWeekPlan` carries them, and `copyPrescription`
 copies them through `lineContent` untouched. The athlete reads them in
-`lineSummaries` -- "3 × 5 · 2s pause · 152.5 kg (75%) · +2 warm-up" -- on Log
-Session, Today, My Program and the coach's Athlete View. Display only: the
+`lineSummaries` -- "3 × 5 · 2s pause · 152.5 kg (75%) · +2 warm-up" -- on
+Today, My Program and the coach's Athlete View (not on Log Session, whose rows
+carry the warm-ups and whose pause is in the stored snapshot). Display only: the
 logger's rows and the snapshot stored on a set (so the CSV's Prescription
 column) are unchanged. A line written with neither writes the row it did
 before v15, so only setting one needs the columns to exist.

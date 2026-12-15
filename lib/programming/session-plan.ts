@@ -1,7 +1,7 @@
 import type { SetForEstimate } from "@/lib/strength/e1rm";
 import { resolveMaxes, type EstimatedInput, type MaxKind, type ReferenceMaxEntry } from "@/lib/strength/reference-max";
 import type { PrescribableRpe } from "@/lib/logging/set";
-import { formatNumber, resolvePrefill, suggestionNote, type Suggestion } from "@/lib/logging/prefill";
+import { resolvePrefill, suggestionNote, type Suggestion } from "@/lib/logging/prefill";
 import { offerFromEasySet, offerStepKg } from "@/lib/strength/easy-set-offer";
 import type { PlannedRow, PrescribedPercent } from "@/lib/logging/plan";
 import { loadNumber, type UnitPreference } from "@/lib/units";
@@ -473,7 +473,7 @@ function backoffSummary(line: Prescription, targets: readonly SetTarget[]): stri
  * aim at: an RPE line's number, or a capped line's ceiling.
  *
  * Never a backoff's "until RPE": that is when the run stops, not what this
- * set should feel like, and it stays in the line's note (`plannedNotes`).
+ * set should feel like. It is in `lineSummaries` and nowhere on the Log row.
  * The cell only ever DISPLAYS this; what the athlete logs is whatever they
  * pick on the sheet, and nothing when they pick nothing.
  */
@@ -487,59 +487,35 @@ export function prescribedPercentOf(target: SetTarget | null): PrescribedPercent
 }
 
 /**
- * What the set rows cannot say, one string per prescription line that has any;
- * empty when the rows say it all. This is what stays above them (Order 22),
- * now that the rows carry the rest.
+ * The coach's own words for the Log screen: one string per prescription line
+ * that has a note, empty when none does. This is the line under the exercise
+ * name, and it carries nothing but what the coach typed in `line.notes`.
  *
- * Carried by the rows, so left out here: the set count (the rows), the reps
- * (the reps cell), a fixed or resolved load (the load cell), a percentage (the
- * label under the set number), an RPE target (the RPE cell), the video ask
- * (the camera badge), the warm-ups (their own W rows) and "from today's top
- * set" (the row's Suggested marker and note).
+ * Nothing is derived. A capped line's ceiling, the top of a rep range, a
+ * pause, a percentage's basis, a freeform load and a backoff rule are all
+ * left to the rows and to `lineSummaries` (Today, My Program, the coach's
+ * Athlete View and the read API); none of them is repeated here. A note that
+ * is empty or only whitespace counts as no note, so a line without one adds
+ * nothing and a block with none gets no element at all.
  *
- * Kept, because nothing on a row shows it: the top of a rep range (the cell
- * holds the bottom), a pause, a percentage's basis when it is not the training
- * max, a freeform load in the coach's words, a backoff rule, and the coach's
- * note on the line.
- *
- * Kept for a capped line only: that its RPE is a ceiling ("Stop at RPE 8"),
- * not a target. The row shows the number dashed, which reads as "aim for 8";
- * this is the one line that says stop there (Kenny's review of #195). An
- * uncapped RPE line gets no such line.
- *
- * With more than one line on the exercise each says which sets it is about,
- * since a pause on set 1 is not a pause on set 4.
+ * With more than one line on the exercise each says which sets it is about
+ * ("Set 2: ..." or "Sets 1 to 3: ..."), since a note on set 1 is not a note
+ * on set 4.
  */
 export function plannedNotes(exercise: PlannedExercise, targets: readonly SetTarget[]): string[] {
   const several = exercise.lines.length > 1;
   const notes: string[] = [];
   for (const line of exercise.lines) {
-    const own = targets.filter((t) => t.prescriptionId === line.id);
-    const first = own.find((t) => !t.backoff);
-    const parts: string[] = [];
-    if (first?.kind === "capped" && first.rpe !== null) parts.push(`Stop at RPE ${formatNumber(first.rpe)}`);
-    if (line.reps !== null && line.repMax !== null && line.repMax !== line.reps) {
-      parts.push(`${repsLabel(line.reps, line.repMax)} reps`);
-    }
-    if (line.pauseSeconds) parts.push(`${line.pauseSeconds}s pause`);
-    if (first?.percentLabel && first.percentLabel.basis !== BASIS_WORDS.training) {
-      parts.push(`% of ${first.percentLabel.basis}`);
-    }
-    if (first?.kind === "freeform" && first.display) parts.push(first.display);
-    const rule = readBackoff(line.backoff);
-    if (rule) {
-      const cap = rule.kind === "drop" && rule.maxSets !== null ? `, max ${rule.maxSets}` : "";
-      parts.push(`backoff: ${backoffDisplay(rule, null)}${cap}`);
-    }
-    if (line.notes) parts.push(line.notes);
-    if (parts.length === 0) continue;
+    const text = line.notes?.trim();
+    if (!text) continue;
     let which = "";
+    const own = targets.filter((t) => t.prescriptionId === line.id);
     if (several && own.length > 0) {
       const numbers = own.map((t) => t.setNumber);
       const [from, to] = [Math.min(...numbers), Math.max(...numbers)];
       which = from === to ? `Set ${from}: ` : `Sets ${from} to ${to}: `;
     }
-    notes.push(`${which}${parts.join(" · ")}`);
+    notes.push(`${which}${text}`);
   }
   return notes;
 }

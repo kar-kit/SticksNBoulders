@@ -249,64 +249,76 @@ describe("stamping the rows", () => {
   });
 });
 
-describe("what stays above the rows", () => {
+describe("the coach's note under the exercise name", () => {
   const notes = (plan: ReturnType<typeof day>, logged: Parameters<typeof targetsFor>[2] = []) =>
     plannedNotes(plan, targetsFor(plan, MAXES, logged));
 
-  it("says nothing for a block the rows describe in full: percentages, RPEs, video, warm-ups", () => {
+  it("says nothing for a block with no coach's note, however much else the line prescribes", () => {
     expect(notes(joeysSquat(null))).toEqual([]);
     expect(notes(day(line({ setCount: 3, reps: 5, load: "142.5", warmupSets: 2, videoRequired: true })))).toEqual([]);
     expect(notes(day(line({ setCount: 3, reps: 5, load: "@8" })))).toEqual([]);
     expect(notes(day(line({ load: null })))).toEqual([]);
   });
 
-  it("keeps a pause, and only the pause", () => {
-    expect(notes(day(line({ setCount: 3, reps: 5, load: "75%", pauseSeconds: 2, videoRequired: true })))).toEqual([
-      "2s pause",
-    ]);
+  it("derives nothing: a pause, a backoff, a rep range, a basis and a freeform load add no text", () => {
+    expect(notes(day(line({ setCount: 3, reps: 5, load: "75%", pauseSeconds: 2, videoRequired: true })))).toEqual([]);
+    expect(notes(day(line({ reps: 3, load: "@8", backoff: "3 x 90%" })))).toEqual([]);
+    expect(
+      notes(day(line({ reps: 3, load: "@8", backoff: "-5% until @9 max 4" })), [
+        { loadKg: 180, reps: 3, rpe: 8, isWarmup: false },
+      ]),
+    ).toEqual([]);
+    expect(notes(day(line({ setCount: 3, reps: 8, repMax: 10, load: "70%" })))).toEqual([]);
+    expect(notes(day(line({ load: "90% of tested" })))).toEqual([]);
+    expect(notes(day(line({ load: "heavy single, belt on" })))).toEqual([]);
   });
 
-  it("keeps a backoff rule without repeating its set count, reps or load", () => {
-    expect(notes(day(line({ reps: 3, load: "@8", backoff: "3 x 90%" })))).toEqual(["backoff: 90% of top set"]);
-    const drop = notes(day(line({ reps: 3, load: "@8", backoff: "-5% until @9 max 4" })), [
-      { loadKg: 180, reps: 3, rpe: 8, isWarmup: false },
-    ]);
-    expect(drop).toEqual(["backoff: top set −5%, until RPE 9, max 4"]);
-    expect(drop[0]).not.toMatch(/180|kg|× /);
-  });
-
-  it("keeps the coach's note and the coach's own words for a load the app cannot read", () => {
+  it("gives the coach's note exactly as typed, and only the note, when the line has other prescription", () => {
     expect(notes(day(line({ load: "heavy single, belt on", notes: "film from the side" })))).toEqual([
-      "heavy single, belt on · film from the side",
+      "film from the side",
     ]);
+    expect(
+      notes(day(line({ setCount: 2, reps: 5, load: "75% @8", pauseSeconds: 3, backoff: "2 x 90%", notes: "belt", videoRequired: true }))),
+    ).toEqual(["belt"]);
   });
 
-  it("keeps the top of a rep range, which the reps cell cannot hold", () => {
-    expect(notes(day(line({ setCount: 3, reps: 8, repMax: 10, load: "70%" })))).toEqual(["8–10 reps"]);
+  it("trims the note, and counts one that is only whitespace as no note", () => {
+    expect(notes(day(line({ notes: "  brace hard \n" })))).toEqual(["brace hard"]);
+    expect(notes(day(line({ notes: "   " })))).toEqual([]);
+    expect(notes(day(line({ notes: "\n\t" })))).toEqual([]);
+    expect(notes(day(line({ notes: "" })))).toEqual([]);
   });
 
-  it("keeps a percentage's basis when it is not the training max, and says nothing for the default", () => {
-    expect(notes(day(line({ load: "90% of tested" })))).toEqual(["% of tested max"]);
-    expect(notes(day(line({ load: "70% of training" })))).toEqual([]);
-  });
-
-  it("puts everything on one line, joined, and never repeats what the rows show", () => {
-    const [only, ...rest] = notes(
-      day(line({ setCount: 2, reps: 5, load: "75% @8", pauseSeconds: 3, backoff: "2 x 90%", notes: "belt", videoRequired: true })),
-    );
-    expect(rest).toEqual([]);
-    // The line is capped, so its ceiling leads; the 8 as a target is on the rows.
-    expect(only).toBe("Stop at RPE 8 · 3s pause · backoff: 90% of top set · belt");
-    expect(only).not.toMatch(/75|video|kg|2 × 5/);
-  });
-
-  it("says which sets a note is about once an exercise has more than one line", () => {
+  it("says which sets a note is about once an exercise has more than one line, and only for lines with a note", () => {
     const plan = day(
-      line({ setCount: 2, reps: 5, load: "75%", pauseSeconds: 2 }),
+      line({ setCount: 2, reps: 5, load: "75%", pauseSeconds: 2, notes: "  fast out of the hole " }),
       line({ setCount: 3, reps: 8, load: "60%" }),
       line({ setCount: 1, reps: 3, load: "@8", notes: "slow eccentric" }),
+      line({ setCount: 2, reps: 3, load: "70%", notes: "   " }),
     );
-    expect(notes(plan)).toEqual(["Sets 1 to 2: 2s pause", "Set 6: slow eccentric"]);
+    expect(notes(plan)).toEqual(["Sets 1 to 2: fast out of the hole", "Set 6: slow eccentric"]);
+  });
+
+  it("gives no prefix to a line that has no sets to say it is about, even among several lines", () => {
+    const plan = day(
+      line({ setCount: 2, reps: 5, load: "75%", notes: "first" }),
+      line({ setCount: 1, reps: 3, load: "80%", notes: "second" }),
+    );
+    // Targets for the first line only: the second has no set numbers to name.
+    const targets = targetsFor(plan, MAXES).filter((t) => t.prescriptionId === plan.lines[0].id);
+    expect(plannedNotes(plan, targets)).toEqual(["Sets 1 to 2: first", "second"]);
+  });
+
+  it("keeps the line breaks of a multi-line note and trims only its ends", () => {
+    expect(notes(day(line({ notes: "\n Brace.\nDrive through the floor.\n\nBreathe out at the top. \n" })))).toEqual([
+      "Brace.\nDrive through the floor.\n\nBreathe out at the top.",
+    ]);
+  });
+
+  it("gives no prefix to a single line, even one with several sets", () => {
+    expect(notes(day(line({ setCount: 4, reps: 3, load: "80%", notes: "pause on the chest" })))).toEqual([
+      "pause on the chest",
+    ]);
   });
 
   it("leaves lineSummaries, which Today, My Program and the coach's Athlete View read, saying everything", () => {
