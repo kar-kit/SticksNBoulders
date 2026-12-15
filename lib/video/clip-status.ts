@@ -49,8 +49,8 @@ export interface ClipStatus {
 
 /** The part of a pending-store entry this reads. The store's own type has more. */
 export interface PendingEntryView {
-  startedAt: number;
-  attempts: number;
+  startedAt?: number;
+  attempts?: number;
   /** Not read yet: parking (PR B) arrives with its own state. */
   parkedAt?: number;
 }

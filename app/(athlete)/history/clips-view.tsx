@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PendingDot } from "@/components/ui/sync-mark";
+import { ClipStatusLine } from "@/components/video/clip-status-line";
 import { useArrivals } from "@/components/ui/motion";
 import { ClipThumb } from "@/components/video/clip-thumb";
 import { useSession } from "@/lib/auth/session-context";
@@ -13,7 +14,8 @@ import { subscribeToQueue } from "@/lib/offline/client";
 import type { QueuedOp } from "@/lib/offline/queue";
 import { useUnits } from "@/lib/profile/units-context";
 import type { ClipSet } from "@/lib/review/queue";
-import { pendingUploads } from "@/lib/video/pending-store";
+import { clipCountLabel, clipStatus, summariseClipStatuses } from "@/lib/video/clip-status";
+import { useClipConsent, useLiveUploads, usePendingClips, useSlowClock } from "@/lib/video/use-clip-status";
 import { fetchMyClips } from "@/lib/video/my-clips-store";
 import {
   clipLabel,
@@ -73,7 +75,6 @@ export function ClipsView() {
   const [lift, setLift] = useState<string | null>(null);
   const [entries, setEntries] = useState<Record<string, Entry>>({});
   const [ops, setOps] = useState<QueuedOp[]>([]);
-  const [uploading, setUploading] = useState(0);
 
   useEffect(() => subscribeToQueue(setOps), []);
 
@@ -100,20 +101,22 @@ export function ClipsView() {
     void readFirst(athleteId, forKey).then((next) => setEntries((current) => ({ ...current, [forKey]: next })));
   };
 
-  // Clips still on their way up from this phone have no row to show yet; one
-  // line says so, rather than the grid looking like it lost them.
-  useEffect(() => {
-    if (!athleteId) return;
-    let cancelled = false;
-    void pendingUploads()
-      .then((pending) => {
-        if (!cancelled) setUploading(pending.filter((upload) => upload.athleteId === athleteId).length);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [athleteId]);
+  // Clips still on this phone have no row to show yet; one line says so,
+  // rather than the grid looking like it lost them. Live: the pending store
+  // reports its writes, so the count follows a clip going up or arriving.
+  const waiting = usePendingClips(athleteId);
+  const live = useLiveUploads();
+  const consent = useClipConsent();
+  const slowNow = useSlowClock((waiting ?? []).flatMap((clip) => live.get(clip.setId)?.movedAt ?? []));
+  const summary = useMemo(
+    () =>
+      summariseClipStatuses(
+        (waiting ?? []).map((clip) =>
+          clipStatus({ entry: clip, progress: live.get(clip.setId) ?? null, consent, now: slowNow }),
+        ),
+      ),
+    [waiting, live, consent, slowNow],
+  );
 
   const loadMore = async () => {
     if (entry.status !== "ready" || !entry.cursor || entry.more === "loading") return;
@@ -183,11 +186,11 @@ export function ClipsView() {
         </div>
       ) : null}
 
-      {uploading > 0 ? (
-        <p role="status" className="m-0 flex items-center gap-2 text-caption text-muted">
-          <PendingDot />
-          {uploading === 1 ? "1 clip is" : `${uploading} clips are`} still uploading from this phone.
-        </p>
+      {summary ? (
+        <ClipStatusLine
+          status={{ kind: summary.kind, label: summary.text, text: summary.text }}
+          prefix={`${clipCountLabel(summary.count)}:`}
+        />
       ) : null}
 
       {entry.status === "loading" ? (

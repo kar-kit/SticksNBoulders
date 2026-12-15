@@ -4,6 +4,8 @@ import { ClipsView } from "./clips-view";
 import type { ClipSet } from "@/lib/review/queue";
 import type { QueuedOp } from "@/lib/offline/queue";
 import type { ClipPageRequest } from "@/lib/video/my-clips-store";
+import { SLOW_AFTER_MS } from "@/lib/video/clip-status";
+import { reportLiveUpload, resetLiveUploads } from "@/lib/video/live-uploads";
 
 vi.mock("next/link", () => ({
   default: ({ children, href, ...rest }: { children: React.ReactNode; href: string }) => (
@@ -44,8 +46,22 @@ vi.mock("@/lib/offline/client", () => ({
   },
 }));
 
-const pending = vi.hoisted(() => ({ uploads: [] as { athleteId: string; setId: string }[] }));
-vi.mock("@/lib/video/pending-store", () => ({ pendingUploads: async () => pending.uploads }));
+const pending = vi.hoisted(() => ({
+  uploads: [] as { athleteId: string; setId: string }[],
+  listeners: new Set<() => void>(),
+}));
+vi.mock("@/lib/video/pending-store", () => ({
+  pendingUploads: async () => pending.uploads,
+  subscribePendingUploads: (listener: () => void) => {
+    pending.listeners.add(listener);
+    return () => void pending.listeners.delete(listener);
+  },
+}));
+
+const health = vi.hoisted(() => ({
+  ui: { status: "open" } as { status: "open" } | { status: "closed"; reason: "withdrawn" | "never" | "outdated" },
+}));
+vi.mock("@/lib/legal/health-gate-client", () => ({ useHealthConsent: () => health.ui }));
 
 // Posters are F12's business and tested there; here a thumbnail is a box.
 vi.mock("@/lib/video/poster-cache", () => ({ usePosterUrl: () => null }));
@@ -79,6 +95,9 @@ beforeEach(() => {
   units.unit = "kg";
   queue.ops = [];
   pending.uploads = [];
+  pending.listeners.clear();
+  health.ui = { status: "open" };
+  resetLiveUploads();
   fetchMyClips.mockResolvedValue({ clips: [], cursor: null });
 });
 
@@ -216,12 +235,94 @@ describe("offline", () => {
     expect(within(tiles()[1]).queryByLabelText("Queued, will sync")).not.toBeInTheDocument();
   });
 
-  it("says when clips are still uploading from this phone", async () => {
-    pending.uploads = [
-      { athleteId: "joey", setId: "st-9" },
-      { athleteId: "someone-else", setId: "st-8" },
-    ];
-    render(<ClipsView />);
-    expect(await screen.findByText(/1 clip is still uploading from this phone/)).toBeInTheDocument();
+  describe("the clips still on this phone", () => {
+    const line = () => document.querySelector("[data-clip-status]");
+    /** The whole line as one string: the count and the status sit in separate nodes. */
+    const said = async (text: RegExp) => waitFor(() => expect(line()?.textContent ?? "").toMatch(text));
+
+    it("says a clip is not sent yet when nothing is moving it, counting only this athlete's", async () => {
+      pending.uploads = [
+        { athleteId: "joey", setId: "st-9" },
+        { athleteId: "someone-else", setId: "st-8" },
+      ];
+      render(<ClipsView />);
+      await said(/1 clip: Not sent yet\. Open SNB with signal to finish\./);
+      expect(line()).toHaveAttribute("data-clip-status", "waiting");
+    });
+
+    it("says nothing when no clip is waiting", async () => {
+      render(<ClipsView />);
+      await screen.findByText("No clips yet");
+      expect(line()).toBeNull();
+    });
+
+    it("follows the store while the screen is open: a clip arriving, then leaving", async () => {
+      render(<ClipsView />);
+      await screen.findByText("No clips yet");
+
+      pending.uploads = [{ athleteId: "joey", setId: "st-9" }];
+      act(() => pending.listeners.forEach((listener) => listener()));
+      await said(/1 clip: Not sent yet/);
+
+      pending.uploads = [
+        { athleteId: "joey", setId: "st-9" },
+        { athleteId: "joey", setId: "st-10" },
+      ];
+      act(() => pending.listeners.forEach((listener) => listener()));
+      await said(/2 clips: Not sent yet/);
+
+      pending.uploads = [];
+      act(() => pending.listeners.forEach((listener) => listener()));
+      await waitFor(() => expect(line()).toBeNull());
+    });
+
+    it("stops listening when the screen goes", async () => {
+      const { unmount } = render(<ClipsView />);
+      await screen.findByText("No clips yet");
+      expect(pending.listeners.size).toBe(1);
+      unmount();
+      expect(pending.listeners.size).toBe(0);
+    });
+
+    it("says Sending, with the percent, for a clip this tab is uploading", async () => {
+      pending.uploads = [{ athleteId: "joey", setId: "st-9" }];
+      render(<ClipsView />);
+      await said(/1 clip: Not sent yet/);
+      act(() => reportLiveUpload("st-9", 37, Date.now()));
+      await said(/1 clip: Sending 37%/);
+      expect(screen.queryByText(/uploading/i)).not.toBeInTheDocument();
+    });
+
+    it("goes to the slow line after 20 seconds without movement, and back when it moves", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        pending.uploads = [{ athleteId: "joey", setId: "st-9" }];
+        render(<ClipsView />);
+        await said(/1 clip: Not sent yet/);
+        act(() => reportLiveUpload("st-9", 37, Date.now()));
+        await said(/Sending 37%/);
+
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(SLOW_AFTER_MS + 100);
+        });
+        expect(line()?.textContent).toMatch(/Slow signal\. Still sending, 37%\./);
+
+        act(() => reportLiveUpload("st-9", 40, Date.now()));
+        expect(line()?.textContent).toMatch(/Sending 40%/);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it.each(["withdrawn", "never", "outdated"] as const)(
+      "with video off (%s) says it is waiting for video to be turned on, never uploading",
+      async (reason) => {
+        health.ui = { status: "closed", reason };
+        pending.uploads = [{ athleteId: "joey", setId: "st-9" }];
+        render(<ClipsView />);
+        await said(/1 clip: Waiting for video to be turned on/);
+        expect(screen.queryByText(/uploading|sending/i)).not.toBeInTheDocument();
+      },
+    );
   });
 });
