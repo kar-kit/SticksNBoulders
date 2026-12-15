@@ -137,6 +137,23 @@ describe("an opened clip", () => {
     expect(queue.fetchClipUrls).toHaveBeenCalledWith(["file-bench-clip"]);
   });
 
+  it("says it could not load the clip, with a Retry that mints the URL again", async () => {
+    queue.fetchClipUrls
+      .mockResolvedValueOnce(new Map())
+      .mockResolvedValueOnce(new Map([["file-bench-clip", "/api/clip/file-bench-clip?t=again"]]));
+    const user = userEvent.setup();
+    render(<AthleteVideos {...props} openClipId="bench-clip" />);
+    const dialog = await screen.findByRole("dialog", { name: /Bench Press/ });
+
+    expect(await within(dialog).findByText("Couldn't load this clip. Try again.")).toBeInTheDocument();
+    expect(within(dialog).queryByText(/could not be loaded/)).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Retry" }));
+
+    await waitFor(() => expect(dialog.querySelector("video")).toHaveAttribute("src", "/api/clip/file-bench-clip?t=again"));
+    expect(queue.fetchClipUrls).toHaveBeenCalledTimes(2);
+    expect(within(dialog).queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+  });
+
   it("points a waiting clip at the Review queue, where commenting happens", async () => {
     render(<AthleteVideos {...props} openClipId="squat-clip" />);
     const dialog = await screen.findByRole("dialog", { name: /Squat/ });

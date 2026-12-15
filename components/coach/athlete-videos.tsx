@@ -309,6 +309,8 @@ function ClipDialog({
 }) {
   const heading = useId();
   const [src, setSrc] = useState<{ clipId: string; url: string | null } | null>(null);
+  // Bumped by Retry when no URL could be minted, so the effect below runs again.
+  const [mintAttempt, setMintAttempt] = useState(0);
   // F26: the thread is on screen, so it is read -- up to what is shown. Not
   // while the dialog fades out, which is the coach leaving it.
   useMarkThreadRead(leaving ? null : row.id, comments);
@@ -325,7 +327,7 @@ function ClipDialog({
     return () => {
       cancelled = true;
     };
-  }, [row.id, row.videoFileId, row.videoProxyId]);
+  }, [row.id, row.videoFileId, row.videoProxyId, mintAttempt]);
 
   // The ticket lasts five minutes; ClipPlayer asks for a new one when a seek
   // past that fails.
@@ -368,7 +370,12 @@ function ClipDialog({
             clipId={row.id}
             hint="Space plays, arrows step a frame."
             refreshSrc={refreshSrc}
-            unavailable={current && current.url === null ? "The video for this clip could not be loaded." : undefined}
+            unavailable={current && current.url === null ? "Couldn't load this clip. Try again." : undefined}
+            onRetryUnavailable={() => {
+              // Back to "Loading the clip…" while the mint runs again.
+              setSrc(null);
+              setMintAttempt((n) => n + 1);
+            }}
           />
           <div className="flex min-w-0 flex-col gap-4">
             {row.notes ? (

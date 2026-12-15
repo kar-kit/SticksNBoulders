@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from "react";
 import { cn } from "@/lib/cn";
+import { clipFailureView, mediaFailureOf, type MediaFailure } from "@/lib/video/clip-failure";
 
 /**
  * The video, and the controls a form review actually needs.
@@ -52,9 +53,17 @@ export interface ClipPlayerProps {
    */
   refreshSrc?: () => Promise<boolean>;
   /**
-   * What to say when the clip will not play. The default is the coach's
-   * reading (the athlete's phone, the athlete's access); the athlete's own
-   * gallery passes its own words.
+   * Gives the failure line a Retry button when `unavailable` is showing, for a
+   * parent whose URL could not be minted. It re-runs the mint; this component
+   * has no URL to retry. Absent, the line has no button (the athlete's screen,
+   * the Review Queue's own banner).
+   */
+  onRetryUnavailable?: () => void;
+  /**
+   * What to say when the clip will not play. Left out, the player reads the
+   * browser's media error and says what it can know (lib/video/clip-failure.ts)
+   * with a Retry where retrying can help. The athlete's own gallery passes its
+   * own words, which replace all of that: no classes, no Retry.
    */
   failedMessage?: string;
   /**
@@ -66,9 +75,6 @@ export interface ClipPlayerProps {
   shortcuts?: "window" | "none";
 }
 
-const COACH_FAILED =
-  "This clip would not play. It may still be uploading from their phone, or the athlete may have withdrawn access.";
-
 /** Each shell's press, gated so neither leaks into the other. */
 const CONTROL = "coach:transition-control coach:press athlete:tap";
 
@@ -77,24 +83,70 @@ const STEP =
 
 const QUEUE_HINT = "Space plays, arrows step a frame. Enter skips; ⌘/Ctrl + Enter comments and moves on.";
 
+/** 44 px, because a coach on a trackpad still lands on it first time. */
+function RetryButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn(
+        "inline-flex min-h-11 min-w-11 items-center justify-center rounded-chip border border-border px-4 text-ui font-medium text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-line",
+        CONTROL,
+      )}
+    >
+      Retry
+    </button>
+  );
+}
+
+/**
+ * The words for a clip that gave up. A caller's own `message` (the athlete's
+ * gallery) is shown as given. Otherwise the class decides, and Retry appears
+ * only where trying again can help.
+ */
+function FailureLine({
+  message,
+  failure,
+  onRetry,
+}: {
+  message: string | undefined;
+  failure: MediaFailure;
+  onRetry: () => void;
+}) {
+  if (message !== undefined) return <>{message}</>;
+  const view = clipFailureView(failure);
+  return (
+    <>
+      <p role="alert" className="m-0">
+        {view.message}
+      </p>
+      {view.retry ? <RetryButton onClick={onRetry} /> : null}
+    </>
+  );
+}
+
 export function ClipPlayer({
   src,
   clipId,
   unavailable,
   hint = QUEUE_HINT,
   refreshSrc,
-  failedMessage = COACH_FAILED,
+  onRetryUnavailable,
+  failedMessage,
   shortcuts = "window",
 }: ClipPlayerProps) {
   const video = useRef<HTMLVideoElement>(null);
   const [speed, setSpeed] = useState<number>(0.5);
   const [loop, setLoop] = useState(true);
-  // Which clip failed, rather than whether one did. A boolean would need an
-  // effect to clear it when the clip changes, and an effect that resets state
-  // on every prop change is a render the screen does not need -- the id it
-  // failed on answers the question directly.
-  const [failedClip, setFailedClip] = useState<string | null>(null);
-  const failed = failedClip === clipId;
+  // Which clip failed, and how, rather than whether one did. A boolean would
+  // need an effect to clear it when the clip changes, and an effect that resets
+  // state on every prop change is a render the screen does not need: the id
+  // it failed on answers the question directly.
+  const [failedClip, setFailedClip] = useState<{ clipId: string; failure: MediaFailure } | null>(null);
+  const failure = failedClip?.clipId === clipId ? failedClip.failure : null;
+  const failed = failure !== null;
+  // Bumped by Retry so the <video> is a new element, not the one that gave up.
+  const [attempt, setAttempt] = useState(0);
   // The clip whose src is a refresh that has not loaded yet. An error then is
   // not expiry -- revoked access, a file still uploading -- so it is final.
   // Cleared once the fresh src loads, so the next expiry gets its own refresh.
@@ -102,9 +154,15 @@ export function ClipPlayer({
   // Where the coach was, so a refresh lands back on the same frame.
   const resumeAt = useRef<{ time: number; playing: boolean } | null>(null);
 
-  const onError = () => {
+  const onError = (event: SyntheticEvent<HTMLVideoElement>) => {
+    // The code of this error decides the words, but only if nothing cures the
+    // failure first. A first error that a fresh ticket might cure is not shown:
+    // an expired ticket is a 404 and a 404 is code 4, the same as a codec this
+    // browser lacks. If the re-mint itself fails (offline, say), this first
+    // code is the only evidence there is, so it is kept for that case.
+    const observed = mediaFailureOf(event.currentTarget.error);
     if (!refreshSrc || refreshing.current === clipId) {
-      setFailedClip(clipId);
+      setFailedClip({ clipId, failure: observed });
       return;
     }
     const element = video.current;
@@ -113,9 +171,21 @@ export function ClipPlayer({
     const forClip = clipId;
     void refreshSrc()
       .catch(() => false)
+      // No fresh URL: the media error we have is the first one. Code 2 stays
+      // the network line (the coach is offline); code 4 stays neutral.
       .then((ok) => {
-        if (!ok) setFailedClip(forClip);
+        if (!ok) setFailedClip({ clipId: forClip, failure: observed });
       });
+  };
+
+  // Retry starts the clip over as a new element. The old ticket may be the
+  // thing that died, so the existing expiry path does the rest: the first
+  // error on the new element mints a fresh URL once, the second is final.
+  const retry = () => {
+    refreshing.current = null;
+    resumeAt.current = null;
+    setFailedClip(null);
+    setAttempt((n) => n + 1);
   };
 
   const onLoadedMetadata = () => {
@@ -179,7 +249,7 @@ export function ClipPlayer({
           <video
             // Keyed on the clip so switching swaps the element rather than
             // mutating one that is mid-decode, which strands the old frame.
-            key={clipId}
+            key={`${clipId}:${attempt}`}
             ref={video}
             src={src}
             // A new clip fades up rather than cutting in, so a switch reads
@@ -193,8 +263,10 @@ export function ClipPlayer({
             onLoadedMetadata={onLoadedMetadata}
           />
         ) : (
-          <div className="flex size-full items-center justify-center p-6 text-center text-ui text-muted">
-            {failed ? failedMessage : (unavailable ?? "Loading the clip…")}
+          <div className="flex size-full flex-col items-center justify-center gap-3 p-6 text-center text-ui text-muted">
+            {failure ? <FailureLine message={failedMessage} failure={failure} onRetry={retry} /> : null}
+            {!failed ? (unavailable ?? "Loading the clip…") : null}
+            {!failed && unavailable && onRetryUnavailable ? <RetryButton onClick={onRetryUnavailable} /> : null}
           </div>
         )}
       </div>
