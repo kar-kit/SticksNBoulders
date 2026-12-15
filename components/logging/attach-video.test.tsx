@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { attachClipToSet } from "@/lib/video/upload";
 import { AttachVideo } from "./attach-video";
@@ -153,5 +153,51 @@ describe("a clip that did not finish but was kept", () => {
     expect(status.closest("[data-upload]")).toHaveAttribute("data-upload", "failed");
     expect(screen.getByRole("button", { name: "Add video" })).toBeEnabled();
     expect(onAttached).not.toHaveBeenCalled();
+  });
+});
+
+describe("the camera's touch target and upload bar", () => {
+  it("is a 44px target, plain or asked for, without moving to a bigger size", () => {
+    const { unmount } = render_("none");
+    expect(screen.getByRole("button", { name: "Add video" })).toHaveClass("min-h-11");
+    unmount();
+    render_("prompt");
+    expect(screen.getByRole("button", { name: "Add video" })).toHaveClass("min-h-11");
+  });
+
+  it("draws the shared upload bar, with its percent clamped to 0 to 100", async () => {
+    let report: (percent: number) => void = () => {};
+    let finish: () => void = () => {};
+    vi.mocked(attachClipToSet).mockImplementationOnce(
+      (_setId, _athleteId, _file, options) =>
+        new Promise((resolve) => {
+          report = options?.onProgress ?? report;
+          finish = () => resolve({ ok: true, fileId: "f1" });
+        }),
+    );
+    const { container } = render_("none");
+    await userEvent
+      .setup()
+      .upload(
+        container.querySelector("input[type=file]") as HTMLInputElement,
+        new File(["x"], "squat.mp4", { type: "video/mp4" }),
+      );
+
+    const bar = await screen.findByRole("progressbar", { name: "Video uploading" });
+    expect(bar).toHaveAttribute("aria-valuenow", "0");
+
+    act(() => report(37));
+    expect(bar).toHaveAttribute("aria-valuenow", "37");
+    expect(bar.firstElementChild).toHaveStyle({ width: "37%" });
+
+    act(() => report(140));
+    expect(bar).toHaveAttribute("aria-valuenow", "100");
+    expect(bar.firstElementChild).toHaveStyle({ width: "100%" });
+
+    act(() => report(-5));
+    expect(bar).toHaveAttribute("aria-valuenow", "0");
+
+    act(() => finish());
+    await vi.waitFor(() => expect(screen.queryByRole("progressbar")).not.toBeInTheDocument());
   });
 });
