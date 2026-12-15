@@ -5,6 +5,7 @@ import {
   PARK_AFTER_MS,
   ageAnchor,
   capReached,
+  hasBeenParked,
   failureCounts,
   isParked,
   shouldPark,
@@ -134,5 +135,18 @@ describe("which failed passes count as an attempt", () => {
   it("treats a missing confirmed count as zero", () => {
     expect(failureCounts({ ...failure, uploadedCount: 1 }, { confirmedBefore: undefined, online: true })).toBe(false);
     expect(failureCounts(failure, { confirmedBefore: undefined, online: true })).toBe(true);
+  });
+});
+
+describe("hasBeenParked", () => {
+  it("is true for a clip parked now or parked once and retried, false for one never parked", () => {
+    expect(hasBeenParked({ startedAt: 1 })).toBe(false);
+    expect(hasBeenParked({ startedAt: 1, parkedAt: 5 })).toBe(true);
+    expect(hasBeenParked({ startedAt: 1, unparkedAt: 9 })).toBe(true);
+  });
+
+  it("is not fooled by a held-for-consent clock or a damaged field", () => {
+    expect(hasBeenParked({ startedAt: 1, heldAt: 5 })).toBe(false);
+    expect(hasBeenParked({ unparkedAt: Number.NaN, parkedAt: undefined })).toBe(false);
   });
 });

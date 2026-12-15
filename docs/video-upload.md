@@ -66,10 +66,24 @@ the blob in IndexedDB. Nothing deletes a parked clip except the athlete, through
 `removeParkedUpload`. The retention period itself is still to be set (open
 question for Mr. Mackey: how long a health-adjacent video may sit on a phone).
 
-**Cap (`MAX_ATTEMPTS = 100`).** After 100 counted failed passes the clip is
-deleted from the phone, with a notice (below). An attempt is ONE FULL PASS through
-the upload that ended in a failure pointing at the file or the server, counted
-when the pass ends. It does not count when the pass:
+**Cap (`MAX_ATTEMPTS = 100`).** The athlete sees the "clips waiting" prompt before
+anything is removed, so the cap works in two steps:
+
+- A clip that has **never been parked** is **parked** when it reaches 100 counted
+  failed passes. The file stays, and the prompt lists it.
+- A clip that **has been parked** (`parkedAt`, or `unparkedAt` after the athlete
+  chose Try again) is **deleted** from the phone when it reaches 100 counted
+  failed passes, with a notice (below). In practice: a clip the athlete retried
+  that reached the cap again.
+- **Retry-now restarts the count at 0**, so every cycle ends: after the next 100
+  counted failures the cap deletes it, and retry-now cannot loop for ever. (An
+  age park also restarts the 14 days from the retry, as before.)
+- Park by age is checked before the cap. A clip held for health consent is never
+  parked or deleted by the cap.
+
+An attempt is ONE FULL PASS through the upload that ended in a failure pointing at
+the file or the server, counted when the pass ends. It does not count when the
+pass:
 
 - was killed before it ended (a locked phone, iOS suspending the PWA, a closed
   tab): nothing ended, so nothing is counted;
@@ -85,13 +99,13 @@ Counting at the end of a pass makes the cap independent of how often passes run.
 PR C's chunk retries are inside one pass; the foreground and `online` resumes of
 PR D start more passes but cannot make a moving clip count, and a phone with no
 signal cannot burn the cap. Parked clips are not retried, so their count stops.
-A clip older than 14 days is parked even at the cap, because keeping is the
-gentler outcome. In practice the cap is a backstop: with one pass per app open, a
-broken clip is parked at 14 days long before 100 counted failures, so the cap
-bites mainly when passes are frequent (PR D) or a clip keeps being retried.
-`retryParkedUpload` does not reset the count: the count is evidence about the
-file, and retrying does not change the file. Edge: a parked clip at 99 is deleted
-after one more failed retry.
+In practice, with one pass per app open, a broken clip is parked by age at 14 days
+long before 100 counted failures, so the cap bites mainly when passes are frequent
+(PR D) or after a retry.
+
+**The prompt** shows on every app open until the clip is sent or removed, and the
+UI holds it while a session is in progress. `parkedUploadsForPrompt` is the data;
+the UI slice owns when it appears.
 
 **The deletion notice** (`deletion-notices.ts`) is written BEFORE the clip is
 deleted, and the clip is only deleted if the notice was stored (`true`). It holds

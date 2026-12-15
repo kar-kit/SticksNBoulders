@@ -130,11 +130,18 @@ describe("parking", () => {
     expect(shouldPark(stored, retryAt + PARK_AFTER_MS)).toBe(true);
   });
 
-  it("un-parking leaves the attempt count and the confirmed chunks alone", async () => {
-    await rememberUpload(entry({ attempts: 99, chunksConfirmed: 4 }));
+  /**
+   * A retried clip gets a fresh run at the cap, so retry-now is never a loop
+   * without an end: 100 more counted failures and the cap deletes it (with a
+   * notice). Without the reset a clip parked at 100 would be deleted on its
+   * first pass back, untried. The confirmed-chunk mark stays: it is about the
+   * file's progress on the server, not about attempts.
+   */
+  it("un-parking restarts the attempt count and keeps the confirmed chunks", async () => {
+    await rememberUpload(entry({ attempts: 100, chunksConfirmed: 4 }));
     await parkUpload("file-1", 5_000);
     await unparkUpload("file-1", 6_000);
-    expect(await read()).toMatchObject({ attempts: 99, chunksConfirmed: 4 });
+    expect(await read()).toMatchObject({ attempts: 0, chunksConfirmed: 4, unparkedAt: 6_000 });
   });
 
   it("un-park does nothing to a clip that is not parked, so a stray call cannot reset its clock", async () => {

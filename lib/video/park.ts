@@ -20,8 +20,22 @@ export const PARK_AFTER_DAYS = 14;
 export const PARK_AFTER_MS = PARK_AFTER_DAYS * 24 * 60 * 60 * 1000;
 
 /**
- * Counted failed passes after which a clip is deleted from the phone, with a
- * notice to the athlete (deletion-notices.ts). The one number to change.
+ * Counted failed passes at which the cap acts. The one number to change.
+ *
+ * What the cap does (Joey's rule: the athlete sees the "clips waiting" prompt
+ * before anything is removed):
+ *
+ * - A clip that has NEVER been parked is PARKED at the cap, file kept. It then
+ *   shows up in the prompt like any parked clip.
+ * - A clip that HAS been parked (`hasBeenParked`: parked now, or parked once and
+ *   retried by the athlete) is DELETED at the cap, with a notice written first.
+ *   In practice that is a clip the athlete chose Try again on, which then
+ *   reached the cap again.
+ * - Retry-now restarts the count at 0, so every cycle ends: the cap bites again
+ *   after the next MAX_ATTEMPTS counted failures, and a retried clip cannot be
+ *   looped forever.
+ * - Park by age (PARK_AFTER_DAYS) is checked before the cap. A clip held for
+ *   health consent is never parked or deleted by the cap.
  *
  * What counts as an attempt, exactly: ONE FULL PASS through the upload that
  * ended in a failure which points at the file or the server, counted when the
@@ -40,9 +54,6 @@ export const PARK_AFTER_MS = PARK_AFTER_DAYS * 24 * 60 * 60 * 1000;
  * matter. The chunk retries inside a pass (PR C) are part of that one pass, and
  * the foreground and `online` resumes PR D adds start more passes but cannot
  * make a moving clip count. Parked clips are not retried, so their count stops.
- * Park comes first: a clip older than PARK_AFTER_DAYS is kept and parked even
- * at the cap, because keeping is the gentler outcome. Retry-now does not reset
- * the count (see `retryParkedUpload`).
  */
 export const MAX_ATTEMPTS = 100;
 
@@ -100,6 +111,14 @@ export function shouldPark(entry: Parkable, now: number, limitMs: number = PARK_
   if (isParked(entry)) return false;
   const anchor = ageAnchor(entry);
   return anchor !== null && now - anchor >= limitMs;
+}
+
+/**
+ * True for a clip that is parked now or was parked once and retried (`unparkedAt`
+ * is only ever set by retry-now). The cap deletes only such a clip.
+ */
+export function hasBeenParked(entry: Parkable): boolean {
+  return isParked(entry) || isTime(entry.unparkedAt);
 }
 
 /** True once a clip has had MAX_ATTEMPTS counted failures. False on missing data. */

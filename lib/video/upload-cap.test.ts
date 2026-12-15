@@ -1,7 +1,7 @@
-import { resumeInterruptedUploads } from "./upload";
+import { resumeInterruptedUploads, retryParkedUpload } from "./upload";
 import { NOTICES_DB, acknowledgeDeletionNotice, pendingDeletionNotices } from "./deletion-notices";
 import { fakeIndexedDb, type FakeIndexedDb } from "./idb-fake.testkit";
-import { pendingUploads, rememberUpload, type PendingUpload } from "./pending-store";
+import { parkedUploads, pendingUploads, rememberUpload, type PendingUpload } from "./pending-store";
 
 /**
  * The attempt cap against the real stores, over an in-memory IndexedDB. Only
@@ -44,23 +44,43 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("hitting the cap, for real", () => {
-  it("counts the 99th to the 100th, then deletes the clip and leaves a notice naming its set", async () => {
-    await rememberUpload(entry({ setLabel: { exerciseName: "Squat", setNumber: 2 } }));
+  /**
+   * Joey's rule: the athlete sees the "clips waiting" prompt before anything is
+   * removed. A clip reaching 100 for the first time is parked, file kept.
+   */
+  it("parks a fresh clip when the 100th counted failure lands, keeps the file, and writes no notice", async () => {
+    await rememberUpload(entry({ attempts: 99 }));
 
     expect(await resumeInterruptedUploads("joey", clock)).toEqual({ resumed: 0, failed: 1 });
 
+    expect(await pendingUploads()).toHaveLength(1);
+    expect((await parkedUploads()).map((upload) => upload.fileId)).toEqual(["file-1"]);
+    expect(await pendingDeletionNotices("joey")).toEqual([]);
+    // Parked, so the next app open does not retry it.
+    transport.uploadResumable.mockClear();
+    await resumeInterruptedUploads("joey", clock);
+    expect(transport.uploadResumable).not.toHaveBeenCalled();
+  });
+
+  /**
+   * The whole life of a stuck clip: parked at 100, the athlete chooses Try
+   * again, 100 more counted failures, then the cap deletes it with a notice.
+   * Retry-now is not a loop without an end.
+   */
+  it("parks at 100, is retried by the athlete, and is deleted with a notice after 100 more", async () => {
+    await rememberUpload(entry({ attempts: 99, setLabel: { exerciseName: "Squat", setNumber: 2 } }));
+    await resumeInterruptedUploads("joey", clock); // 100th: parked
+    expect(await retryParkedUpload("joey", "file-1", clock)).toBe(true);
+    expect((await pendingUploads())[0]).toMatchObject({ attempts: 0 });
+
+    for (let pass = 1; pass <= 99; pass += 1) await resumeInterruptedUploads("joey", clock);
+    expect(await pendingUploads()).toHaveLength(1); // 99 counted: still there
+    expect(await pendingDeletionNotices("joey")).toEqual([]);
+
+    await resumeInterruptedUploads("joey", clock); // the 100th since the retry
     expect(await pendingUploads()).toEqual([]);
     expect(await pendingDeletionNotices("joey")).toEqual([
-      {
-        id: "file-1",
-        athleteId: "joey",
-        setId: "set-1",
-        setLabel: { exerciseName: "Squat", setNumber: 2 },
-        clipStartedAt: NOW - 1000,
-        deletedAt: NOW,
-        reason: "max-attempts",
-        acknowledged: false,
-      },
+      expect.objectContaining({ id: "file-1", setId: "set-1", setLabel: { exerciseName: "Squat", setNumber: 2 }, reason: "max-attempts" }),
     ]);
   });
 
@@ -68,6 +88,7 @@ describe("hitting the cap, for real", () => {
     await rememberUpload(entry({ attempts: 98 }));
     await resumeInterruptedUploads("joey", clock);
     expect((await pendingUploads())[0]).toMatchObject({ attempts: 99 });
+    expect(await parkedUploads()).toEqual([]);
     expect(await pendingDeletionNotices("joey")).toEqual([]);
   });
 
@@ -88,7 +109,7 @@ describe("hitting the cap, for real", () => {
    * deletion time.
    */
   it("survives a crash between the notice and the delete: one notice, then the delete", async () => {
-    await rememberUpload(entry({ attempts: 100 }));
+    await rememberUpload(entry({ attempts: 100, unparkedAt: NOW - 500 }));
     fake.failDeletes("snb-video", true);
 
     await resumeInterruptedUploads("joey", () => NOW);
@@ -105,7 +126,7 @@ describe("hitting the cap, for real", () => {
   });
 
   it("keeps the clip, tells nobody anything false, when the notice cannot be written", async () => {
-    await rememberUpload(entry({ attempts: 100 }));
+    await rememberUpload(entry({ attempts: 100, unparkedAt: NOW - 500 }));
     fake.failWrites(NOTICES_DB, true);
     transport.uploadResumable.mockResolvedValue({ ...stuck, authExpired: true });
 
@@ -115,7 +136,7 @@ describe("hitting the cap, for real", () => {
   });
 
   it("is quiet about notices once acknowledged, and prunes them a week on", async () => {
-    await rememberUpload(entry({ attempts: 100 }));
+    await rememberUpload(entry({ attempts: 100, unparkedAt: NOW - 500 }));
     await resumeInterruptedUploads("joey", clock);
     expect(await acknowledgeDeletionNotice("joey", "file-1", clock)).toBe(true);
     expect(await pendingDeletionNotices("joey")).toEqual([]);

@@ -211,6 +211,8 @@ export async function parkUpload(fileId: string, now: number): Promise<void> {
  *
  * Records `unparkedAt` rather than rewriting `startedAt`: the age clock restarts
  * (park.ts counts from the later of the two), and the recording time is kept.
+ * Also restarts the attempt count, and `unparkedAt` is what marks the clip as
+ * having been parked once, which is what lets the cap delete it later.
  * No-op for a clip that is not parked, so a stray call cannot reset the clock.
  */
 export async function unparkUpload(fileId: string, now: number): Promise<void> {
@@ -219,7 +221,9 @@ export async function unparkUpload(fileId: string, now: number): Promise<void> {
     async (store) => {
       const existing = (await promisify(store.get(fileId))) as PendingUpload | undefined;
       if (!existing || !isParked(existing)) return;
-      const unparked: PendingUpload = { ...existing, unparkedAt: now };
+      // The count restarts: a retried clip gets a fresh run at the cap, so that
+      // retry-now always ends (park.ts, MAX_ATTEMPTS). `chunksConfirmed` stays.
+      const unparked: PendingUpload = { ...existing, unparkedAt: now, attempts: 0 };
       delete unparked.parkedAt;
       await promisify(store.put(unparked));
     },

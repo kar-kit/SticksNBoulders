@@ -179,10 +179,14 @@ describe("clips already waiting on the phone", () => {
    */
   it("are never deleted by the attempt cap while the consent is not held", async () => {
     gate.held = false;
-    store.pendingUploads.mockResolvedValue([entry({ attempts: 150 }), entry({ fileId: "f2", attempts: 100 })]);
+    store.pendingUploads.mockResolvedValue([
+      entry({ attempts: 150 }),
+      entry({ fileId: "f2", attempts: 100, unparkedAt: Date.now() - 1000 }),
+    ]);
     await resumeInterruptedUploads("joey");
     expect(notices.writeDeletionNotice).not.toHaveBeenCalled();
     expect(store.forgetUpload).not.toHaveBeenCalled();
+    expect(store.parkUpload).not.toHaveBeenCalled();
     expect(transport.uploadResumable).not.toHaveBeenCalled();
   });
 

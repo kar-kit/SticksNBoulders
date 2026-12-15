@@ -220,22 +220,52 @@ describe("the attempt cap", () => {
   const NOW = Date.UTC(2026, 11, 15, 12, 0, 0);
   const clock = () => NOW;
   const stuck = { ok: false, retryable: true, message: "Upload did not finish", uploadedCount: 0 };
+  // A clip the athlete has already been shown and chose to try again: the only
+  // kind the cap may delete.
+  const retried = (over: Partial<PendingUpload> = {}) => pending({ startedAt: NOW - 1000, unparkedAt: NOW - 500, ...over });
+  const fresh = (over: Partial<PendingUpload> = {}) => pending({ startedAt: NOW - 1000, ...over });
 
-  it("does not delete a clip at 99 attempts: it gets its pass", async () => {
-    store.pendingUploads.mockResolvedValue([pending({ attempts: 99, startedAt: NOW - 1000 })]);
-    transport.uploadResumable.mockResolvedValue({ ...stuck, uploadedCount: 0 });
-    // Not the 100th failure either: this pass is cut short by sign-in.
+  it("does not touch a clip at 99 attempts: it gets its pass", async () => {
+    store.pendingUploads.mockResolvedValue([retried({ attempts: 99 })]);
+    // Not a counted failure either: this pass is cut short by sign-in.
     transport.uploadResumable.mockResolvedValue({ ...stuck, authExpired: true });
 
     await resumeInterruptedUploads("joey", clock);
     expect(transport.uploadResumable).toHaveBeenCalledTimes(1);
     expect(notices.writeDeletionNotice).not.toHaveBeenCalled();
     expect(store.forgetUpload).not.toHaveBeenCalled();
+    expect(store.parkUpload).not.toHaveBeenCalled();
   });
 
-  it("deletes a clip that starts a pass at 100, with a notice, and does not try it", async () => {
+  /**
+   * Joey's rule: the athlete sees the "clips waiting" prompt before any
+   * removal. So the first time a clip reaches the cap it is parked, and the
+   * file stays.
+   */
+  it("parks a fresh clip that starts a pass at 100, keeps the file, and does not try it", async () => {
+    store.pendingUploads.mockResolvedValue([fresh({ attempts: 100 })]);
+
+    expect(await resumeInterruptedUploads("joey", clock)).toEqual({ resumed: 0, failed: 0 });
+    expect(store.parkUpload).toHaveBeenCalledWith("file-1", NOW);
+    expect(transport.uploadResumable).not.toHaveBeenCalled();
+    expect(notices.writeDeletionNotice).not.toHaveBeenCalled();
+    expect(store.forgetUpload).not.toHaveBeenCalled();
+  });
+
+  it("parks a fresh clip the moment a counted failure makes the 100th, keeping the file", async () => {
+    store.pendingUploads.mockResolvedValue([fresh({ attempts: 99 })]);
+    transport.uploadResumable.mockResolvedValue(stuck);
+
+    expect(await resumeInterruptedUploads("joey", clock)).toEqual({ resumed: 0, failed: 1 });
+    expect(store.recordPassEnd).toHaveBeenCalledWith("file-1", { counted: true, uploadedCount: 0 });
+    expect(store.parkUpload).toHaveBeenCalledWith("file-1", NOW);
+    expect(notices.writeDeletionNotice).not.toHaveBeenCalled();
+    expect(store.forgetUpload).not.toHaveBeenCalled();
+  });
+
+  it("deletes a clip that was parked and retried and starts a pass at the cap again, with a notice, without trying it", async () => {
     store.pendingUploads.mockResolvedValue([
-      pending({ attempts: 100, startedAt: NOW - 1000, setLabel: { exerciseName: "Squat", setNumber: 2 } }),
+      retried({ attempts: 100, setLabel: { exerciseName: "Squat", setNumber: 2 } }),
     ]);
 
     expect(await resumeInterruptedUploads("joey", clock)).toEqual({ resumed: 0, failed: 1 });
@@ -251,20 +281,20 @@ describe("the attempt cap", () => {
       acknowledged: false,
     });
     expect(store.forgetUpload).toHaveBeenCalledWith("file-1");
+    expect(store.parkUpload).not.toHaveBeenCalled();
   });
 
-  it("deletes the moment a counted failure makes the 100th", async () => {
-    store.pendingUploads.mockResolvedValue([pending({ attempts: 99, startedAt: NOW - 1000 })]);
+  it("deletes a retried clip the moment a counted failure makes it reach the cap again", async () => {
+    store.pendingUploads.mockResolvedValue([retried({ attempts: 99 })]);
     transport.uploadResumable.mockResolvedValue(stuck);
 
     expect(await resumeInterruptedUploads("joey", clock)).toEqual({ resumed: 0, failed: 1 });
-    expect(store.recordPassEnd).toHaveBeenCalledWith("file-1", { counted: true, uploadedCount: 0 });
     expect(notices.writeDeletionNotice).toHaveBeenCalledTimes(1);
     expect(store.forgetUpload).toHaveBeenCalledWith("file-1");
   });
 
   it("writes the notice before the delete", async () => {
-    store.pendingUploads.mockResolvedValue([pending({ attempts: 100, startedAt: NOW - 1000 })]);
+    store.pendingUploads.mockResolvedValue([retried({ attempts: 100 })]);
     await resumeInterruptedUploads("joey", clock);
     expect(notices.writeDeletionNotice.mock.invocationCallOrder[0]).toBeLessThan(
       store.forgetUpload.mock.invocationCallOrder[0],
@@ -275,9 +305,9 @@ describe("the attempt cap", () => {
    * Never silent: if the notice cannot be stored (quota, private mode) the clip
    * stays, and is simply tried like any other.
    */
-  it("does not delete a clip when its notice could not be written", async () => {
+  it("does not delete a retried clip when its notice could not be written", async () => {
     notices.writeDeletionNotice.mockResolvedValue(false);
-    store.pendingUploads.mockResolvedValue([pending({ attempts: 100, startedAt: NOW - 1000 })]);
+    store.pendingUploads.mockResolvedValue([retried({ attempts: 100 })]);
     transport.uploadResumable.mockResolvedValue({ ...stuck, authExpired: true });
 
     await resumeInterruptedUploads("joey", clock);
@@ -287,14 +317,14 @@ describe("the attempt cap", () => {
 
   it("does not delete after a counted failure when its notice could not be written", async () => {
     notices.writeDeletionNotice.mockResolvedValue(false);
-    store.pendingUploads.mockResolvedValue([pending({ attempts: 99, startedAt: NOW - 1000 })]);
+    store.pendingUploads.mockResolvedValue([retried({ attempts: 99 })]);
     transport.uploadResumable.mockResolvedValue(stuck);
 
     await resumeInterruptedUploads("joey", clock);
     expect(store.forgetUpload).not.toHaveBeenCalled();
   });
 
-  it("parks an old clip rather than deleting it, even at 100 attempts: keeping is the gentler choice", async () => {
+  it("parks an old clip by age before the cap is looked at, whatever its count", async () => {
     store.pendingUploads.mockResolvedValue([pending({ attempts: 100, startedAt: NOW - 20 * 24 * 60 * 60 * 1000 })]);
 
     await resumeInterruptedUploads("joey", clock);
@@ -304,18 +334,19 @@ describe("the attempt cap", () => {
   });
 
   it("never touches a parked clip, whatever its count", async () => {
-    store.pendingUploads.mockResolvedValue([pending({ attempts: 500, parkedAt: 1, startedAt: 1 })]);
+    store.pendingUploads.mockResolvedValue([pending({ attempts: 500, parkedAt: 1, startedAt: 1, unparkedAt: 0 })]);
     await resumeInterruptedUploads("joey", clock);
     expect(notices.writeDeletionNotice).not.toHaveBeenCalled();
     expect(store.forgetUpload).not.toHaveBeenCalled();
     expect(store.recordPassEnd).not.toHaveBeenCalled();
   });
 
-  it("does not delete another athlete's clip on a shared phone", async () => {
-    store.pendingUploads.mockResolvedValue([pending({ attempts: 100, athleteId: "someone-else" })]);
+  it("does not delete or park another athlete's clip on a shared phone", async () => {
+    store.pendingUploads.mockResolvedValue([retried({ attempts: 100, athleteId: "someone-else" })]);
     await resumeInterruptedUploads("joey", clock);
     expect(notices.writeDeletionNotice).not.toHaveBeenCalled();
     expect(store.forgetUpload).not.toHaveBeenCalled();
+    expect(store.parkUpload).not.toHaveBeenCalled();
   });
 
   it("copes with an entry that has no attempt count or start time", async () => {
@@ -328,6 +359,7 @@ describe("the attempt cap", () => {
     await resumeInterruptedUploads("joey", clock);
     expect(store.recordPassEnd).toHaveBeenCalledWith("file-1", { counted: true, uploadedCount: 0 });
     expect(notices.writeDeletionNotice).not.toHaveBeenCalled();
+    expect(store.parkUpload).not.toHaveBeenCalled();
   });
 
   it("prunes acknowledged notices at the start of a pass", async () => {
@@ -520,14 +552,6 @@ describe("retry now and remove, for a card to call later", () => {
     expect(store.unparkUpload).toHaveBeenCalledWith("file-1", expect.any(Number));
     expect(transport.uploadResumable).not.toHaveBeenCalled();
     expect(store.forgetUpload).not.toHaveBeenCalled();
-  });
-
-  it("retry-now keeps the attempt count: the count is evidence about the file, and retrying does not change the file", async () => {
-    store.pendingUploads.mockResolvedValue([parked({ attempts: 99 })]);
-    await retryParkedUpload("joey", "file-1");
-    // Un-parking only touches the park state, never the count.
-    expect(store.unparkUpload).toHaveBeenCalledWith("file-1", expect.any(Number));
-    expect(store.recordPassEnd).not.toHaveBeenCalled();
   });
 
   it("retry-now stamps the un-park with the clock it is given", async () => {
