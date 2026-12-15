@@ -13,6 +13,8 @@ const store = vi.hoisted(() => ({
   recordAttempt: vi.fn(),
   refundAttempt: vi.fn(),
   rememberUpload: vi.fn(),
+  parkUpload: vi.fn(),
+  stampStartedAt: vi.fn(),
 }));
 vi.mock("./pending-store", () => store);
 const transport = vi.hoisted(() => ({ uploadResumable: vi.fn() }));
@@ -139,6 +141,24 @@ describe("clips already waiting on the phone", () => {
     store.pendingUploads.mockResolvedValue([entry()]);
     expect(await resumeInterruptedUploads("joey")).toEqual({ resumed: 0, failed: 0 });
     expect(store.recordAttempt).not.toHaveBeenCalled();
+    expect(store.forgetUpload).not.toHaveBeenCalled();
+    expect(transport.uploadResumable).not.toHaveBeenCalled();
+  });
+
+  /**
+   * Parking is age-based and runs after the consent check, so a held clip is
+   * neither aged, parked nor stamped while the consent is off. Its time on the
+   * phone still counts once the consent is back (see the PR notes).
+   */
+  it("are not parked, stamped or deleted while the consent is not held, however old they are", async () => {
+    gate.held = false;
+    const old = Date.now() - 60 * 24 * 60 * 60 * 1000;
+    const noStart = entry({ fileId: "no-start" }) as Partial<PendingUpload>;
+    delete noStart.startedAt;
+    store.pendingUploads.mockResolvedValue([entry({ startedAt: old, attempts: 99 }), noStart as PendingUpload]);
+    expect(await resumeInterruptedUploads("joey")).toEqual({ resumed: 0, failed: 0 });
+    expect(store.parkUpload).not.toHaveBeenCalled();
+    expect(store.stampStartedAt).not.toHaveBeenCalled();
     expect(store.forgetUpload).not.toHaveBeenCalled();
     expect(transport.uploadResumable).not.toHaveBeenCalled();
   });

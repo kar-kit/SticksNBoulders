@@ -1,4 +1,5 @@
-import { MAX_UPLOAD_ATTEMPTS, attachClipToSet, resumeInterruptedUploads } from "./upload";
+import { attachClipToSet, removeParkedUpload, resumeInterruptedUploads, retryParkedUpload } from "./upload";
+import { PARK_AFTER_MS } from "./park";
 import type { PendingUpload } from "./pending-store";
 
 const store = vi.hoisted(() => ({
@@ -7,6 +8,9 @@ const store = vi.hoisted(() => ({
   recordAttempt: vi.fn(),
   refundAttempt: vi.fn(),
   rememberUpload: vi.fn(),
+  parkUpload: vi.fn(),
+  unparkUpload: vi.fn(),
+  stampStartedAt: vi.fn(),
 }));
 vi.mock("./pending-store", () => store);
 
@@ -43,6 +47,9 @@ beforeEach(() => {
   store.recordAttempt.mockResolvedValue(undefined);
   store.refundAttempt.mockResolvedValue(undefined);
   store.rememberUpload.mockResolvedValue(undefined);
+  store.parkUpload.mockResolvedValue(undefined);
+  store.unparkUpload.mockResolvedValue(undefined);
+  store.stampStartedAt.mockResolvedValue(undefined);
   offline.enqueue.mockResolvedValue(undefined);
   posters.startPoster.mockImplementation(async (_clip: Blob, clipId: string) => `${clipId}_poster`);
 });
@@ -117,7 +124,7 @@ describe("picking up an interrupted upload", () => {
    * without a session delete a clip nobody ever refused.
    */
   it("keeps a clip blocked on sign-in, and does not count the attempt against it", async () => {
-    store.pendingUploads.mockResolvedValue([pending({ attempts: MAX_UPLOAD_ATTEMPTS - 1 })]);
+    store.pendingUploads.mockResolvedValue([pending({ attempts: 4 })]);
     transport.uploadResumable.mockResolvedValue({
       ok: false,
       retryable: true,
@@ -140,13 +147,19 @@ describe("picking up an interrupted upload", () => {
     expect(store.refundAttempt).not.toHaveBeenCalled();
   });
 
-  it("abandons a clip that has already failed too many times", async () => {
-    store.pendingUploads.mockResolvedValue([pending({ attempts: MAX_UPLOAD_ATTEMPTS })]);
+  /**
+   * The old rule deleted the clip at the fifth app start. Opening the app five
+   * times between sets is normal, so attempts no longer decide anything.
+   */
+  it("keeps retrying a clip that has been opened many times, and never deletes it for the count", async () => {
+    store.pendingUploads.mockResolvedValue([pending({ attempts: 5 }), pending({ fileId: "file-2", attempts: 50 })]);
+    transport.uploadResumable.mockResolvedValue({ ok: false, retryable: true, message: "network", uploadedCount: 1 });
 
-    expect(await resumeInterruptedUploads("joey")).toEqual({ resumed: 0, failed: 1 });
-    // Not even attempted -- tens of megabytes should not be re-sent forever.
-    expect(transport.uploadResumable).not.toHaveBeenCalled();
-    expect(store.forgetUpload).toHaveBeenCalledWith("file-1");
+    expect(await resumeInterruptedUploads("joey")).toEqual({ resumed: 0, failed: 2 });
+    expect(transport.uploadResumable).toHaveBeenCalledTimes(2);
+    expect(store.recordAttempt).toHaveBeenCalledWith("file-1");
+    expect(store.forgetUpload).not.toHaveBeenCalled();
+    expect(store.parkUpload).not.toHaveBeenCalled();
   });
 
   it("leaves another athlete's clip alone on a shared phone, for when they sign back in", async () => {
@@ -175,6 +188,177 @@ describe("picking up an interrupted upload", () => {
       videoFileId: "good",
       videoPosterId: "good_poster",
     });
+  });
+});
+
+describe("parking a clip that has not uploaded for too long", () => {
+  const NOW = Date.UTC(2026, 11, 15, 12, 0, 0);
+  const clock = () => NOW;
+  const DAY = 24 * 60 * 60 * 1000;
+
+  it("keeps retrying a clip younger than the limit", async () => {
+    store.pendingUploads.mockResolvedValue([pending({ startedAt: NOW - PARK_AFTER_MS + 1 })]);
+    transport.uploadResumable.mockResolvedValue({ ok: true, fileId: "file-1" });
+
+    expect(await resumeInterruptedUploads("joey", clock)).toEqual({ resumed: 1, failed: 0 });
+    expect(transport.uploadResumable).toHaveBeenCalledTimes(1);
+    expect(store.parkUpload).not.toHaveBeenCalled();
+  });
+
+  it("parks a clip older than the limit, without retrying it, counting an attempt or deleting it", async () => {
+    store.pendingUploads.mockResolvedValue([pending({ startedAt: NOW - PARK_AFTER_MS - 1, attempts: 3 })]);
+
+    expect(await resumeInterruptedUploads("joey", clock)).toEqual({ resumed: 0, failed: 0 });
+    expect(store.parkUpload).toHaveBeenCalledWith("file-1", NOW);
+    expect(transport.uploadResumable).not.toHaveBeenCalled();
+    expect(store.recordAttempt).not.toHaveBeenCalled();
+    expect(store.forgetUpload).not.toHaveBeenCalled();
+    expect(offline.enqueue).not.toHaveBeenCalled();
+  });
+
+  it("parks an old clip even after thousands of attempts, and an old one with few", async () => {
+    store.pendingUploads.mockResolvedValue([
+      pending({ fileId: "a", startedAt: NOW - 20 * DAY, attempts: 1 }),
+      pending({ fileId: "b", startedAt: NOW - 20 * DAY, attempts: 9999 }),
+    ]);
+
+    await resumeInterruptedUploads("joey", clock);
+    expect(store.parkUpload.mock.calls.map((call) => call[0])).toEqual(["a", "b"]);
+    expect(store.forgetUpload).not.toHaveBeenCalled();
+  });
+
+  it("leaves an already parked clip alone: not retried, not parked again, not deleted", async () => {
+    store.pendingUploads.mockResolvedValue([pending({ startedAt: NOW - 40 * DAY, parkedAt: NOW - 26 * DAY })]);
+
+    expect(await resumeInterruptedUploads("joey", clock)).toEqual({ resumed: 0, failed: 0 });
+    expect(transport.uploadResumable).not.toHaveBeenCalled();
+    expect(store.parkUpload).not.toHaveBeenCalled();
+    expect(store.recordAttempt).not.toHaveBeenCalled();
+    expect(store.forgetUpload).not.toHaveBeenCalled();
+  });
+
+  it("carries on with the other clips when one is parked", async () => {
+    store.pendingUploads.mockResolvedValue([
+      pending({ fileId: "old", setId: "set-a", startedAt: NOW - 20 * DAY }),
+      pending({ fileId: "new", setId: "set-b", startedAt: NOW - DAY }),
+    ]);
+    transport.uploadResumable.mockResolvedValue({ ok: true, fileId: "new" });
+
+    expect(await resumeInterruptedUploads("joey", clock)).toEqual({ resumed: 1, failed: 0 });
+    expect(transport.uploadResumable.mock.calls.map((call) => call[1].fileId)).toEqual(["new"]);
+    expect(store.parkUpload).toHaveBeenCalledWith("old", NOW);
+  });
+
+  it("does not park another athlete's clip on a shared phone", async () => {
+    store.pendingUploads.mockResolvedValue([pending({ athleteId: "someone-else", startedAt: NOW - 20 * DAY })]);
+
+    await resumeInterruptedUploads("joey", clock);
+    expect(store.parkUpload).not.toHaveBeenCalled();
+  });
+
+  /**
+   * An entry from before startedAt was written, or a damaged one. It must not
+   * crash the pass, and it must not be parked or deleted on missing data. The
+   * clock starts at first sight, so it parks 14 days from now at the earliest.
+   */
+  it("starts the clock for an entry with no start time, and retries it as normal", async () => {
+    const legacy = pending() as Partial<PendingUpload>;
+    delete legacy.startedAt;
+    store.pendingUploads.mockResolvedValue([legacy as PendingUpload]);
+    transport.uploadResumable.mockResolvedValue({ ok: false, retryable: true, message: "network", uploadedCount: 1 });
+
+    expect(await resumeInterruptedUploads("joey", clock)).toEqual({ resumed: 0, failed: 1 });
+    expect(store.stampStartedAt).toHaveBeenCalledWith("file-1", NOW);
+    expect(store.parkUpload).not.toHaveBeenCalled();
+    expect(store.forgetUpload).not.toHaveBeenCalled();
+    expect(transport.uploadResumable).toHaveBeenCalledTimes(1);
+  });
+
+  it("treats a start time that is not a number the same way", async () => {
+    store.pendingUploads.mockResolvedValue([pending({ startedAt: "soon" as unknown as number })]);
+    transport.uploadResumable.mockResolvedValue({ ok: true, fileId: "file-1" });
+
+    expect(await resumeInterruptedUploads("joey", clock)).toEqual({ resumed: 1, failed: 0 });
+    expect(store.stampStartedAt).toHaveBeenCalledWith("file-1", NOW);
+    expect(store.parkUpload).not.toHaveBeenCalled();
+  });
+
+  it("uses the real clock when none is passed", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(NOW);
+      store.pendingUploads.mockResolvedValue([pending({ startedAt: NOW - 15 * DAY })]);
+      await resumeInterruptedUploads("joey");
+      expect(store.parkUpload).toHaveBeenCalledWith("file-1", NOW);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not park a clip the athlete just chose to retry, even though it was started long ago", async () => {
+    const entry = pending({ startedAt: NOW - 40 * DAY, unparkedAt: NOW - DAY });
+    store.pendingUploads.mockResolvedValue([entry]);
+    transport.uploadResumable.mockResolvedValue({ ok: true, fileId: "file-1" });
+
+    expect(await resumeInterruptedUploads("joey", clock)).toEqual({ resumed: 1, failed: 0 });
+    expect(store.parkUpload).not.toHaveBeenCalled();
+  });
+
+  it("parks it again once the limit has passed since the retry", async () => {
+    store.pendingUploads.mockResolvedValue([pending({ startedAt: NOW - 90 * DAY, unparkedAt: NOW - 15 * DAY })]);
+
+    await resumeInterruptedUploads("joey", clock);
+    expect(store.parkUpload).toHaveBeenCalledWith("file-1", NOW);
+    expect(transport.uploadResumable).not.toHaveBeenCalled();
+  });
+});
+
+describe("retry now and remove, for a card to call later", () => {
+  const parked = (over: Partial<PendingUpload> = {}) => pending({ parkedAt: 1_000, ...over });
+
+  it("retry-now un-parks a parked clip and does not start an upload itself", async () => {
+    store.pendingUploads.mockResolvedValue([parked()]);
+
+    expect(await retryParkedUpload("joey", "file-1")).toBe(true);
+    expect(store.unparkUpload).toHaveBeenCalledWith("file-1", expect.any(Number));
+    expect(transport.uploadResumable).not.toHaveBeenCalled();
+    expect(store.forgetUpload).not.toHaveBeenCalled();
+  });
+
+  it("retry-now stamps the un-park with the clock it is given", async () => {
+    store.pendingUploads.mockResolvedValue([parked()]);
+
+    await retryParkedUpload("joey", "file-1", () => 42);
+    expect(store.unparkUpload).toHaveBeenCalledWith("file-1", 42);
+  });
+
+  it("retry-now does nothing for a clip that is not parked, another athlete's, or not there", async () => {
+    store.pendingUploads.mockResolvedValue([pending(), parked({ fileId: "theirs", athleteId: "someone-else" })]);
+
+    expect(await retryParkedUpload("joey", "file-1")).toBe(false);
+    expect(await retryParkedUpload("joey", "theirs")).toBe(false);
+    expect(await retryParkedUpload("joey", "missing")).toBe(false);
+    expect(store.unparkUpload).not.toHaveBeenCalled();
+  });
+
+  it("remove deletes a parked clip, and only when it is called", async () => {
+    store.pendingUploads.mockResolvedValue([parked()]);
+    // A whole resume pass, which must not remove it.
+    await resumeInterruptedUploads("joey");
+    expect(store.forgetUpload).not.toHaveBeenCalled();
+
+    expect(await removeParkedUpload("joey", "file-1")).toBe(true);
+    expect(store.forgetUpload).toHaveBeenCalledTimes(1);
+    expect(store.forgetUpload).toHaveBeenCalledWith("file-1");
+  });
+
+  it("remove refuses a clip that is not parked, another athlete's, or not there", async () => {
+    store.pendingUploads.mockResolvedValue([pending(), parked({ fileId: "theirs", athleteId: "someone-else" })]);
+
+    expect(await removeParkedUpload("joey", "file-1")).toBe(false);
+    expect(await removeParkedUpload("joey", "theirs")).toBe(false);
+    expect(await removeParkedUpload("joey", "missing")).toBe(false);
+    expect(store.forgetUpload).not.toHaveBeenCalled();
   });
 });
 
