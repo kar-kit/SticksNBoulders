@@ -19,6 +19,40 @@ export const PARK_AFTER_DAYS = 14;
 
 export const PARK_AFTER_MS = PARK_AFTER_DAYS * 24 * 60 * 60 * 1000;
 
+/**
+ * Counted failed passes after which a clip is deleted from the phone, with a
+ * notice to the athlete (deletion-notices.ts). The one number to change.
+ *
+ * What counts as an attempt, exactly: ONE FULL PASS through the upload that
+ * ended in a failure which points at the file or the server, counted when the
+ * pass ends. A pass does not count, and so can never burn the cap, when it:
+ *
+ * - was killed before it ended (a locked phone, iOS suspending the PWA, a closed
+ *   tab): nothing ended, so nothing is counted;
+ * - ended for lack of a session (`authExpired`);
+ * - ended while the phone was offline (`navigator.onLine === false`, or the
+ *   transport's own "Offline" result);
+ * - confirmed new chunks with the server (`uploadedCount` above what an earlier
+ *   pass confirmed): a clip that is moving is not broken;
+ * - was held for health consent (those passes never start).
+ *
+ * Counted at the END of a pass, never the start, so the rate of passes does not
+ * matter. The chunk retries inside a pass (PR C) are part of that one pass, and
+ * the foreground and `online` resumes PR D adds start more passes but cannot
+ * make a moving clip count. Parked clips are not retried, so their count stops.
+ * Park comes first: a clip older than PARK_AFTER_DAYS is kept and parked even
+ * at the cap, because keeping is the gentler outcome. Retry-now does not reset
+ * the count (see `retryParkedUpload`).
+ */
+export const MAX_ATTEMPTS = 100;
+
+/**
+ * What the transport (resumable-upload.ts) says when the phone stayed offline
+ * for a chunk's whole budget. TEMPORARY: matched by message until the transport
+ * returns a typed marker. Change both together.
+ */
+export const OFFLINE_MESSAGE = "Offline";
+
 /** The fields of a pending entry the park decision reads. */
 export interface Parkable {
   /** Epoch ms the upload first started. Absent on entries from older builds. */
@@ -66,4 +100,31 @@ export function shouldPark(entry: Parkable, now: number, limitMs: number = PARK_
   if (isParked(entry)) return false;
   const anchor = ageAnchor(entry);
   return anchor !== null && now - anchor >= limitMs;
+}
+
+/** True once a clip has had MAX_ATTEMPTS counted failures. False on missing data. */
+export function capReached(attempts: number): boolean {
+  return isTime(attempts) && attempts >= MAX_ATTEMPTS;
+}
+
+/** The parts of a failed pass the counting rule reads (see MAX_ATTEMPTS). */
+export interface FailedPass {
+  authExpired?: true;
+  message?: string;
+  /** Chunks the server has confirmed, as the transport saw them. */
+  uploadedCount?: number;
+}
+
+/**
+ * Whether a failed pass counts as an attempt against the file. `confirmedBefore`
+ * is the most chunks any earlier pass confirmed (`chunksConfirmed`).
+ */
+export function failureCounts(
+  failure: FailedPass,
+  { confirmedBefore, online }: { confirmedBefore: number | undefined; online: boolean },
+): boolean {
+  if (failure.authExpired) return false;
+  if (!online || failure.message === OFFLINE_MESSAGE) return false;
+  const confirmed = isTime(failure.uploadedCount) ? failure.uploadedCount : 0;
+  return !(confirmed > (isTime(confirmedBefore) ? confirmedBefore : 0));
 }

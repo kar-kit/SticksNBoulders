@@ -1,4 +1,14 @@
-import { PARK_AFTER_DAYS, PARK_AFTER_MS, ageAnchor, isParked, shouldPark } from "./park";
+import {
+  MAX_ATTEMPTS,
+  OFFLINE_MESSAGE,
+  PARK_AFTER_DAYS,
+  PARK_AFTER_MS,
+  ageAnchor,
+  capReached,
+  failureCounts,
+  isParked,
+  shouldPark,
+} from "./park";
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = Date.UTC(2026, 11, 15, 12, 0, 0);
@@ -75,5 +85,54 @@ describe("ageAnchor", () => {
     expect(ageAnchor({ startedAt: 10, heldAt: 70 })).toBe(70);
     expect(ageAnchor({})).toBeNull();
     expect(ageAnchor({ startedAt: Number.NaN })).toBeNull();
+  });
+});
+
+describe("the attempt cap", () => {
+  it("is 100, one named constant", () => {
+    expect(MAX_ATTEMPTS).toBe(100);
+  });
+
+  it("is reached at 100 attempts and not at 99", () => {
+    expect(capReached(99)).toBe(false);
+    expect(capReached(100)).toBe(true);
+    expect(capReached(101)).toBe(true);
+  });
+
+  it("is never reached on missing data", () => {
+    expect(capReached(undefined as unknown as number)).toBe(false);
+    expect(capReached(Number.NaN)).toBe(false);
+    expect(capReached(null as unknown as number)).toBe(false);
+  });
+});
+
+describe("which failed passes count as an attempt", () => {
+  const failure = { message: "Upload did not finish", uploadedCount: 0 };
+
+  it("counts a pass that was online, had a session and confirmed nothing new", () => {
+    expect(failureCounts(failure, { confirmedBefore: 0, online: true })).toBe(true);
+    expect(failureCounts({ ...failure, uploadedCount: 4 }, { confirmedBefore: 4, online: true })).toBe(true);
+  });
+
+  it("does not count a sign-in failure", () => {
+    expect(failureCounts({ ...failure, authExpired: true }, { confirmedBefore: 0, online: true })).toBe(false);
+  });
+
+  it("does not count a pass that ended offline, by the browser or by the transport's own word", () => {
+    expect(failureCounts(failure, { confirmedBefore: 0, online: false })).toBe(false);
+    expect(failureCounts({ ...failure, message: OFFLINE_MESSAGE }, { confirmedBefore: 0, online: true })).toBe(false);
+  });
+
+  /**
+   * A pass that got new chunks to the server shows the file is fine. This is
+   * what stops a clip that sends one chunk per unlock spending the cap.
+   */
+  it("does not count a pass that made progress", () => {
+    expect(failureCounts({ ...failure, uploadedCount: 5 }, { confirmedBefore: 4, online: true })).toBe(false);
+  });
+
+  it("treats a missing confirmed count as zero", () => {
+    expect(failureCounts({ ...failure, uploadedCount: 1 }, { confirmedBefore: undefined, online: true })).toBe(false);
+    expect(failureCounts(failure, { confirmedBefore: undefined, online: true })).toBe(true);
   });
 });
