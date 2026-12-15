@@ -70,6 +70,13 @@ export interface PendingUpload {
    */
   unparkedAt?: number;
   /**
+   * Epoch ms the athlete was last shown the waiting popup for this clip
+   * (`markPrompted`, called through `markParkedPrompted`). The attempt cap
+   * deletes only a clip with this set; until then it only keeps it parked. It
+   * survives retry-now: the athlete has seen the clip.
+   */
+  promptedAt?: number;
+  /**
    * Epoch ms of the last app start where the clip was waiting on health
    * consent (`markHeld`). Folded into the age clock by park.ts, so time spent
    * unable to upload does not count towards parking.
@@ -259,6 +266,21 @@ export async function markHeld(fileId: string, now: number): Promise<void> {
     async (store) => {
       const existing = (await promisify(store.get(fileId))) as PendingUpload | undefined;
       if (existing && !isParked(existing)) await promisify(store.put({ ...existing, heldAt: now }));
+    },
+    undefined,
+  );
+}
+
+/**
+ * Notes that the athlete was shown the waiting popup for a clip, so the attempt
+ * cap is allowed to delete it later (park.ts). Touches only `promptedAt`.
+ */
+export async function markPrompted(fileId: string, now: number): Promise<void> {
+  await withStore(
+    "readwrite",
+    async (store) => {
+      const existing = (await promisify(store.get(fileId))) as PendingUpload | undefined;
+      if (existing) await promisify(store.put({ ...existing, promptedAt: now }));
     },
     undefined,
   );

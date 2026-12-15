@@ -1,4 +1,4 @@
-import { parkedUploads, type SetLabel } from "./pending-store";
+import { markPrompted, parkedUploads, type SetLabel } from "./pending-store";
 
 /**
  * What the "send these clips now" prompt on app open reads. Data only: the
@@ -46,6 +46,27 @@ export async function parkedUploadsForPrompt(athleteId: string): Promise<ParkedC
       parkedAt: entry.parkedAt as number,
       size: entry.size,
     }));
+}
+
+/**
+ * Call when the waiting popup is SHOWN, with the ids it lists. Records
+ * `promptedAt` on this athlete's parked clips among them. The attempt cap may
+ * delete a clip only once this has been called for it (park.ts); until then it
+ * only keeps the clip parked. Refuses another athlete's clip, a clip that is not
+ * parked, and an id that is not there. Returns how many were marked. It does
+ * not snooze the popup. `now` is the clock, injectable for tests.
+ */
+export async function markParkedPrompted(
+  athleteId: string,
+  fileIds: string[],
+  now: () => number = Date.now,
+): Promise<number> {
+  if (fileIds.length === 0) return 0;
+  const wanted = new Set(fileIds);
+  const shown = (await parkedUploads()).filter((entry) => entry.athleteId === athleteId && wanted.has(entry.fileId));
+  const at = now();
+  for (const entry of shown) await markPrompted(entry.fileId, at);
+  return shown.length;
 }
 
 /** Call when the prompt is shown or dismissed with Later: hides it for this athlete until the next app open. */

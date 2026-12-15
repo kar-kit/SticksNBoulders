@@ -1,6 +1,7 @@
 import {
   forgetUpload,
   markHeld,
+  markPrompted,
   parkUpload,
   parkedUploads,
   pendingUploads,
@@ -148,6 +149,33 @@ describe("parking", () => {
     await rememberUpload(entry());
     await unparkUpload("file-1", 99_000);
     expect(await read()).not.toHaveProperty("unparkedAt");
+  });
+});
+
+describe("a clip the popup has been shown for", () => {
+  it("records when, keeping the latest time, and changes nothing else", async () => {
+    const blob = new Blob(["kept"]);
+    await rememberUpload(entry({ blob, attempts: 7 }));
+    await parkUpload("file-1", 5_000);
+    await markPrompted("file-1", 6_000);
+    await markPrompted("file-1", 7_000);
+
+    const stored = (await read())!;
+    expect(stored).toMatchObject({ promptedAt: 7_000, parkedAt: 5_000, attempts: 7 });
+    expect(stored.blob).toBe(blob);
+  });
+
+  it("survives retry-now: the athlete has seen the clip, and un-parking does not unsee it", async () => {
+    await rememberUpload(entry());
+    await parkUpload("file-1", 5_000);
+    await markPrompted("file-1", 6_000);
+    await unparkUpload("file-1", 7_000);
+    expect(await read()).toMatchObject({ promptedAt: 6_000, unparkedAt: 7_000 });
+  });
+
+  it("does nothing for a clip that is gone", async () => {
+    await expect(markPrompted("missing", 1)).resolves.toBeUndefined();
+    expect(await pendingUploads()).toEqual([]);
   });
 });
 

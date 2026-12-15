@@ -1,6 +1,7 @@
 import { resumeInterruptedUploads, retryParkedUpload } from "./upload";
 import { NOTICES_DB, acknowledgeDeletionNotice, pendingDeletionNotices } from "./deletion-notices";
 import { fakeIndexedDb, type FakeIndexedDb } from "./idb-fake.testkit";
+import { markParkedPrompted } from "./parked-prompt";
 import { parkedUploads, pendingUploads, rememberUpload, type PendingUpload } from "./pending-store";
 
 /**
@@ -67,9 +68,10 @@ describe("hitting the cap, for real", () => {
    * again, 100 more counted failures, then the cap deletes it with a notice.
    * Retry-now is not a loop without an end.
    */
-  it("parks at 100, is retried by the athlete, and is deleted with a notice after 100 more", async () => {
+  it("parks at 100, is shown the popup, is retried by the athlete, and is deleted with a notice after 100 more", async () => {
     await rememberUpload(entry({ attempts: 99, setLabel: { exerciseName: "Squat", setNumber: 2 } }));
     await resumeInterruptedUploads("joey", clock); // 100th: parked
+    expect(await markParkedPrompted("joey", ["file-1"], clock)).toBe(1); // the popup is shown
     expect(await retryParkedUpload("joey", "file-1", clock)).toBe(true);
     expect((await pendingUploads())[0]).toMatchObject({ attempts: 0 });
 
@@ -109,7 +111,7 @@ describe("hitting the cap, for real", () => {
    * deletion time.
    */
   it("survives a crash between the notice and the delete: one notice, then the delete", async () => {
-    await rememberUpload(entry({ attempts: 100, unparkedAt: NOW - 500 }));
+    await rememberUpload(entry({ attempts: 100, unparkedAt: NOW - 500, promptedAt: NOW - 600 }));
     fake.failDeletes("snb-video", true);
 
     await resumeInterruptedUploads("joey", () => NOW);
@@ -125,8 +127,24 @@ describe("hitting the cap, for real", () => {
     expect(notices[0].deletedAt).toBe(NOW);
   });
 
+  /**
+   * The same life without the popup: the cap keeps the clip, parked, as many
+   * times as it is reached. It deletes only what the athlete has been shown.
+   */
+  it("never deletes a clip the athlete was not shown the popup for, however many cycles", async () => {
+    await rememberUpload(entry({ attempts: 99 }));
+    await resumeInterruptedUploads("joey", clock); // parked
+    for (let cycle = 0; cycle < 2; cycle += 1) {
+      expect(await retryParkedUpload("joey", "file-1", clock)).toBe(true);
+      for (let pass = 1; pass <= 100; pass += 1) await resumeInterruptedUploads("joey", clock);
+      expect((await parkedUploads()).map((upload) => upload.fileId)).toEqual(["file-1"]);
+      expect(await pendingDeletionNotices("joey")).toEqual([]);
+    }
+    expect(await pendingUploads()).toHaveLength(1);
+  });
+
   it("keeps the clip, tells nobody anything false, when the notice cannot be written", async () => {
-    await rememberUpload(entry({ attempts: 100, unparkedAt: NOW - 500 }));
+    await rememberUpload(entry({ attempts: 100, unparkedAt: NOW - 500, promptedAt: NOW - 600 }));
     fake.failWrites(NOTICES_DB, true);
     transport.uploadResumable.mockResolvedValue({ ...stuck, authExpired: true });
 
@@ -136,7 +154,7 @@ describe("hitting the cap, for real", () => {
   });
 
   it("is quiet about notices once acknowledged, and prunes them a week on", async () => {
-    await rememberUpload(entry({ attempts: 100, unparkedAt: NOW - 500 }));
+    await rememberUpload(entry({ attempts: 100, unparkedAt: NOW - 500, promptedAt: NOW - 600 }));
     await resumeInterruptedUploads("joey", clock);
     expect(await acknowledgeDeletionNotice("joey", "file-1", clock)).toBe(true);
     expect(await pendingDeletionNotices("joey")).toEqual([]);

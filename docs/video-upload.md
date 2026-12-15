@@ -72,9 +72,15 @@ anything is removed, so the cap works in two steps:
 - A clip that has **never been parked** is **parked** when it reaches 100 counted
   failed passes. The file stays, and the prompt lists it.
 - A clip that **has been parked** (`parkedAt`, or `unparkedAt` after the athlete
-  chose Try again) is **deleted** from the phone when it reaches 100 counted
-  failed passes, with a notice (below). In practice: a clip the athlete retried
-  that reached the cap again.
+  chose Try again) **and that the athlete has been shown the waiting popup for**
+  (`promptedAt`) is **deleted** from the phone when it reaches 100 counted failed
+  passes, with a notice (below). In practice: a clip the athlete saw, retried,
+  and that reached the cap again.
+- **Until `promptedAt` is set the cap never deletes.** It only keeps the clip
+  parked, however many times it is reached. The popup calls
+  `markParkedPrompted(athleteId, fileIds)` when it is shown; that records
+  `promptedAt` on the athlete's parked clips among those ids. `promptedAt`
+  survives retry-now: the athlete has seen the clip.
 - **Retry-now restarts the count at 0**, so every cycle ends: after the next 100
   counted failures the cap deletes it, and retry-now cannot loop for ever. (An
   age park also restarts the 14 days from the retry, as before.)
@@ -128,8 +134,10 @@ The pieces a card will call, none of them wired to any UI yet:
 
 - `parkedUploads()` (`pending-store.ts`) lists parked clips, and `isParked(entry)`
   reads one entry. Filter on `athleteId`, as the other readers do.
-- `parkedUploadsForPrompt(athleteId)` and `markParkedPromptShown(athleteId)`
-  (`parked-prompt.ts`) are for the popup on app open: the athlete's parked clips
+- `parkedUploadsForPrompt(athleteId)`, `markParkedPrompted(athleteId, fileIds)`
+  and `markParkedPromptShown(athleteId)` (`parked-prompt.ts`) are for the popup on
+  app open (`markParkedPrompted` when it is shown, which gates the cap's delete;
+  `markParkedPromptShown` is the "Later" snooze): the athlete's parked clips
   as a projection (set id, label, times, size; no blob), and an in-memory snooze
   per athlete for "Later". Call the first after `resumeInterruptedUploads` has
   settled, because that pass parks a clip that has just passed the limit. The

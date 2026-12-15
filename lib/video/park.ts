@@ -28,9 +28,12 @@ export const PARK_AFTER_MS = PARK_AFTER_DAYS * 24 * 60 * 60 * 1000;
  * - A clip that has NEVER been parked is PARKED at the cap, file kept. It then
  *   shows up in the prompt like any parked clip.
  * - A clip that HAS been parked (`hasBeenParked`: parked now, or parked once and
- *   retried by the athlete) is DELETED at the cap, with a notice written first.
- *   In practice that is a clip the athlete chose Try again on, which then
- *   reached the cap again.
+ *   retried by the athlete) AND that the athlete has been shown the waiting
+ *   popup for (`isPrompted`, set by `markParkedPrompted`) is DELETED at the cap,
+ *   with a notice written first. In practice that is a clip the athlete chose Try
+ *   again on, which then reached the cap again.
+ * - Until `promptedAt` is set the cap NEVER deletes: it only keeps the clip
+ *   parked, however many times it is reached (Mr. Mackey's gate).
  * - Retry-now restarts the count at 0, so every cycle ends: the cap bites again
  *   after the next MAX_ATTEMPTS counted failures, and a retried clip cannot be
  *   looped forever.
@@ -72,6 +75,11 @@ export interface Parkable {
   parkedAt?: number;
   /** Epoch ms of the last retry-now. Restarts the clock; `startedAt` is left alone. */
   unparkedAt?: number;
+  /**
+   * Epoch ms the athlete was last shown the waiting popup for this clip
+   * (`markParkedPrompted`). The cap deletes only a clip with this set.
+   */
+  promptedAt?: number;
   /**
    * Epoch ms of the last app start at which the clip was waiting on health
    * consent. Keeps the age clock from running while the clip cannot go up, so a
@@ -119,6 +127,11 @@ export function shouldPark(entry: Parkable, now: number, limitMs: number = PARK_
  */
 export function hasBeenParked(entry: Parkable): boolean {
   return isParked(entry) || isTime(entry.unparkedAt);
+}
+
+/** True once the athlete has been shown the waiting popup for this clip. */
+export function isPrompted(entry: Parkable): boolean {
+  return isTime(entry.promptedAt);
 }
 
 /** True once a clip has had MAX_ATTEMPTS counted failures. False on missing data. */

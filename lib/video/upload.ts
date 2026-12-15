@@ -14,7 +14,7 @@ import {
   type PendingUpload,
   type SetLabel,
 } from "./pending-store";
-import { ageAnchor, capReached, failureCounts, hasBeenParked, isParked, shouldPark } from "./park";
+import { ageAnchor, capReached, failureCounts, hasBeenParked, isParked, isPrompted, shouldPark } from "./park";
 import { noticeFor, pruneDeletionNotices, writeDeletionNotice } from "./deletion-notices";
 import { uploadResumable } from "./resumable-upload";
 import { startPoster } from "./poster-upload";
@@ -44,8 +44,10 @@ import { discardClipFile, healthHeldFor, watchHealthClosed } from "@/lib/legal/h
 export { VIDEO_BUCKET } from "./bucket";
 
 // A clip is never deleted for being slow. After PARK_AFTER_DAYS it is parked
-// (stops retrying by itself, stays on the phone); after MAX_ATTEMPTS counted
-// failed passes it is deleted WITH a notice. Both rules are in ./park.ts.
+// (stops retrying by itself, stays on the phone); at MAX_ATTEMPTS counted failed
+// passes it is parked too, and deleted WITH a notice only if it was already
+// parked once and the athlete has been shown the waiting popup for it. Both
+// rules are in ./park.ts.
 
 /** Whether the browser thinks the phone has a network. True where it cannot say. */
 const isOnline = (): boolean => typeof navigator === "undefined" || navigator.onLine !== false;
@@ -57,8 +59,9 @@ export type UploadResult =
    * Did not finish, but the clip is kept on the phone and goes by itself --
    * on the next app start or the next sign-in, until it has been waiting for
    * PARK_AFTER_DAYS (./park.ts), when it is parked, and deleted only at the attempt
-   * cap, and only once it has been parked and retried, with a notice (./park.ts,
-   * MAX_ATTEMPTS). Never deleted silently for this.
+   * cap, and only once it has been parked, shown to the athlete in the waiting
+   * popup and retried, with a notice (./park.ts, MAX_ATTEMPTS). Never deleted
+   * silently for this.
    */
   | { ok: false; reason: "pending"; message: string }
   /**
@@ -219,12 +222,13 @@ export async function attachClipToSet(
  * retried (./park.ts): marked, left on the phone, skipped from then on until
  * `retryParkedUpload`. Nothing is deleted for age.
  *
- * A clip with MAX_ATTEMPTS counted failed passes is PARKED if it was never
- * parked, and deleted only if it was already parked once and retried, and then
- * only after a deletion notice has been stored (deletion-notices.ts): the check
- * runs before a pass and again right after a counted failure, and a clip whose
- * notice could not be stored is kept. The order per clip: parked clips are skipped, a missing
- * start time is stamped, an old clip is parked (before the cap, because keeping
+ * A clip with MAX_ATTEMPTS counted failed passes is PARKED, unless it was already
+ * parked once and the athlete has been shown the waiting popup for it
+ * (`promptedAt`), in which case it is deleted, and only after a deletion notice
+ * has been stored (deletion-notices.ts). The check runs before a pass and again
+ * right after a counted failure, and a clip whose notice could not be stored is
+ * kept. The order per clip: parked clips are skipped, a missing start time is
+ * stamped, an old clip is parked (before the cap, because keeping
  * is the gentler outcome), the cap is checked, the pass runs, and its failure is
  * counted or not (park.ts says which). A clip held for consent never gets this
  * far, so the cap can never delete it. `now` is the clock, injectable for tests.
@@ -319,12 +323,13 @@ export async function resumeInterruptedUploads(
 }
 
 /**
- * What reaching MAX_ATTEMPTS does (park.ts): a clip never parked is parked, file
- * kept, so the athlete sees it in the prompt first; a clip already parked once
- * is deleted, notice first. "kept" means the notice could not be stored.
+ * What reaching MAX_ATTEMPTS does (park.ts). A clip is deleted only if it has
+ * been parked at least once AND the athlete has been shown the waiting popup for
+ * it (`promptedAt`); otherwise it is kept parked, file and all, so the athlete
+ * sees it in the prompt first. "kept" means the notice could not be stored.
  */
 async function applyCap(entry: PendingUpload, now: number): Promise<"parked" | "deleted" | "kept"> {
-  if (!hasBeenParked(entry)) {
+  if (!(hasBeenParked(entry) && isPrompted(entry))) {
     await parkUpload(entry.fileId, now);
     return "parked";
   }
@@ -354,7 +359,8 @@ async function deleteAtCap(entry: PendingUpload, now: number): Promise<boolean> 
  * It restarts the attempt count at 0 (in `unparkUpload`), so the cap bites again
  * after the next MAX_ATTEMPTS counted failures: a retried clip gets a fair run,
  * and retry-now always has a visible end. A clip that reaches the cap after a
- * retry is deleted, with a notice, because the athlete has already seen it.
+ * retry is deleted, with a notice, because the athlete has already been shown it
+ * (`promptedAt` survives the retry).
  *
  * Returns false, changing nothing, when the clip is not parked, belongs to
  * another athlete, or is gone.

@@ -1,7 +1,12 @@
-import { markParkedPromptShown, parkedUploadsForPrompt, resetParkedPromptSnooze } from "./parked-prompt";
+import {
+  markParkedPrompted,
+  markParkedPromptShown,
+  parkedUploadsForPrompt,
+  resetParkedPromptSnooze,
+} from "./parked-prompt";
 import type { PendingUpload } from "./pending-store";
 
-const store = vi.hoisted(() => ({ parkedUploads: vi.fn() }));
+const store = vi.hoisted(() => ({ parkedUploads: vi.fn(), markPrompted: vi.fn() }));
 vi.mock("./pending-store", () => store);
 
 const parked = (over: Partial<PendingUpload> = {}): PendingUpload => ({
@@ -21,6 +26,7 @@ const parked = (over: Partial<PendingUpload> = {}): PendingUpload => ({
 beforeEach(() => {
   resetParkedPromptSnooze();
   store.parkedUploads.mockResolvedValue([]);
+  store.markPrompted.mockResolvedValue(undefined);
 });
 
 describe("the clips to prompt about on app open", () => {
@@ -88,6 +94,41 @@ describe("Later", () => {
     store.parkedUploads.mockResolvedValue([parked()]);
     markParkedPromptShown("joey");
     resetParkedPromptSnooze();
+    expect(await parkedUploadsForPrompt("joey")).toHaveLength(1);
+  });
+});
+
+/**
+ * The cap may delete a clip only after the athlete has been shown the waiting
+ * popup for it. The popup (a later slice) calls this when it is shown.
+ */
+describe("marking the popup as shown", () => {
+  it("records the time for the athlete's parked clips that were listed, and says how many", async () => {
+    store.parkedUploads.mockResolvedValue([
+      parked({ fileId: "a" }),
+      parked({ fileId: "b" }),
+      parked({ fileId: "not-listed" }),
+    ]);
+
+    expect(await markParkedPrompted("joey", ["a", "b"], () => 4_000)).toBe(2);
+    expect(store.markPrompted.mock.calls).toEqual([["a", 4_000], ["b", 4_000]]);
+  });
+
+  it("refuses another athlete's clip, a clip that is not parked, and an id that is not there", async () => {
+    store.parkedUploads.mockResolvedValue([parked({ fileId: "theirs", athleteId: "someone-else" })]);
+
+    expect(await markParkedPrompted("joey", ["theirs", "live", "missing"])).toBe(0);
+    expect(store.markPrompted).not.toHaveBeenCalled();
+  });
+
+  it("does nothing for an empty list", async () => {
+    expect(await markParkedPrompted("joey", [])).toBe(0);
+    expect(store.parkedUploads).not.toHaveBeenCalled();
+  });
+
+  it("does not snooze the prompt: that is a separate choice", async () => {
+    store.parkedUploads.mockResolvedValue([parked()]);
+    await markParkedPrompted("joey", ["file-1"]);
     expect(await parkedUploadsForPrompt("joey")).toHaveLength(1);
   });
 });

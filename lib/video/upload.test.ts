@@ -220,9 +220,13 @@ describe("the attempt cap", () => {
   const NOW = Date.UTC(2026, 11, 15, 12, 0, 0);
   const clock = () => NOW;
   const stuck = { ok: false, retryable: true, message: "Upload did not finish", uploadedCount: 0 };
-  // A clip the athlete has already been shown and chose to try again: the only
+  // A clip the athlete was shown the popup for, and chose to try again: the only
   // kind the cap may delete.
-  const retried = (over: Partial<PendingUpload> = {}) => pending({ startedAt: NOW - 1000, unparkedAt: NOW - 500, ...over });
+  const retried = (over: Partial<PendingUpload> = {}) =>
+    pending({ startedAt: NOW - 1000, unparkedAt: NOW - 500, promptedAt: NOW - 600, ...over });
+  // Parked and retried, but never shown the popup (a retry from somewhere else).
+  const unshown = (over: Partial<PendingUpload> = {}) =>
+    pending({ startedAt: NOW - 1000, unparkedAt: NOW - 500, ...over });
   const fresh = (over: Partial<PendingUpload> = {}) => pending({ startedAt: NOW - 1000, ...over });
 
   it("does not touch a clip at 99 attempts: it gets its pass", async () => {
@@ -291,6 +295,30 @@ describe("the attempt cap", () => {
     expect(await resumeInterruptedUploads("joey", clock)).toEqual({ resumed: 0, failed: 1 });
     expect(notices.writeDeletionNotice).toHaveBeenCalledTimes(1);
     expect(store.forgetUpload).toHaveBeenCalledWith("file-1");
+  });
+
+  /**
+   * Mr. Mackey's gate: the cap never deletes a clip until the athlete has been
+   * shown the waiting popup for it. Until then it only keeps it parked.
+   */
+  it("keeps a parked-and-retried clip that was never shown the popup, parked, at the cap", async () => {
+    store.pendingUploads.mockResolvedValue([unshown({ attempts: 100 })]);
+
+    expect(await resumeInterruptedUploads("joey", clock)).toEqual({ resumed: 0, failed: 0 });
+    expect(store.parkUpload).toHaveBeenCalledWith("file-1", NOW);
+    expect(notices.writeDeletionNotice).not.toHaveBeenCalled();
+    expect(store.forgetUpload).not.toHaveBeenCalled();
+    expect(transport.uploadResumable).not.toHaveBeenCalled();
+  });
+
+  it("keeps it parked, file kept, when the counted failure that reaches the cap comes before the popup", async () => {
+    store.pendingUploads.mockResolvedValue([unshown({ attempts: 99 })]);
+    transport.uploadResumable.mockResolvedValue(stuck);
+
+    await resumeInterruptedUploads("joey", clock);
+    expect(store.parkUpload).toHaveBeenCalledWith("file-1", NOW);
+    expect(notices.writeDeletionNotice).not.toHaveBeenCalled();
+    expect(store.forgetUpload).not.toHaveBeenCalled();
   });
 
   it("writes the notice before the delete", async () => {

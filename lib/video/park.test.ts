@@ -6,6 +6,7 @@ import {
   ageAnchor,
   capReached,
   hasBeenParked,
+  isPrompted,
   failureCounts,
   isParked,
   shouldPark,
@@ -148,5 +149,13 @@ describe("hasBeenParked", () => {
   it("is not fooled by a held-for-consent clock or a damaged field", () => {
     expect(hasBeenParked({ startedAt: 1, heldAt: 5 })).toBe(false);
     expect(hasBeenParked({ unparkedAt: Number.NaN, parkedAt: undefined })).toBe(false);
+  });
+});
+
+describe("isPrompted", () => {
+  it("is true only once the athlete has been shown the waiting popup for the clip", () => {
+    expect(isPrompted({ startedAt: 1, parkedAt: 5 })).toBe(false);
+    expect(isPrompted({ startedAt: 1, parkedAt: 5, promptedAt: 9 })).toBe(true);
+    expect(isPrompted({ promptedAt: Number.NaN })).toBe(false);
   });
 });

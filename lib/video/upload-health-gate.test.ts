@@ -181,7 +181,7 @@ describe("clips already waiting on the phone", () => {
     gate.held = false;
     store.pendingUploads.mockResolvedValue([
       entry({ attempts: 150 }),
-      entry({ fileId: "f2", attempts: 100, unparkedAt: Date.now() - 1000 }),
+      entry({ fileId: "f2", attempts: 100, unparkedAt: Date.now() - 1000, promptedAt: Date.now() - 2000 }),
     ]);
     await resumeInterruptedUploads("joey");
     expect(notices.writeDeletionNotice).not.toHaveBeenCalled();
