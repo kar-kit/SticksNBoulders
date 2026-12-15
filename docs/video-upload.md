@@ -75,6 +75,37 @@ count towards `MAX_UPLOAD_ATTEMPTS` (`refundAttempt`), because five app starts
 while signed out would otherwise abandon a clip the server never refused. 408
 and 429 are retried as well, matching the offline queue's `classify`.
 
+### Retry inside the attempt
+
+A failed chunk is retried within the same attempt, so a blip on gym wifi costs
+one chunk and a short wait instead of the attempt. The set is network errors,
+408, 429 and 5xx; any other 4xx stays permanent. The wait is full-jitter
+exponential backoff, random between 0 and min(30 s, 1 s x 2^n), with at most
+six tries and about five minutes per chunk (`RETRY` in `resumable-upload.ts`;
+the backoff is the pure `backoffDelayMs`, and the clock, random source, sleep
+and online state are injected through `deps` so the tests run on fake time).
+
+- **Offline.** While `navigator.onLine` is false the upload waits for the
+  browser's `online` event instead of sending. A failure that happened while
+  offline does not spend one of the six tries. The wait is bounded by what is
+  left of the chunk's five minutes; if the network does not return, the
+  attempt ends as retryable ("Offline") and the clip stays pending.
+- **Re-sync.** Before each retry the upload asks `uploadedSoFar`. If the server
+  already holds the chunk (the bytes landed, the reply did not), it carries on
+  from the next one. A failed lookup reads as 0, so the count never moves
+  backwards on a re-sync.
+- **Token age.** The JWT is replaced by age, ten minutes, before any try
+  (retries included), rather than waiting for a 401. This does not use up the
+  one reactive refresh below.
+- **401 is unchanged.** It is never backed off. One refresh per attempt; a 401
+  straight after that refresh still means no circle team and drops the clip; a
+  401 on a later chunk after a refresh worked is kept as pending.
+- **Stopping.** Every wait ends at once when the caller's signal aborts, so the
+  health-consent stop on Me is not held up by a retry.
+
+Not changed here: resuming on foreground or `online` (a later piece), and the
+five-open limit in `upload.ts`.
+
 **[SME to confirm]** — resume-after-reload assumes the blob is still in
 IndexedDB. Browsers evict under storage pressure, and a phone that is nearly
 full may drop it. Worth knowing whether athletes' phones routinely run near
