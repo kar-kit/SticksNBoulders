@@ -78,7 +78,7 @@ describe("video", () => {
     // The button is disabled while video is off, so the pick comes from the input.
     const input = container.querySelector("input[type=file]") as HTMLInputElement;
     await userEvent.setup().upload(input, new File(["x"], "squat.mp4", { type: "video/mp4" }));
-    expect(await screen.findByText("1 clip waiting. It sends when you turn video back on in Me.")).toBeInTheDocument();
+    expect(await screen.findByText("1 clip waiting. It sends when you turn health information back on in Me.")).toBeInTheDocument();
     expect(screen.getByText(HEALTH_VIDEO_OFF_LINE.withdrawn)).toBeInTheDocument();
     finish({ ok: false, reason: "pending", message: "kept" });
   });

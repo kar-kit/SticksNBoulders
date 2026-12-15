@@ -323,7 +323,7 @@ describe("offline", () => {
         health.ui = { status: "closed", reason };
         pending.uploads = [{ athleteId: "joey", setId: "st-9" }];
         render(<ClipsView />);
-        await said(/^1 clip waiting\. It sends when you turn video back on in Me\.$/);
+        await said(/^1 clip waiting\. It sends when you turn health information back on in Me\.$/);
         expect(screen.queryByText(/uploading|sending/i)).not.toBeInTheDocument();
       },
     );
@@ -335,7 +335,7 @@ describe("offline", () => {
         { athleteId: "joey", setId: "st-10" },
       ];
       render(<ClipsView />);
-      await said(/^2 clips waiting\. They send when you turn video back on in Me\.$/);
+      await said(/^2 clips waiting\. They send when you turn health information back on in Me\.$/);
     });
   });
 });

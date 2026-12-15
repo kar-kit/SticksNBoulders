@@ -76,8 +76,8 @@ export interface ClipStatusInput {
 /** What a clip held because video is off says. Joey's wording; the count is in the text. */
 export function heldText(count: number): string {
   return count === 1
-    ? "1 clip waiting. It sends when you turn video back on in Me."
-    : `${count} clips waiting. They send when you turn video back on in Me.`;
+    ? "1 clip waiting. It sends when you turn health information back on in Me."
+    : `${count} clips waiting. They send when you turn health information back on in Me.`;
 }
 
 const clampPercent = (percent: number): number => Math.min(100, Math.max(0, Math.round(percent)));

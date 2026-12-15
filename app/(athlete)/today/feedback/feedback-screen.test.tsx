@@ -310,7 +310,7 @@ describe("Coach feedback, a clip not sent yet", () => {
       data.sets = new Map([["set-1", squat]]);
       render(<FeedbackScreen />);
       const section = await region();
-      expect(within(section).getByText("1 clip waiting. It sends when you turn video back on in Me.")).toBeInTheDocument();
+      expect(within(section).getByText("1 clip waiting. It sends when you turn health information back on in Me.")).toBeInTheDocument();
       expect(within(section).queryByText(/uploading|sending/i)).not.toBeInTheDocument();
     },
   );

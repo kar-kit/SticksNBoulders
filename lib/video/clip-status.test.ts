@@ -37,9 +37,9 @@ describe("clipStatus: nothing waiting", () => {
     expect(status.text.length).toBeLessThan(HEALTH_GATE_COPY.video[reason].length / 2);
   });
 
-  it("says where to turn it back on, because the button for it is not built yet", () => {
+  it("names health information as the thing to turn on, because the button for it is not built yet", () => {
     expect(clipStatus({ ...base, consent: "outdated" }).text).toBe(
-      "Video is off. The wording changed since you agreed. Turn it on in Me, under Privacy.",
+      "Video is off because health information is off. The wording changed since you agreed. Turn health information back on in Me, under Privacy.",
     );
   });
 });
@@ -118,7 +118,7 @@ describe("clipStatus: video is off while a clip waits", () => {
   it.each(["withdrawn", "never", "outdated"] as const)("%s: held, never 'uploading'", (consent) => {
     const status = clipStatus({ ...base, consent, entry });
     expect(status.kind).toBe("held");
-    expect(status.text).toBe("1 clip waiting. It sends when you turn video back on in Me.");
+    expect(status.text).toBe("1 clip waiting. It sends when you turn health information back on in Me.");
     expect(status.label).toBe(HEALTH_GATE_COPY.videoOff);
   });
 
@@ -195,18 +195,18 @@ describe("summaries for the Clips tab", () => {
       count: 1,
       prefix: null,
       kind: "held",
-      text: "1 clip waiting. It sends when you turn video back on in Me.",
+      text: "1 clip waiting. It sends when you turn health information back on in Me.",
     });
     expect(summariseClipStatuses([held, held, held])).toEqual({
       count: 3,
       prefix: null,
       kind: "held",
-      text: "3 clips waiting. They send when you turn video back on in Me.",
+      text: "3 clips waiting. They send when you turn health information back on in Me.",
     });
   });
   it("held wording is exactly Joey's, singular and plural", () => {
-    expect(heldText(1)).toBe("1 clip waiting. It sends when you turn video back on in Me.");
-    expect(heldText(2)).toBe("2 clips waiting. They send when you turn video back on in Me.");
+    expect(heldText(1)).toBe("1 clip waiting. It sends when you turn health information back on in Me.");
+    expect(heldText(2)).toBe("2 clips waiting. They send when you turn health information back on in Me.");
   });
   it("counts in plain words", () => {
     expect(clipCountLabel(1)).toBe("1 clip");
