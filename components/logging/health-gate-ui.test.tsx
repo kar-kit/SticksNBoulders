@@ -1,5 +1,5 @@
 import { cleanup, render, screen } from "@testing-library/react";
-import { HEALTH_GATE_COPY } from "@/lib/legal/health-gate-copy";
+import { HEALTH_GATE_COPY, HEALTH_VIDEO_OFF_LINE, HEALTH_VIDEO_OFF_MORE } from "@/lib/legal/health-gate-copy";
 
 /**
  * What an athlete sees on each of the three features when health information
@@ -60,9 +60,22 @@ describe("video", () => {
     ui.current = { status: "closed", reason: "withdrawn" };
     render(<AttachVideo setId="s1" athleteId="a1" ask="prompt" nudge />);
     expect(screen.getByRole("button", { name: HEALTH_GATE_COPY.videoOff })).toBeDisabled();
-    expect(screen.getByRole("status")).toHaveTextContent(HEALTH_GATE_COPY.video.withdrawn);
+    // One short line, not the paragraph; the paragraph is one tap away.
+    expect(screen.getByRole("status")).toHaveTextContent(HEALTH_VIDEO_OFF_LINE.withdrawn);
+    expect(screen.getByRole("status")).not.toHaveTextContent(HEALTH_GATE_COPY.video.withdrawn);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
+
+  it.each(["withdrawn", "never", "outdated"] as const)(
+    "closed (%s): the full wording stays reachable behind the disclosure",
+    (reason) => {
+      ui.current = { status: "closed", reason };
+      render(<AttachVideo setId="s1" athleteId="a1" />);
+      const more = screen.getByText(HEALTH_VIDEO_OFF_MORE);
+      expect(more.closest("details")).toHaveTextContent(HEALTH_GATE_COPY.video[reason]);
+      expect(more.closest("details")).not.toHaveAttribute("open");
+    },
+  );
 });
 
 

@@ -265,7 +265,7 @@ describe("Coach feedback, a long season", () => {
 
 describe("Coach feedback, a clip not sent yet", () => {
   const region = () => screen.findByRole("region", { name: "Clips not sent yet" });
-  const secondSquat: FeedbackSet = { ...squat, id: "set-2", setIndex: 3, videoFileId: undefined };
+  const secondSquat: FeedbackSet = { ...squat, id: "set-2", setIndex: 3, videoFileId: null };
 
   it("shows the set with the shared status and says the coach cannot see it yet", async () => {
     data.pending = [{ athleteId: "joey", setId: "set-1" }];
