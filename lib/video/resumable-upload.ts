@@ -3,7 +3,15 @@
 import { browserAppwrite } from "@/appwrite/browser-client";
 import { videoPermissions } from "@/appwrite/documents/policy";
 import { publicAppwriteConfig } from "@/appwrite/env";
-import { CHUNK_BYTES, chunkRanges, contentRange, isComplete, percentDone, remainingChunks } from "./chunks";
+import {
+  CHUNK_BYTES,
+  chunkRanges,
+  contentRange,
+  isComplete,
+  percentDone,
+  remainingChunks,
+  type ChunkRange,
+} from "./chunks";
 import { VIDEO_BUCKET } from "./bucket";
 
 /**
@@ -31,6 +39,9 @@ import { VIDEO_BUCKET } from "./bucket";
  * resume point. Parallel chunks do assemble correctly -- also verified -- but
  * then "four uploaded" cannot tell you which four, and resume is guesswork. On
  * gym wifi, resumable beats fast.
+ *
+ * A failed chunk is retried inside the attempt, not left for the next app
+ * open: see `RETRY` and `sendWithRetry` below.
  */
 
 export interface UploadHandle {
@@ -44,6 +55,90 @@ export interface UploadHandle {
 export type ChunkOutcome =
   | { ok: true; complete: boolean; uploadedCount: number }
   | { ok: false; retryable: boolean; authExpired?: true; message: string };
+
+/**
+ * The retry policy for one chunk. Retries cover network errors, 408, 429 and
+ * 5xx (what `sendChunk` calls retryable); every other 4xx stays permanent.
+ */
+export const RETRY = {
+  /** Sends of one chunk, the first included. */
+  maxTriesPerChunk: 6,
+  /**
+   * Wall time one chunk may spend on tries, waits and offline pauses. Six
+   * tries that each sit at a 60 s proxy timeout are six minutes on their own,
+   * so the clock bounds a chunk as well as the count does.
+   */
+  chunkBudgetMs: 5 * 60_000,
+  /** Backoff ceiling is `backoffBaseMs * 2^n`, capped at `backoffCapMs`. */
+  backoffBaseMs: 1_000,
+  backoffCapMs: 30_000,
+  /**
+   * A JWT this old is replaced before the next try. Appwrite's last 15
+   * minutes. The check runs before every try, retries included, so a token is
+   * never more than this old when a POST starts, however long retrying runs.
+   */
+  tokenMaxAgeMs: 10 * 60_000,
+} as const;
+
+/**
+ * Full-jitter exponential backoff: uniform between 0 and
+ * min(30 s, 1 s x 2^retry), where `retry` is 0 for the first retry. Pure; the
+ * random source is a parameter so a test can pin both ends of the range.
+ */
+export function backoffDelayMs(retry: number, random: () => number = Math.random): number {
+  const ceiling = Math.min(RETRY.backoffCapMs, RETRY.backoffBaseMs * 2 ** Math.max(0, retry));
+  return random() * ceiling;
+}
+
+/**
+ * Everything the retry logic reads from the outside world, in one place so a
+ * test can swap all of it and run six retries in no real time.
+ */
+export interface RetryDeps {
+  now: () => number;
+  /** In [0, 1), like Math.random. */
+  random: () => number;
+  /** Resolves after `ms`, or as soon as `signal` aborts. The caller checks the signal. */
+  sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
+  isOnline: () => boolean;
+  /** Resolves true when the browser is online, false on timeout or abort. */
+  waitForOnline: (timeoutMs: number, signal?: AbortSignal) => Promise<boolean>;
+}
+
+const browserOnline = () => typeof navigator === "undefined" || navigator.onLine !== false;
+
+export const defaultRetryDeps: RetryDeps = {
+  now: () => Date.now(),
+  random: () => Math.random(),
+  sleep: (ms, signal) =>
+    new Promise<void>((resolve) => {
+      if (signal?.aborted) return resolve();
+      const done = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", done);
+        resolve();
+      };
+      const timer = setTimeout(done, ms);
+      signal?.addEventListener("abort", done, { once: true });
+    }),
+  isOnline: browserOnline,
+  waitForOnline: (timeoutMs, signal) =>
+    new Promise<boolean>((resolve) => {
+      if (browserOnline()) return resolve(true);
+      if (signal?.aborted || timeoutMs <= 0) return resolve(false);
+      const finish = (online: boolean) => {
+        clearTimeout(timer);
+        window.removeEventListener("online", onOnline);
+        signal?.removeEventListener("abort", onAbort);
+        resolve(online);
+      };
+      const onOnline = () => finish(true);
+      const onAbort = () => finish(false);
+      const timer = setTimeout(() => finish(false), timeoutMs);
+      window.addEventListener("online", onOnline);
+      signal?.addEventListener("abort", onAbort, { once: true });
+    }),
+};
 
 /** What the caller is told when no JWT can be had: the clip waits, it is not refused. */
 const SIGNED_OUT = { ok: false, retryable: true, authExpired: true, message: "Not signed in" } as const;
@@ -170,6 +265,17 @@ async function mintJwt(): Promise<string | null> {
   }
 }
 
+export interface UploadOptions extends Omit<UploadHandle, "fileId"> {
+  /** Clock, dice, sleeping and online state. Tests swap these; the defaults are the browser's. */
+  deps?: Partial<RetryDeps>;
+}
+
+type Failure = Extract<ChunkOutcome, { ok: false }>;
+
+const CANCELLED: Failure = { ok: false, retryable: true, message: "Cancelled" };
+/** The phone stayed offline for the chunk's whole budget. The clip waits, it is not refused. */
+const OFFLINE: Failure = { ok: false, retryable: true, message: "Offline" };
+
 /**
  * Uploads what the server does not already have.
  *
@@ -179,48 +285,138 @@ async function mintJwt(): Promise<string | null> {
 export async function uploadResumable(
   blob: Blob,
   { fileId, athleteId, name }: { fileId: string; athleteId: string; name: string },
-  { onProgress, signal }: Omit<UploadHandle, "fileId"> = {},
+  { onProgress, signal, deps: overrides }: UploadOptions = {},
 ): Promise<UploadResult> {
+  const deps: RetryDeps = { ...defaultRetryDeps, ...overrides };
   const ranges = chunkRanges(blob.size, CHUNK_BYTES);
   if (ranges.length === 0) {
     return { ok: false, retryable: false, message: "That file is empty.", uploadedCount: 0 };
   }
 
-  // One JWT for the whole attempt, not one per chunk. Appwrite's JWTs last 15
-  // minutes and a 150MB clip is 30 chunks -- minting one each would be 30
-  // avoidable round trips before any bytes move, on exactly the connection
-  // this module exists to tolerate. The cost is that a slow upload can
-  // outlive its token, which is what the one refresh below is for.
-  let jwt = await mintJwt();
-  if (!jwt) return { ...SIGNED_OUT, uploadedCount: 0 };
+  // One JWT for the attempt, replaced by age (see `RETRY.tokenMaxAgeMs`) or,
+  // once, after a 401. Not one per chunk: a 150MB clip is 30 chunks, and
+  // minting each would be 30 avoidable round trips before any bytes move, on
+  // exactly the connection this module exists to tolerate.
+  const firstJwt = await mintJwt();
+  if (!firstJwt) return { ...SIGNED_OUT, uploadedCount: 0 };
+  let jwt: string = firstJwt;
+  let jwtMintedAt = deps.now();
+  // Whether the one reactive refresh, after a 401, has been spent. Refreshing
+  // by age does not touch it: it is a different question (is this token old?)
+  // from the one the 401 answers (is this token the problem at all?).
   let refreshed = false;
 
   let uploadedCount = await uploadedSoFar(fileId);
   onProgress?.(percentDone(uploadedCount, ranges.length));
+
+  /**
+   * Sends one chunk, retrying inside the attempt. Returns the outcome that
+   * ends it: a landed chunk, a permanent refusal, or a transient failure that
+   * ran out of tries, time or network.
+   */
+  async function sendWithRetry(range: ChunkRange): Promise<ChunkOutcome> {
+    const startedAt = deps.now();
+    const spent = () => deps.now() - startedAt;
+    let tries = 0;
+    // The one resend straight after a reactive refresh, which F9 hangs on.
+    let justRefreshed = false;
+    // The failure to report if retrying has to stop; null before the first.
+    let last: Failure | null = null;
+    // Set after a failure: the server may have the chunk, so ask before resending.
+    let resync = false;
+
+    for (;;) {
+      if (signal?.aborted) return CANCELLED;
+      if (last && spent() >= RETRY.chunkBudgetMs) return last;
+
+      // No point sending, or sleeping, into a dead network. Not a try: a
+      // phone in a lift should not use up the six. The wait is bounded by what
+      // is left of the budget, so an upload that never gets signal comes back
+      // as pending rather than wedging `resumeInterruptedUploads`, which
+      // works through the clips one at a time.
+      if (!deps.isOnline()) {
+        const back = await deps.waitForOnline(Math.max(0, RETRY.chunkBudgetMs - spent()), signal);
+        if (signal?.aborted) return CANCELLED;
+        if (!back) return OFFLINE;
+      }
+
+      if (resync) {
+        // Never backwards: `uploadedSoFar` answers 0 when it cannot reach the
+        // server, which is what a flaky network gives, and that is not the
+        // server forgetting what it holds.
+        uploadedCount = Math.max(uploadedCount, await uploadedSoFar(fileId));
+        // The retry exists because the last answer never arrived. If the
+        // server holds this chunk, the bytes landed and only the reply was
+        // lost: carry on from the next one rather than re-sending 5 MiB.
+        if (uploadedCount > range.index) {
+          return { ok: true, uploadedCount, complete: isComplete(uploadedCount, ranges.length) };
+        }
+      }
+
+      if (deps.now() - jwtMintedAt >= RETRY.tokenMaxAgeMs) {
+        const fresh = await mintJwt();
+        // Failing to mint is not a verdict on the session (the network may be
+        // the problem). The old token may still be good; if it is not, the 401
+        // path below finds out and decides.
+        if (fresh) {
+          jwt = fresh;
+          jwtMintedAt = deps.now();
+        }
+      }
+
+      const outcome = await sendChunk(blob, fileId, athleteId, name, range, jwt, signal);
+      if (outcome.ok) return outcome;
+
+      if (outcome.authExpired) {
+        // A 401 is never backed off: it is the token's age or a verdict, and
+        // waiting changes neither.
+        // Refused again with a JWT minted a moment ago: the 401 was never
+        // about the session. An athlete with no circle team gets exactly this,
+        // on the first chunk, with a message about permissions
+        // (scripts/e2e-video.mts). That is a refusal, and a refusal held as
+        // pending is retried forever.
+        if (justRefreshed) return { ok: false, retryable: false, message: outcome.message };
+        // A later chunk refused after an earlier refresh worked is the session
+        // running out again (a very slow upload), not a refusal of a file the
+        // server was already accepting. Kept, without a second mint.
+        if (refreshed) return outcome;
+        // Once per attempt. Minting in a loop would only hammer the server.
+        refreshed = true;
+        const fresh = await mintJwt();
+        if (!fresh) return SIGNED_OUT;
+        jwt = fresh;
+        jwtMintedAt = deps.now();
+        justRefreshed = true;
+        // The refused chunk never landed, so it is the one to send again.
+        resync = false;
+        continue;
+      }
+      justRefreshed = false;
+
+      // Any other 4xx is the server saying no: retrying it is a loop.
+      if (!outcome.retryable) return outcome;
+
+      last = outcome;
+      resync = true;
+      // Offline when it failed: the network, not the chunk. The wait at the
+      // top of the loop is the pause, and it spends no try.
+      if (!deps.isOnline()) continue;
+
+      tries += 1;
+      if (tries >= RETRY.maxTriesPerChunk) return outcome;
+      const delay = backoffDelayMs(tries - 1, deps.random);
+      // Do not sleep past the budget only to send one more try.
+      if (spent() + delay >= RETRY.chunkBudgetMs) return outcome;
+      await deps.sleep(delay, signal);
+    }
+  }
 
   for (const range of remainingChunks(ranges, uploadedCount)) {
     if (signal?.aborted) {
       return { ok: false, retryable: true, message: "Cancelled", uploadedCount };
     }
 
-    let outcome = await sendChunk(blob, fileId, athleteId, name, range, jwt, signal);
-    if (!outcome.ok && outcome.authExpired && !refreshed) {
-      // Once per attempt. A fresh token refused as well means the session is
-      // gone, and minting in a loop would only hammer the server about it.
-      refreshed = true;
-      const fresh = await mintJwt();
-      if (!fresh) return { ...SIGNED_OUT, uploadedCount };
-      jwt = fresh;
-      // The refused chunk never landed, so it is the one to send again.
-      outcome = await sendChunk(blob, fileId, athleteId, name, range, jwt, signal);
-      // Refused again with a JWT minted a moment ago: the 401 was never about
-      // the session. An athlete with no circle team gets exactly this, on the
-      // first chunk, with a message about permissions (scripts/e2e-video.mts).
-      // That is a refusal, and a refusal held as pending is retried forever.
-      if (!outcome.ok && outcome.authExpired) {
-        outcome = { ok: false, retryable: false, message: outcome.message };
-      }
-    }
+    const outcome = await sendWithRetry(range);
     if (!outcome.ok) {
       return { ...outcome, uploadedCount };
     }
