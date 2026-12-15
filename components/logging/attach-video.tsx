@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState, type MouseEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { usePresence } from "@/components/ui/motion";
+import { UploadBar } from "@/components/ui/sync-mark";
 import { attachClipToSet, type UploadResult } from "@/lib/video/upload";
 import type { VideoAsk } from "@/lib/logging/video-prompt";
 import { isClosed, useHealthConsent } from "@/lib/legal/health-gate-client";
@@ -192,7 +193,8 @@ export function AttachVideo({
       <Button
         variant={asking ? "secondary" : "ghost"}
         size="sm"
-        className={asking ? "border-accent-line text-foreground" : undefined}
+        // min-h-11 lifts the sm button's 36px to the 44px thumb floor; its look is unchanged.
+        className={asking ? "min-h-11 border-accent-line text-foreground" : "min-h-11"}
         data-camera=""
         data-video-ask={asking ? ask : undefined}
         disabled={state.status === "uploading" || closed}
@@ -201,21 +203,7 @@ export function AttachVideo({
         {state.status === "uploading" ? `Uploading ${state.percent}%` : label}
       </Button>
 
-      {state.status === "uploading" ? (
-        <div
-          role="progressbar"
-          aria-valuenow={state.percent}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-label="Uploading video"
-          className="h-0.5 w-24 overflow-hidden rounded-full bg-border"
-        >
-          <div
-            className="h-full bg-foreground transition-[width] duration-200"
-            style={{ width: `${state.percent}%` }}
-          />
-        </div>
-      ) : null}
+      {state.status === "uploading" ? <UploadBar percent={state.percent} className="w-24" /> : null}
 
       {GATE_ON && isClosed(health) ? (
         <p role="status" data-health-gate="video" className="m-0 max-w-[220px] text-right text-caption text-muted">
