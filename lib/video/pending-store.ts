@@ -23,6 +23,11 @@ const DB_NAME = "snb-video";
 const DB_VERSION = 1;
 const STORE = "pending";
 
+export interface SetLabel {
+  exerciseName?: string;
+  setNumber?: number;
+}
+
 export interface PendingUpload {
   /** The storage file id, which is also Appwrite's upload id. The key. */
   fileId: string;
@@ -37,8 +42,22 @@ export interface PendingUpload {
    * Entries written by older builds may lack it; see `ageAnchor` in park.ts.
    */
   startedAt: number;
-  /** How many app starts have tried it. Informational: it no longer deletes anything. */
+  /**
+   * Counted failed passes (park.ts, MAX_ATTEMPTS says what counts). At the cap
+   * the clip is deleted with a notice; below it the count decides nothing.
+   */
   attempts: number;
+  /**
+   * The most chunks the server has confirmed for this clip across passes. A pass
+   * that confirms more than this made progress and is not counted.
+   */
+  chunksConfirmed?: number;
+  /**
+   * What the athlete would call this set, if the caller knew it when the clip
+   * was attached. Copied into a deletion notice so a card can name the clip
+   * without looking the set up. Optional: the UI can resolve it from `setId`.
+   */
+  setLabel?: SetLabel;
   /**
    * Epoch ms the app stopped retrying this clip by itself (park.ts). Absent
    * while it is still retrying. A parked clip is kept on the phone, blob and
@@ -85,6 +104,9 @@ function transact<T>(
 ): Promise<T> {
   const tx = db.transaction(STORE, mode);
   const done = run(tx.objectStore(STORE));
+  // A failed request rejects this while the transaction's own error rejects the
+  // result below; without this the first is reported as unhandled.
+  done.catch(() => {});
   return new Promise((resolve, reject) => {
     tx.oncomplete = () => done.then(resolve, reject);
     tx.onerror = () => reject(tx.error ?? new Error("IndexedDB transaction failed"));
@@ -133,32 +155,29 @@ export async function pendingUploads(): Promise<PendingUpload[]> {
   );
 }
 
-export async function recordAttempt(fileId: string): Promise<void> {
-  await withStore(
-    "readwrite",
-    async (store) => {
-      const existing = (await promisify(store.get(fileId))) as PendingUpload | undefined;
-      if (existing) await promisify(store.put({ ...existing, attempts: existing.attempts + 1 }));
-    },
-    undefined,
-  );
-}
-
 /**
- * Takes back an attempt that `recordAttempt` counted up front.
- *
- * For a retry that never reached the file -- no session to send it with. The
- * count is a record of tries against the file, not of an athlete who was
- * signed out.
+ * Writes what a failed pass learned, in one write: the count goes up by one only
+ * if the pass `counted` (park.ts decides), and the confirmed-chunk mark only
+ * ever rises, because a failed lookup reads as zero.
  */
-export async function refundAttempt(fileId: string): Promise<void> {
+export async function recordPassEnd(
+  fileId: string,
+  { counted, uploadedCount }: { counted: boolean; uploadedCount: number },
+): Promise<void> {
   await withStore(
     "readwrite",
     async (store) => {
       const existing = (await promisify(store.get(fileId))) as PendingUpload | undefined;
-      if (existing && existing.attempts > 0) {
-        await promisify(store.put({ ...existing, attempts: existing.attempts - 1 }));
-      }
+      if (!existing) return;
+      const attempts = Number.isFinite(existing.attempts) ? existing.attempts : 0;
+      const before = Number.isFinite(existing.chunksConfirmed) ? (existing.chunksConfirmed as number) : 0;
+      await promisify(
+        store.put({
+          ...existing,
+          attempts: counted ? attempts + 1 : attempts,
+          chunksConfirmed: Number.isFinite(uploadedCount) ? Math.max(before, uploadedCount) : before,
+        }),
+      );
     },
     undefined,
   );

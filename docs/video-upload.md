@@ -55,20 +55,74 @@ queue — the moment the app learns who it is writing as, and the moment anythin
 left over from a dead battery starts moving. Deliberately silent: the athlete
 already saw the set logged, and a clip finishing in the background is not news.
 
-A clip that has not uploaded is never deleted for being slow, and never for the
-number of app starts. Opening the app five times between sets is normal, so the
-old rule (the fifth failed start deleted the clip) is gone. Instead, once a
-clip has been waiting longer than `PARK_AFTER_DAYS` (14, `lib/video/park.ts`) it
-is **parked**: `resumeInterruptedUploads()` marks it (`parkedAt`), stops
-retrying it, and leaves the blob in IndexedDB. Nothing deletes a parked clip.
-That is for the athlete to choose, in a card that is not built yet. The retention
-period itself is still to be set (open question for Mr. Mackey: how long a
-health-adjacent video may sit on a phone).
+A clip is never deleted for being slow, and never for the number of app starts.
+Opening the app five times between sets is normal, so the old rule (the fifth
+failed start deleted the clip) is gone. There are now two rules, in
+`lib/video/park.ts`, and the order matters: park first, then the cap.
+
+**Park (`PARK_AFTER_DAYS = 14`).** A clip waiting longer than that is parked:
+`resumeInterruptedUploads()` marks it (`parkedAt`), stops retrying it, and leaves
+the blob in IndexedDB. Nothing deletes a parked clip except the athlete, through
+`removeParkedUpload`. The retention period itself is still to be set (open
+question for Mr. Mackey: how long a health-adjacent video may sit on a phone).
+
+**Cap (`MAX_ATTEMPTS = 100`).** After 100 counted failed passes the clip is
+deleted from the phone, with a notice (below). An attempt is ONE FULL PASS through
+the upload that ended in a failure pointing at the file or the server, counted
+when the pass ends. It does not count when the pass:
+
+- was killed before it ended (a locked phone, iOS suspending the PWA, a closed
+  tab): nothing ended, so nothing is counted;
+- ended for lack of a session (`authExpired`);
+- ended while the phone was offline (`navigator.onLine === false`, or the
+  transport's `"Offline"` result, matched by message until PR C's transport
+  returns a typed marker);
+- confirmed new chunks with the server (`uploadedCount` above `chunksConfirmed`),
+  because a clip that is moving is not broken;
+- was held for health consent: those passes never start.
+
+Counting at the end of a pass makes the cap independent of how often passes run.
+PR C's chunk retries are inside one pass; the foreground and `online` resumes of
+PR D start more passes but cannot make a moving clip count, and a phone with no
+signal cannot burn the cap. Parked clips are not retried, so their count stops.
+A clip older than 14 days is parked even at the cap, because keeping is the
+gentler outcome. In practice the cap is a backstop: with one pass per app open, a
+broken clip is parked at 14 days long before 100 counted failures, so the cap
+bites mainly when passes are frequent (PR D) or a clip keeps being retried.
+`retryParkedUpload` does not reset the count: the count is evidence about the
+file, and retrying does not change the file. Edge: a parked clip at 99 is deleted
+after one more failed retry.
+
+**The deletion notice** (`deletion-notices.ts`) is written BEFORE the clip is
+deleted, and the clip is only deleted if the notice was stored (`true`). It holds
+the athlete id, the set id (with the athlete id, all the attach flow needs to add
+a clip to that set again), an optional `setLabel` (exercise name and set number,
+if the caller passed it to `attachClipToSet`), `clipStartedAt` (null for an old
+entry), `deletedAt`, `reason` (`"max-attempts"`, a union so other deletes can use
+it later), and `acknowledged`. Never the video, file name, type, size or a token.
+It lives in its own database, `snb-video-notices`, version 1: a key prefix in the
+pending store would show notice rows to every reader of `getAll` (including the
+resume loop), and a second store in `snb-video` needs a version bump that runs
+against the database holding the blobs and is blocked by an older tab. The cost
+is no single transaction across the two databases. Writing the notice first,
+keyed by file id and only if absent, makes a crash between the two harmless: the
+clip is still there, and the next pass deletes it without a second notice. Like
+the pending store it can be evicted under storage pressure. Acknowledged notices
+are removed after `NOTICE_PRUNE_AFTER_DAYS` (7); unacknowledged ones never expire.
 
 The pieces a card will call, none of them wired to any UI yet:
 
 - `parkedUploads()` (`pending-store.ts`) lists parked clips, and `isParked(entry)`
   reads one entry. Filter on `athleteId`, as the other readers do.
+- `parkedUploadsForPrompt(athleteId)` and `markParkedPromptShown(athleteId)`
+  (`parked-prompt.ts`) are for the popup on app open: the athlete's parked clips
+  as a projection (set id, label, times, size; no blob), and an in-memory snooze
+  per athlete for "Later". Call the first after `resumeInterruptedUploads` has
+  settled, because that pass parks a clip that has just passed the limit. The
+  snooze resets on a cold start only, so once PR D adds foreground resume it will
+  outlast an unlock.
+- `pendingDeletionNotices(athleteId)` and `acknowledgeDeletionNotice(athleteId, id)`
+  (`deletion-notices.ts`) are for the "this clip was deleted" card.
 - `retryParkedUpload(athleteId, fileId)` un-parks a clip. It does not upload by
   itself; the card then calls `resumeInterruptedUploads(athleteId)`. The age clock
   restarts from the retry (`unparkedAt`), so the clip gets a full 14 days again.
@@ -81,10 +135,13 @@ an older build, or damaged) is never parked on missing data: its clock starts th
 first time it is seen. A clip held for health consent is not aged while the
 consent is off: each app start moves its age clock to now (`heldAt`, the only
 write), so one held for a month is retried, not parked, when consent returns. A
-clip removed with `removeParkedUpload` leaves any partly uploaded file on the
-server; the orphan sweep keeps in-flight uploads on purpose, so that cleanup is an
-open item. A permanent rejection (a 4xx such as wrong type or too large) still
-drops immediately, because retrying a refusal is a loop, not resilience.
+clip held for consent is never deleted by the cap. A clip removed with
+`removeParkedUpload` leaves any partly uploaded file on the server; the orphan
+sweep keeps in-flight uploads on purpose, so that cleanup is an open item. A
+permanent rejection (a 4xx such as wrong type or too large) still drops
+immediately and silently, because retrying a refusal is a loop, not resilience;
+that path and the second 401 of the circle-team case are the remaining silent
+deletes, in the transport's hands, and can reuse the notice later.
 
 An expired session is **not** a refusal. The JWT is minted once per attempt and
 lasts 15 minutes, so a long upload on gym wifi can outlive it. On a 401 the
@@ -96,8 +153,8 @@ first chunk (`e2e:video` asserts it) -- so it is a permanent refusal and the
 clip is dropped like any other. A 401 on a later chunk, after a refresh already
 worked, is kept as pending without a second mint. Signing back in re-runs `resumeInterruptedUploads()`, which
 carries on from the chunk the server last confirmed. A sign-in failure does not
-count as an attempt (`refundAttempt`), so the attempt count stays a record of
-tries against the file. 408
+count as an attempt, so the attempt count stays a record of tries against the
+file. 408
 and 429 are retried as well, matching the offline queue's `classify`.
 
 ### Retry inside the attempt

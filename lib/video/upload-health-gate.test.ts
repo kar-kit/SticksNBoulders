@@ -10,14 +10,19 @@ import type { PendingUpload } from "./pending-store";
 const store = vi.hoisted(() => ({
   pendingUploads: vi.fn(),
   forgetUpload: vi.fn(),
-  recordAttempt: vi.fn(),
-  refundAttempt: vi.fn(),
+  recordPassEnd: vi.fn(),
   rememberUpload: vi.fn(),
   parkUpload: vi.fn(),
   stampStartedAt: vi.fn(),
   markHeld: vi.fn(),
 }));
 vi.mock("./pending-store", () => store);
+const notices = vi.hoisted(() => ({ writeDeletionNotice: vi.fn(), pruneDeletionNotices: vi.fn() }));
+vi.mock("./deletion-notices", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./deletion-notices")>()),
+  writeDeletionNotice: notices.writeDeletionNotice,
+  pruneDeletionNotices: notices.pruneDeletionNotices,
+}));
 const transport = vi.hoisted(() => ({ uploadResumable: vi.fn() }));
 vi.mock("./resumable-upload", () => transport);
 const offline = vi.hoisted(() => ({ enqueue: vi.fn() }));
@@ -58,7 +63,9 @@ beforeEach(() => {
   Object.assign(gate, { held: true, unreadable: false, closeWhileUploading: false, discarded: [], log: [] });
   store.pendingUploads.mockResolvedValue([]);
   store.forgetUpload.mockResolvedValue(undefined);
-  store.recordAttempt.mockResolvedValue(undefined);
+  store.recordPassEnd.mockResolvedValue(undefined);
+  notices.writeDeletionNotice.mockResolvedValue(true);
+  notices.pruneDeletionNotices.mockResolvedValue(undefined);
   store.rememberUpload.mockResolvedValue(undefined);
   store.markHeld.mockResolvedValue(undefined);
   offline.enqueue.mockResolvedValue(undefined);
@@ -142,7 +149,7 @@ describe("clips already waiting on the phone", () => {
     gate.held = false;
     store.pendingUploads.mockResolvedValue([entry()]);
     expect(await resumeInterruptedUploads("joey")).toEqual({ resumed: 0, failed: 0 });
-    expect(store.recordAttempt).not.toHaveBeenCalled();
+    expect(store.recordPassEnd).not.toHaveBeenCalled();
     expect(store.forgetUpload).not.toHaveBeenCalled();
     expect(transport.uploadResumable).not.toHaveBeenCalled();
   });
@@ -160,7 +167,21 @@ describe("clips already waiting on the phone", () => {
     expect(await resumeInterruptedUploads("joey")).toEqual({ resumed: 0, failed: 0 });
     expect(store.parkUpload).not.toHaveBeenCalled();
     expect(store.stampStartedAt).not.toHaveBeenCalled();
-    expect(store.recordAttempt).not.toHaveBeenCalled();
+    expect(store.recordPassEnd).not.toHaveBeenCalled();
+    expect(store.forgetUpload).not.toHaveBeenCalled();
+    expect(transport.uploadResumable).not.toHaveBeenCalled();
+  });
+
+  /**
+   * The cap's own rule for held clips: a clip waiting on consent is never
+   * deleted by it, because the held passes are never attempts and the cap check
+   * comes after the consent check.
+   */
+  it("are never deleted by the attempt cap while the consent is not held", async () => {
+    gate.held = false;
+    store.pendingUploads.mockResolvedValue([entry({ attempts: 150 }), entry({ fileId: "f2", attempts: 100 })]);
+    await resumeInterruptedUploads("joey");
+    expect(notices.writeDeletionNotice).not.toHaveBeenCalled();
     expect(store.forgetUpload).not.toHaveBeenCalled();
     expect(transport.uploadResumable).not.toHaveBeenCalled();
   });

@@ -4,8 +4,7 @@ import {
   parkUpload,
   parkedUploads,
   pendingUploads,
-  recordAttempt,
-  refundAttempt,
+  recordPassEnd,
   rememberUpload,
   stampStartedAt,
   unparkUpload,
@@ -13,65 +12,7 @@ import {
 } from "./pending-store";
 import { PARK_AFTER_MS, isParked, shouldPark } from "./park";
 
-/**
- * jsdom has no IndexedDB, and the repo keeps its dependencies few on purpose,
- * so this is a minimal in-memory stand-in for the four calls pending-store
- * makes (open, transaction, get/getAll/put/delete). It fires callbacks
- * asynchronously, like the real thing, and completes a transaction once its
- * requests have drained.
- */
-function fakeIndexedDb() {
-  const rows = new Map<string, unknown>();
-  const request = <T>(tx: { track: () => () => void }, work: () => T) => {
-    const done = tx.track();
-    const req: { result?: T; error?: unknown; onsuccess?: () => void; onerror?: () => void } = {};
-    setTimeout(() => {
-      req.result = work();
-      req.onsuccess?.();
-      done();
-    }, 0);
-    return req;
-  };
-  const open = () => {
-    const req: { result?: unknown; onupgradeneeded?: () => void; onsuccess?: () => void } = {};
-    const db = {
-      objectStoreNames: { contains: () => true },
-      createObjectStore: () => ({}),
-      close: () => {},
-      transaction: () => {
-        let pending = 0;
-        const tx: {
-          oncomplete?: () => void;
-          track: () => () => void;
-          objectStore: () => unknown;
-        } = {
-          track: () => {
-            pending += 1;
-            return () => {
-              pending -= 1;
-              setTimeout(() => pending === 0 && tx.oncomplete?.(), 0);
-            };
-          },
-          objectStore: () => ({
-            put: (value: PendingUpload) => request(tx, () => void rows.set(value.fileId, structuredCloneKeepingBlob(value))),
-            get: (key: string) => request(tx, () => rows.get(key)),
-            getAll: () => request(tx, () => [...rows.values()]),
-            delete: (key: string) => request(tx, () => void rows.delete(key)),
-          }),
-        };
-        setTimeout(() => pending === 0 && tx.oncomplete?.(), 0);
-        return tx;
-      },
-    };
-    req.result = db;
-    setTimeout(() => req.onsuccess?.(), 0);
-    return req;
-  };
-  return { rows, indexedDB: { open } };
-}
-
-// A shallow copy is enough: the entries are flat and the Blob is kept by reference.
-const structuredCloneKeepingBlob = <T extends object>(value: T): T => ({ ...value });
+import { fakeIndexedDb } from "./idb-fake.testkit";
 
 const DAY = 24 * 60 * 60 * 1000;
 const entry = (over: Partial<PendingUpload> = {}): PendingUpload => ({
@@ -87,25 +28,59 @@ const entry = (over: Partial<PendingUpload> = {}): PendingUpload => ({
   ...over,
 });
 
-let fake: ReturnType<typeof fakeIndexedDb>;
 beforeEach(() => {
-  fake = fakeIndexedDb();
-  vi.stubGlobal("indexedDB", fake.indexedDB);
+  vi.stubGlobal("indexedDB", fakeIndexedDb().indexedDB);
 });
 afterEach(() => vi.unstubAllGlobals());
 
 const read = async (id = "file-1") => (await pendingUploads()).find((upload) => upload.fileId === id);
 
 describe("the pending store, as before", () => {
-  it("remembers, lists, counts attempts and forgets", async () => {
+  it("remembers, lists and forgets", async () => {
     await rememberUpload(entry());
-    expect(await read()).toMatchObject({ attempts: 1 });
-    await recordAttempt("file-1");
-    expect(await read()).toMatchObject({ attempts: 2 });
-    await refundAttempt("file-1");
-    expect(await read()).toMatchObject({ attempts: 1 });
+    expect(await read()).toMatchObject({ attempts: 1, fileId: "file-1" });
     await forgetUpload("file-1");
     expect(await pendingUploads()).toEqual([]);
+  });
+});
+
+describe("the end of a pass", () => {
+  it("counts a counted failure and remembers how many chunks the server confirmed", async () => {
+    await rememberUpload(entry({ attempts: 2 }));
+    await recordPassEnd("file-1", { counted: true, uploadedCount: 3 });
+    expect(await read()).toMatchObject({ attempts: 3, chunksConfirmed: 3 });
+  });
+
+  it("counts nothing for an uncounted pass, but still keeps the progress", async () => {
+    await rememberUpload(entry({ attempts: 2 }));
+    await recordPassEnd("file-1", { counted: false, uploadedCount: 5 });
+    expect(await read()).toMatchObject({ attempts: 2, chunksConfirmed: 5 });
+  });
+
+  it("never lowers the confirmed count, because a failed lookup reads as zero", async () => {
+    await rememberUpload(entry({ chunksConfirmed: 7 }));
+    await recordPassEnd("file-1", { counted: true, uploadedCount: 0 });
+    expect((await read())?.chunksConfirmed).toBe(7);
+  });
+
+  it("copes with an entry that has no attempts or confirmed count yet, and a clip that is gone", async () => {
+    const legacy = entry() as Partial<PendingUpload>;
+    delete legacy.attempts;
+    await rememberUpload(legacy as PendingUpload);
+    await recordPassEnd("file-1", { counted: true, uploadedCount: 1 });
+    expect(await read()).toMatchObject({ attempts: 1, chunksConfirmed: 1 });
+    await expect(recordPassEnd("missing", { counted: true, uploadedCount: 1 })).resolves.toBeUndefined();
+    expect(await pendingUploads()).toHaveLength(1);
+  });
+
+  it("does not touch a parked clip's parked time or blob", async () => {
+    const blob = new Blob(["kept"]);
+    await rememberUpload(entry({ blob }));
+    await parkUpload("file-1", 5_000);
+    await recordPassEnd("file-1", { counted: true, uploadedCount: 1 });
+    const stored = (await read())!;
+    expect(stored.parkedAt).toBe(5_000);
+    expect(stored.blob).toBe(blob);
   });
 });
 

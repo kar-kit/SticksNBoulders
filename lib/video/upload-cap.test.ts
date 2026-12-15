@@ -1,0 +1,127 @@
+import { resumeInterruptedUploads } from "./upload";
+import { NOTICES_DB, acknowledgeDeletionNotice, pendingDeletionNotices } from "./deletion-notices";
+import { fakeIndexedDb, type FakeIndexedDb } from "./idb-fake.testkit";
+import { pendingUploads, rememberUpload, type PendingUpload } from "./pending-store";
+
+/**
+ * The attempt cap against the real stores, over an in-memory IndexedDB. Only
+ * the network, the offline queue and the poster are faked. What the mocked
+ * suites cannot show is what survives a crash between the notice and the
+ * delete, so that is what this file is for.
+ */
+
+const transport = vi.hoisted(() => ({ uploadResumable: vi.fn() }));
+vi.mock("./resumable-upload", () => transport);
+const offline = vi.hoisted(() => ({ enqueue: vi.fn() }));
+vi.mock("@/lib/offline/client", () => offline);
+vi.mock("./poster-upload", () => ({ startPoster: vi.fn(async () => null) }));
+
+const NOW = Date.UTC(2026, 11, 15, 12, 0, 0);
+const clock = () => NOW;
+const stuck = { ok: false, retryable: true, message: "Upload did not finish", uploadedCount: 0 };
+
+const entry = (over: Partial<PendingUpload> = {}): PendingUpload => ({
+  fileId: "file-1",
+  setId: "set-1",
+  athleteId: "joey",
+  name: "clip.mp4",
+  type: "video/mp4",
+  size: 10,
+  blob: new Blob(["x"]),
+  startedAt: NOW - 1000,
+  attempts: 99,
+  ...over,
+});
+
+let fake: FakeIndexedDb;
+beforeEach(() => {
+  vi.clearAllMocks();
+  fake = fakeIndexedDb();
+  vi.stubGlobal("indexedDB", fake.indexedDB);
+  offline.enqueue.mockResolvedValue(undefined);
+  transport.uploadResumable.mockResolvedValue(stuck);
+});
+afterEach(() => vi.unstubAllGlobals());
+
+describe("hitting the cap, for real", () => {
+  it("counts the 99th to the 100th, then deletes the clip and leaves a notice naming its set", async () => {
+    await rememberUpload(entry({ setLabel: { exerciseName: "Squat", setNumber: 2 } }));
+
+    expect(await resumeInterruptedUploads("joey", clock)).toEqual({ resumed: 0, failed: 1 });
+
+    expect(await pendingUploads()).toEqual([]);
+    expect(await pendingDeletionNotices("joey")).toEqual([
+      {
+        id: "file-1",
+        athleteId: "joey",
+        setId: "set-1",
+        setLabel: { exerciseName: "Squat", setNumber: 2 },
+        clipStartedAt: NOW - 1000,
+        deletedAt: NOW,
+        reason: "max-attempts",
+        acknowledged: false,
+      },
+    ]);
+  });
+
+  it("keeps a clip at 98 and counts the pass", async () => {
+    await rememberUpload(entry({ attempts: 98 }));
+    await resumeInterruptedUploads("joey", clock);
+    expect((await pendingUploads())[0]).toMatchObject({ attempts: 99 });
+    expect(await pendingDeletionNotices("joey")).toEqual([]);
+  });
+
+  it("a pass that makes progress is not counted, so a clip moving one chunk at a time never reaches the cap", async () => {
+    await rememberUpload(entry({ attempts: 99 }));
+    for (let confirmed = 1; confirmed <= 30; confirmed += 1) {
+      transport.uploadResumable.mockResolvedValue({ ...stuck, uploadedCount: confirmed });
+      await resumeInterruptedUploads("joey", clock);
+    }
+    expect((await pendingUploads())[0]).toMatchObject({ attempts: 99, chunksConfirmed: 30 });
+    expect(await pendingDeletionNotices("joey")).toEqual([]);
+  });
+
+  /**
+   * The crash the notice exists to survive: the phone dies after the notice is
+   * written and before the clip is deleted. The clip is still there, so the
+   * next pass finishes the job. The athlete gets one notice, with the original
+   * deletion time.
+   */
+  it("survives a crash between the notice and the delete: one notice, then the delete", async () => {
+    await rememberUpload(entry({ attempts: 100 }));
+    fake.failDeletes("snb-video", true);
+
+    await resumeInterruptedUploads("joey", () => NOW);
+    expect(await pendingUploads()).toHaveLength(1); // the delete did not happen
+    expect(await pendingDeletionNotices("joey")).toHaveLength(1); // the notice did
+
+    fake.failDeletes("snb-video", false);
+    await resumeInterruptedUploads("joey", () => NOW + 60_000);
+
+    expect(await pendingUploads()).toEqual([]);
+    const notices = await pendingDeletionNotices("joey");
+    expect(notices).toHaveLength(1);
+    expect(notices[0].deletedAt).toBe(NOW);
+  });
+
+  it("keeps the clip, tells nobody anything false, when the notice cannot be written", async () => {
+    await rememberUpload(entry({ attempts: 100 }));
+    fake.failWrites(NOTICES_DB, true);
+    transport.uploadResumable.mockResolvedValue({ ...stuck, authExpired: true });
+
+    await resumeInterruptedUploads("joey", clock);
+    expect(await pendingUploads()).toHaveLength(1);
+    expect(fake.rows(NOTICES_DB, "notices").size).toBe(0);
+  });
+
+  it("is quiet about notices once acknowledged, and prunes them a week on", async () => {
+    await rememberUpload(entry({ attempts: 100 }));
+    await resumeInterruptedUploads("joey", clock);
+    expect(await acknowledgeDeletionNotice("joey", "file-1", clock)).toBe(true);
+    expect(await pendingDeletionNotices("joey")).toEqual([]);
+    expect(fake.rows(NOTICES_DB, "notices").size).toBe(1);
+
+    await resumeInterruptedUploads("joey", () => NOW + 8 * 24 * 60 * 60 * 1000);
+    expect(fake.rows(NOTICES_DB, "notices").size).toBe(0);
+  });
+});
