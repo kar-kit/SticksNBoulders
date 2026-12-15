@@ -142,7 +142,7 @@ describe("clipStatus: copy rules", () => {
   it("has no dash used as punctuation, and none of the banned words", () => {
     for (const status of all) {
       for (const text of [status.label, status.text, status.hint ?? ""]) {
-        expect(text).not.toMatch(/[–—]| - |--/);
+        expect(text).not.toMatch(new RegExp(`[${String.fromCharCode(0x2013)}${String.fromCharCode(0x2014)}]| - |--`));
         expect(text).not.toMatch(/chunk|attempt|retry/i);
       }
     }
