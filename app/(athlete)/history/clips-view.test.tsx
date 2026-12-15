@@ -90,6 +90,9 @@ const clip = (id: string, over: Partial<ClipSet> = {}): ClipSet => ({
 const grid = () => screen.getByRole("list");
 const tiles = () => within(grid()).getAllByRole("link");
 
+// The consent branches are behind the flag (docs/consent.md).
+vi.stubEnv("NEXT_PUBLIC_CONSENT_FLOW", "on");
+
 beforeEach(() => {
   vi.clearAllMocks();
   units.unit = "kg";

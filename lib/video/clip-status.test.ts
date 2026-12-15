@@ -13,6 +13,9 @@ const entry = { startedAt: NOW - 60_000, attempts: 1 };
 
 const base: ClipStatusInput = { now: NOW, consent: "open" };
 
+// The consent branches are behind the flag (docs/consent.md).
+vi.stubEnv("NEXT_PUBLIC_CONSENT_FLOW", "on");
+
 describe("clipStatus: nothing waiting", () => {
   const cases: Array<[string, ClipStatusInput, string, string]> = [
     ["no clip yet", { ...base }, "idle", "Add video"],
@@ -37,6 +40,16 @@ describe("clipStatus: nothing waiting", () => {
     expect(clipStatus({ ...base, consent: "outdated" }).text).toBe(
       "Video is off. The wording changed since you agreed. Turn it on in Me, under Privacy.",
     );
+  });
+});
+
+describe("clipStatus: the consent flow flag", () => {
+  afterEach(() => vi.stubEnv("NEXT_PUBLIC_CONSENT_FLOW", "on"));
+
+  it("with the flag off, video is never off and nothing is held", () => {
+    vi.stubEnv("NEXT_PUBLIC_CONSENT_FLOW", "");
+    expect(clipStatus({ ...base, consent: "withdrawn" }).kind).toBe("idle");
+    expect(clipStatus({ ...base, consent: "outdated", entry }).kind).toBe("waiting");
   });
 });
 

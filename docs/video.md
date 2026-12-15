@@ -514,8 +514,9 @@ under its note, with **Add video** or **Replace video**: the Log's own
   screen takes it off. Once the attach is queued the screen also holds the new
   file id itself, so the row keeps the clip after the queue drains, with the
   placeholder thumbnail until the next read. A clip still uploading is only in
-  the resumable-upload store; the camera says "Video pending" for it and the
-  row shows it once it attaches.
+  the resumable-upload store; the camera says "Not sent yet" for it and the
+  row shows it once it attaches. One pure function, `lib/video/clip-status.ts`,
+  words a clip's status for the camera, the Clips tab and the Feedback row.
 - **No schema or permission change.** `set.attachVideo` already stamps the
   set's permissions for the athlete.
 

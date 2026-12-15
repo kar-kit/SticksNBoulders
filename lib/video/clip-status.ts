@@ -79,7 +79,9 @@ export function clipStatus(input: ClipStatusInput): ClipStatus {
   const { entry, progress, consent, now } = input;
   const inStore = Boolean(entry) || Boolean(progress);
 
-  if (consent !== "open") {
+  // The flag is written out inline, as docs/consent.md requires, so a flag-off
+  // build folds this branch away and the consent copy it reads goes with it.
+  if (process.env.NEXT_PUBLIC_CONSENT_FLOW === "on" && consent !== "open") {
     // Held: the clip stays on the phone and the app is not sending it. Not
     // "uploading", which is what the Feedback row used to say of it.
     if (inStore) {

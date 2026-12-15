@@ -102,6 +102,9 @@ const squat: FeedbackSet = {
   notes: "felt heavy",
 };
 
+// The consent branches are behind the flag (docs/consent.md).
+vi.stubEnv("NEXT_PUBLIC_CONSENT_FLOW", "on");
+
 beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();

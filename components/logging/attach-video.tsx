@@ -228,12 +228,12 @@ export function AttachVideo({
 
       {state.status === "uploading" ? <UploadBar percent={state.percent} className="w-24" /> : null}
 
-      {closed ? (
+      {GATE_ON && isClosed(health) ? (
         <div data-health-gate="video" className="flex max-w-[220px] flex-col items-end gap-1 text-right">
           <ClipStatusLine status={status} />
           {/* The full wording, one tap away: the line above is the short form. */}
           <details className="text-ui text-muted">
-            <summary className="tap cursor-pointer py-2">{HEALTH_VIDEO_OFF_MORE}</summary>
+            <summary className="tap flex min-h-11 cursor-pointer items-center justify-end">{HEALTH_VIDEO_OFF_MORE}</summary>
             <p className="m-0 text-left">{HEALTH_GATE_COPY.video[health.reason]}</p>
           </details>
         </div>
