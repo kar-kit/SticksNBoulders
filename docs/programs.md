@@ -237,6 +237,20 @@ are still in `lineSummaries`, which Today, My Program, the coach's Athlete View
 and the read API read unchanged, and the pause still rides in the snapshot
 stored on each set.
 
+### One entry per set in a single load cell (16 Dec 2026)
+
+A load cell that lists one entry per set, with exactly as many entries as the
+line has sets, is read set by set by the Log: `67.5% 72.5% 75%` or
+`67.5%/72.5%/75%` on three sets, `@7/8/9` (the `@` carries over the slashes),
+`70% @7, 75% @8, 80% @9`. Each row gets its own percentage label, its own dashed
+RPE target, and a load priced off the max when one is on file. Only
+`targetsFor` does this (`parsePerSetList`); `parsePrescription` still calls the
+cell freeform, so the builder, the bump and the coach signals see the coach's
+words as before, and `lineSummaries` still prints the cell as typed. Entries
+must be percentages, RPEs or both: a list of bare numbers ("100 110 120") and
+any count that is not the set count stay freeform. Before this, such a cell
+parsed as freeform and the Log showed blank KG and RPE cells with no label.
+
 ## Duplicate week and copy program (Order 20)
 
 _Source: Inferred. P1._ Two ops on `POST /api/program`, both server-only:
