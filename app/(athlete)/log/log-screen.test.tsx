@@ -5111,7 +5111,8 @@ describe("prefilled rows: the coach's RPE and percentage on the rows", () => {
     updatedAt: "2026-10-01T00:00:00Z",
     ...over,
   });
-  const day = (prescriptions: Record<string, unknown>[]) => {
+  // `trainingKg` is the squat training max on file; null is no max at all.
+  const day = (prescriptions: Record<string, unknown>[], trainingKg: number | null = 160) => {
     prescribed.value = {
       status: "ready",
       day: {
@@ -5121,9 +5122,12 @@ describe("prefilled rows: the coach's RPE and percentage on the rows", () => {
         prescriptions,
       },
       maxes: {
-        entries: [
-          { id: "m1", exerciseId: "squat", kind: "training", valueKg: 160, effectiveFrom: "2026-01-01T00:00:00Z", recordedBy: "coach" },
-        ],
+        entries:
+          trainingKg === null
+            ? []
+            : [
+                { id: "m1", exerciseId: "squat", kind: "training", valueKg: trainingKg, effectiveFrom: "2026-01-01T00:00:00Z", recordedBy: "coach" },
+              ],
         estimated: new Map(),
       },
     };
@@ -5178,6 +5182,47 @@ describe("prefilled rows: the coach's RPE and percentage on the rows", () => {
     expect(screen.getByText("80%")).toBeInTheDocument();
     expect(screen.getByText("95%")).toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "Squat coach notes" })).not.toBeInTheDocument();
+  });
+
+  // Joey's Week 2, Wednesday 16 Dec 2026: one 3-set line whose load cell lists
+  // a percentage per set. It parsed as freeform, so every row was blank.
+  it("(f) a per-set percentage list prices each row off the max and labels it, 127.5 / 137.5 / 142.5 off 190", async () => {
+    day([line({ id: "a", position: 0, setCount: 3, reps: 3, load: "67.5% 72.5% 75%" })], 190);
+    setup({ active: session({ programDayId: "d1" }) });
+    await screen.findByRole("group", { name: "Set 3" });
+    [
+      ["127.5", "67.5"],
+      ["137.5", "72.5"],
+      ["142.5", "75"],
+    ].forEach(([kg, percent], at) => {
+      const n = at + 1;
+      expect(cell(n, "weight in kilograms")).toHaveTextContent(new RegExp(`^${kg}$`));
+      expect(cell(n, "reps")).toHaveTextContent(/^3$/);
+      const row = screen.getByRole("group", { name: `Set ${n}` });
+      expect(within(row).getByText(`${percent}%`)).toBeInTheDocument();
+      expect(within(row).getByText(`${percent} percent of training max`)).toBeInTheDocument();
+    });
+  });
+
+  it("(f) with no max on file the per-set percentages still show and the KG cells stay empty", async () => {
+    day([line({ id: "a", position: 0, setCount: 3, reps: 3, load: "67.5% 72.5% 75%" })], null);
+    setup({ active: session({ programDayId: "d1" }) });
+    await screen.findByRole("group", { name: "Set 3" });
+    for (const n of [1, 2, 3]) expect(cell(n, "weight in kilograms")).toHaveTextContent("KG");
+    expect(screen.getByText("67.5%")).toBeInTheDocument();
+    expect(screen.getByText("72.5%")).toBeInTheDocument();
+    expect(screen.getByText("75%")).toBeInTheDocument();
+  });
+
+  it("(f) a per-set RPE list shows each row's own dashed RPE target and leaves the weight to the athlete", async () => {
+    day([line({ id: "a", position: 0, setCount: 3, reps: 8, load: "@7/8/9" })]);
+    setup({ active: session({ programDayId: "d1" }) });
+    await screen.findByRole("group", { name: "Set 3" });
+    [7, 8, 9].forEach((rpe, at) => {
+      expect(cell(at + 1, "RPE")).toHaveTextContent(new RegExp(`^${rpe}`));
+      expect(cell(at + 1, "RPE")).toHaveAttribute("data-target");
+      expect(cell(at + 1, "weight in kilograms")).toHaveTextContent("KG");
+    });
   });
 
   it("(c) a pause, a backoff rule and a rep range say nothing under the name", async () => {

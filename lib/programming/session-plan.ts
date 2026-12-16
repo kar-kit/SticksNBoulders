@@ -16,6 +16,7 @@ import {
   type TopSet,
 } from "./backoff";
 import {
+  parsePerSetList,
   parsePrescription,
   resolveExercise,
   resolvePrescription,
@@ -191,6 +192,17 @@ export function referenceLookup(
 }
 
 /**
+ * One spec per set when the line's load cell lists an entry for each set
+ * ("67.5% 72.5% 75%" on three sets, "@7/8/9"), otherwise null. See
+ * `parsePerSetList`; the cell is still freeform everywhere that reads one spec
+ * per line.
+ */
+function perSetSpecsOf(line: Prescription): PrescriptionSpec[] | null {
+  if (!line.load || parsePrescription(line.load)?.kind !== "freeform") return null;
+  return parsePerSetList(line.load, line.setCount);
+}
+
+/**
  * The lift a line's percentage is OF, when it is not the line's own -- or null.
  *
  * Consulted only for a percentage: the column survives a coach changing `70%`
@@ -299,9 +311,14 @@ export function targetsFor(
   const slots: Slot[] = [];
   for (const line of exercise.lines) {
     const spec = line.load ? parsePrescription(line.load) : null;
-    const reference = referenceOf(line, spec);
+    // A cell listing one entry per set ("67.5% 72.5% 75%", "@7/8/9") gives
+    // each set its own spec; anything else is the one spec on every set.
+    const perSet = perSetSpecsOf(line);
     const first = slots.length;
-    for (let i = 0; i < line.setCount; i++) slots.push({ line, spec, reference });
+    for (let i = 0; i < line.setCount; i++) {
+      const own = perSet ? perSet[i] : spec;
+      slots.push({ line, spec: own, reference: referenceOf(line, own) });
+    }
     const rule = readBackoff(line.backoff);
     if (!rule) continue;
     // The top set is the heaviest of the sets logged against this line's own
@@ -449,7 +466,9 @@ export function lineSummaries(exercise: PlannedExercise, targets: readonly SetTa
     const reps = repsLabel(line.reps, line.repMax);
     const head = `${line.setCount} × ${reps || "—"}`;
     const pause = line.pauseSeconds ? ` · ${line.pauseSeconds}s pause` : "";
-    const load = first?.display ? ` · ${first.display}` : "";
+    // A per-set list reads as the coach wrote it: `first` is only set 1.
+    const shownLoad = perSetSpecsOf(line) ? line.load?.trim() : first?.display;
+    const load = shownLoad ? ` · ${shownLoad}` : "";
     const why = first?.synced && first.anchor ? " (from today's top set)" : "";
     const warmup = line.warmupSets ? ` · +${line.warmupSets} warm-up` : "";
     const video = line.videoRequired ? " · video requested" : "";
