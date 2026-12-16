@@ -1,10 +1,14 @@
 import {
   forgetUpload,
   pendingUploads,
-  recordAttempt,
-  refundAttempt,
+  markHeld,
+  markPrompted,
+  parkUpload,
+  recordPassEnd,
   rememberUpload,
+  stampStartedAt,
   subscribePendingUploads,
+  unparkUpload,
   type PendingUpload,
 } from "./pending-store";
 
@@ -91,14 +95,70 @@ describe("subscribePendingUploads", () => {
     unsubscribe();
   });
 
-  it.each([
-    ["recordAttempt", () => recordAttempt("file-1")],
-    ["refundAttempt", () => refundAttempt("file-1")],
-  ])("%s is a write too", async (_name, write) => {
-    await rememberUpload(entry({ attempts: 2 }));
+  // Every writer that goes through the store's readwrite path notifies, so a
+  // screen showing the pending count follows whichever one ran. Each case
+  // seeds the entry it needs, then checks the feed fired once and the write landed.
+  const writers: Array<{
+    name: string;
+    seed: Partial<PendingUpload>;
+    write: () => Promise<void>;
+    landed: (stored: PendingUpload) => boolean;
+  }> = [
+    {
+      name: "recordPassEnd",
+      seed: { attempts: 1 },
+      write: () => recordPassEnd("file-1", { counted: true, uploadedCount: 3 }),
+      landed: (stored) => stored.attempts === 2 && stored.chunksConfirmed === 3,
+    },
+    {
+      name: "parkUpload",
+      seed: {},
+      write: () => parkUpload("file-1", 5_000),
+      landed: (stored) => stored.parkedAt === 5_000,
+    },
+    {
+      name: "unparkUpload",
+      seed: { parkedAt: 4_000, attempts: 4 },
+      write: () => unparkUpload("file-1", 6_000),
+      landed: (stored) => stored.parkedAt === undefined && stored.unparkedAt === 6_000 && stored.attempts === 0,
+    },
+    {
+      name: "stampStartedAt",
+      seed: { startedAt: Number.NaN },
+      write: () => stampStartedAt("file-1", 7_000),
+      landed: (stored) => stored.startedAt === 7_000,
+    },
+    {
+      name: "markHeld",
+      seed: {},
+      write: () => markHeld("file-1", 8_000),
+      landed: (stored) => stored.heldAt === 8_000,
+    },
+    {
+      name: "markPrompted",
+      seed: {},
+      write: () => markPrompted("file-1", 9_000),
+      landed: (stored) => stored.promptedAt === 9_000,
+    },
+  ];
+
+  it.each(writers)("$name is a write too: fires once, after it landed", async ({ seed, write, landed }) => {
+    await rememberUpload(entry(seed));
+    const seen: boolean[] = [];
+    const unsubscribe = subscribePendingUploads(() => {
+      void pendingUploads().then(([stored]) => seen.push(landed(stored)));
+    });
+    await write();
+    await vi.waitFor(() => expect(seen).toEqual([true]));
+    unsubscribe();
+  });
+
+  it("a writer that finds nothing to change still fires: the transaction was a write", async () => {
+    // markHeld on a clip that is gone puts nothing, but it did open a readwrite
+    // transaction; a spurious re-read is harmless, a missed one is not.
     const listener = vi.fn();
     const unsubscribe = subscribePendingUploads(listener);
-    await write();
+    await markHeld("no-such-file", 1_000);
     expect(listener).toHaveBeenCalledTimes(1);
     unsubscribe();
   });
