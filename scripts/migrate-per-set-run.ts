@@ -218,6 +218,9 @@ export function rollbackCommand(path: string, label: Backup["label"]): string {
 
 class Abort extends Error {}
 
+/** `runProgramOp` answered with a refusal. It refuses before it writes, so this is the only failure that is safe to step past. */
+class Refused extends Error {}
+
 export interface ApplyResult {
   converted: number;
   changedMeanwhile: number;
@@ -239,6 +242,7 @@ export async function applyPlan(
   label: Backup["label"],
   deps: CliDeps,
   backupDir: string,
+  athleteId: string,
 ): Promise<{ result: ApplyResult; ok: boolean }> {
   const { tables, files, log } = { tables: deps.makeTables(config), files: deps.files, log: deps.log };
   const databaseId = config.databaseId;
@@ -262,6 +266,12 @@ export async function applyPlan(
     const byDay = new Map<string, typeof plan.conversions>();
     for (const c of plan.conversions) byDay.set(c.dayId, [...(byDay.get(c.dayId) ?? []), c]);
     for (const [dayId, conversions] of byDay) {
+      // An athlete may have started this day since the plan was read.
+      if ((await readSessions(tables, databaseId, athleteId)).has(dayId)) {
+        result.changedMeanwhile += conversions.length;
+        log(`  skipped, a session was started on this day meanwhile: ${conversions[0].label.program} W${conversions[0].label.week} D${conversions[0].label.day}`);
+        continue;
+      }
       for (const c of conversions) {
         // Re-read just before writing: a line someone edited since the plan is left alone.
         const current = await dayLines(tables, databaseId, dayId);
@@ -277,7 +287,7 @@ export async function applyPlan(
         const send = async (op: ProgramOpInput) => {
           const outcome = await runProgramOp(tables, databaseId, c.coachId, op, { newId: deps.newId, now: deps.now });
           if (outcome.status !== "ok") {
-            throw Object.assign(new Error(`${op.op}: ${outcome.status}${"reason" in outcome ? ` (${outcome.reason})` : ""}`), { sent });
+            throw new Refused(`${op.op}: ${outcome.status}${"reason" in outcome ? ` (${outcome.reason})` : ""}`);
           }
           sent++;
           if (op.op === "addPrescription") {
@@ -289,12 +299,14 @@ export async function applyPlan(
         try {
           await runPlan(groupPlan, { send, dayId, dayLineIds: current.map((l) => l.id) }, [fresh]);
         } catch (error) {
-          if (sent === 0) {
+          // Only a returned refusal on the very first write is safe to step past. Anything thrown
+          // (a timeout, a dropped connection) may have been applied by Appwrite after we stopped listening.
+          if (error instanceof Refused && sent === 0) {
             result.refused++;
             log(`  refused, nothing written: ${c.label.program} W${c.label.week} D${c.label.day} line ${c.label.line}: ${(error as Error).message}`);
             continue;
           }
-          throw new Abort(`a conversion failed after ${sent} write(s): ${(error as Error).message}`);
+          throw new Abort(`a conversion failed after ${sent} confirmed write(s) (the next one may or may not have landed): ${(error as Error).message}`);
         }
         // Verify: the day must now hold exactly what the plan said, in order.
         const after = await dayLines(tables, databaseId, dayId);
@@ -514,7 +526,7 @@ export async function runCli(argv: readonly string[], env: Record<string, string
   }
   const dir = flags.backupDir ?? ".migrate-per-set-backups";
   deps.log("");
-  const { result, ok } = await applyPlan(plan, data, config, guard.label, deps, dir);
+  const { result, ok } = await applyPlan(plan, data, config, guard.label, deps, dir, athleteId);
   deps.log(
     `\n${result.converted} line(s) converted, ${result.rowsCreated} row(s) created, ${result.changedMeanwhile} changed meanwhile (skipped), ${result.refused} refused.`,
   );

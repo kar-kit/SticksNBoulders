@@ -393,10 +393,10 @@ export function renderPlan(plan: Plan, mode: "dry run" | "apply"): string {
   if (plan.needsHuman.length === 0) out.push("  none");
   for (const h of plan.needsHuman) out.push(`  ${where(h.label)}: "${h.load}" (${h.reason})`);
   out.push("");
-  out.push(`SKIPPED, day has a session (${plan.skippedDays.length} day(s)); re-run after it is finished:`);
+  out.push(`SKIPPED ON PURPOSE, the day already has a session (${plan.skippedDays.length} day(s)). These stay as a list in a cell for good, because the sets already logged point at these lines. They read correctly once #208 is live:`);
   if (plan.skippedDays.length === 0) out.push("  none");
   for (const s of plan.skippedDays) {
-    out.push(`  ${s.program} W${s.week} D${s.day}: ${s.open ? "A SESSION IS IN PROGRESS" : "finished session(s)"} (${s.sessions}), ${s.lines} line(s) would convert`);
+    out.push(`  ${s.program} W${s.week} D${s.day}: ${s.open ? "A SESSION IS IN PROGRESS" : "logged session(s)"} (${s.sessions}), ${s.lines} line(s) would otherwise convert`);
   }
   out.push("");
   out.push(`UNCHANGED: ${plan.unchanged} line(s) already single prescriptions or with no load.`);

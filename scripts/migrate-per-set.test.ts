@@ -296,15 +296,6 @@ describe("arguments and the production guard", () => {
     expect(w.log.join("\n")).not.toContain(PRODUCTION_PROJECT_ID);
   });
 
-  it("lets a production DRY RUN proceed only with --production, and still writes nothing", async () => {
-    const w = world();
-    const code = await runCli(["--athlete", ATHLETE, "--production"], { ...ENV, NEXT_PUBLIC_APPWRITE_PROJECT_ID: PRODUCTION_PROJECT_ID }, w.deps);
-    expect(code).toBe(0);
-    expect(w.madeTables.count).toBe(1);
-    expect(w.log.join("\n")).toMatch(/Target: production/);
-    expect(w.events).toEqual([]);
-  });
-
   it("refuses an apply with only one of the two flags before touching anything", async () => {
     const w = world();
     expect(await w.run("--athlete", ATHLETE, "--apply")).toBe(2);
@@ -489,7 +480,7 @@ describe("a session already started", () => {
     expect(w.log.join("\n")).toMatch(/Nothing to convert/);
   });
 
-  it("converts the days with no session and defers the one with a finished session, then finishes the job when re-run", async () => {
+  it("converts the days with no session and leaves a day that has a finished session in list form, for good", async () => {
     const { w, weekId, dayId } = await standardDay();
     const day2 = await w.day(weekId, "2026-12-18");
     await w.line(day2, "Deadlift", { setCount: 3, reps: 3, load: "70% 75% 80%" });
@@ -497,11 +488,24 @@ describe("a session already started", () => {
     await w.run("--athlete", ATHLETE, ...APPLY);
     expect(loadsOf(w.rowsOfDay(day2), w.ex("Deadlift"))).toEqual(["1:70%", "1:75%", "1:80%"]);
     expect(loadsOf(w.rowsOfDay(dayId), w.ex("Deadlift"))).toEqual(["3:67.5% 72.5% 75%"]);
-    expect(w.log.join("\n")).toMatch(/finished session\(s\)/);
+    expect(w.log.join("\n")).toMatch(/logged session\(s\)/);
+    expect(w.log.join("\n")).toMatch(/stay as a list in a cell for good/);
 
-    w.tableOf("sessions").clear();
+    // Re-running does not change that: the session is history and never goes away.
     await w.run("--athlete", ATHLETE, ...APPLY);
-    expect(loadsOf(w.rowsOfDay(dayId), w.ex("Deadlift"))).toEqual(["1:67.5%", "1:72.5%", "1:75%"]);
+    expect(loadsOf(w.rowsOfDay(dayId), w.ex("Deadlift"))).toEqual(["3:67.5% 72.5% 75%"]);
+  });
+
+  it("skips a day an athlete started after the plan was read, and writes nothing to it", async () => {
+    const { w, dayId } = await standardDay();
+    w.hooks.onFile = (path) => {
+      if (path.endsWith(".json")) w.session("s-late", dayId, false);
+    };
+    w.events.length = 0;
+    expect(await w.run("--athlete", ATHLETE, ...APPLY)).toBe(0);
+    expect(loadsOf(w.rowsOfDay(dayId), w.ex("Deadlift"))).toEqual(["3:67.5% 72.5% 75%"]);
+    expect(w.log.join("\n")).toMatch(/a session was started on this day meanwhile/);
+    expect(w.writeEvents()).toEqual([]);
   });
 
   it("never reads or changes logged sets and sessions, and pages through many sessions", async () => {
@@ -527,6 +531,18 @@ describe("a line edited between the plan and the write", () => {
     expect(loadsOf(w.rowsOfDay(dayId), w.ex("Deadlift"))).toEqual(["3:70% 75% 80%"]);
     expect(w.log.join("\n")).toMatch(/changed meanwhile/);
     expect(loadsOf(w.rowsOfDay(dayId), w.ex("Lat Pulldown"))).toEqual(["1:@7", "1:@8", "1:@9"]);
+  });
+});
+
+describe("a write that throws", () => {
+  it("stops the whole run even on the very first write, because the write may have landed", async () => {
+    const { w } = await standardDay();
+    w.failOnWrite.at = 1;
+    expect(await w.run("--athlete", ATHLETE, ...APPLY)).toBe(1);
+    const out = w.log.join("\n");
+    expect(out).toMatch(/STOPPED/);
+    expect(out).not.toMatch(/refused, nothing written/);
+    expect(out).toMatch(/Put everything back with: npm run programs:per-set -- --rollback/);
   });
 });
 

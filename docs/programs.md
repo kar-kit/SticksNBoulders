@@ -282,11 +282,13 @@ values only; ids appear as an 8-character hash.
   a list whose count is not the set count, and any line with a backoff (its top
   set is read from the line's own sets) or a note (it would repeat on every row).
 - **Leaves alone**: a single percentage, RPE or kilo load, and a line with no load.
-- **Defers any day that has a session** (finished or in progress). A set logged
-  on the old line keeps pointing at its id, which after the split holds only the
-  first run, so changing a day an athlete has already started would change what
-  the coach signals read for those sets. Re-run once the session is finished;
-  the tool is idempotent.
+- **Skips any day that has a session**, finished or in progress, and says so.
+  A set logged on the old line keeps pointing at its id, which after the split
+  holds only the first run, so changing a day an athlete has already started
+  would change what the coach signals read for those sets. A logged day never
+  stops having a session, so those days stay as a list in a cell for good; they
+  read correctly once the list reader (#208) is live. The day is checked again
+  just before it is written, in case a session started in between.
 - **Writes** go through `runProgramOp`, the function `/api/program` calls: the
   same schema, the same coach and active-link check. They never touch
   `sessions` or `sets`, and queue no notification email.
