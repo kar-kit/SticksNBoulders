@@ -6,11 +6,11 @@ import { cn } from "@/lib/cn";
  * looks like a logged set with a small dot.
  */
 
-export function PendingDot({ className }: { className?: string }) {
+export function PendingDot({ className, label = "Queued, will sync" }: { className?: string; label?: string }) {
   return (
     <span
       role="status"
-      aria-label="Queued, will sync"
+      aria-label={label}
       className={cn("block size-1.5 rounded-full bg-muted-2", className)}
     />
   );

@@ -1,5 +1,6 @@
 import { cleanup, render, screen } from "@testing-library/react";
-import { HEALTH_GATE_COPY } from "@/lib/legal/health-gate-copy";
+import userEvent from "@testing-library/user-event";
+import { HEALTH_GATE_COPY, HEALTH_VIDEO_OFF_LINE, HEALTH_VIDEO_OFF_MORE } from "@/lib/legal/health-gate-copy";
 
 /**
  * What an athlete sees on each of the three features when health information
@@ -60,9 +61,38 @@ describe("video", () => {
     ui.current = { status: "closed", reason: "withdrawn" };
     render(<AttachVideo setId="s1" athleteId="a1" ask="prompt" nudge />);
     expect(screen.getByRole("button", { name: HEALTH_GATE_COPY.videoOff })).toBeDisabled();
-    expect(screen.getByRole("status")).toHaveTextContent(HEALTH_GATE_COPY.video.withdrawn);
+    // One short line, not the paragraph; the paragraph is one tap away.
+    expect(screen.getByRole("status")).toHaveTextContent(HEALTH_VIDEO_OFF_LINE.withdrawn);
+    expect(screen.getByRole("status")).not.toHaveTextContent(HEALTH_GATE_COPY.video.withdrawn);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
+
+  it("closed with a clip this camera started: the held line says it sends when video is back on", async () => {
+    ui.current = { status: "closed", reason: "withdrawn" };
+    let finish: (result: { ok: false; reason: "pending"; message: string }) => void = () => {};
+    const { attachClipToSet } = await import("@/lib/video/upload");
+    vi.mocked(attachClipToSet).mockImplementationOnce(
+      () => new Promise((resolve) => (finish = resolve as typeof finish)),
+    );
+    const { container } = render(<AttachVideo setId="s1" athleteId="a1" />);
+    // The button is disabled while video is off, so the pick comes from the input.
+    const input = container.querySelector("input[type=file]") as HTMLInputElement;
+    await userEvent.setup().upload(input, new File(["x"], "squat.mp4", { type: "video/mp4" }));
+    expect(await screen.findByText("1 clip waiting. It sends when you turn health information back on in Me.")).toBeInTheDocument();
+    expect(screen.getByText(HEALTH_VIDEO_OFF_LINE.withdrawn)).toBeInTheDocument();
+    finish({ ok: false, reason: "pending", message: "kept" });
+  });
+
+  it.each(["withdrawn", "never", "outdated"] as const)(
+    "closed (%s): the full wording stays reachable behind the disclosure",
+    (reason) => {
+      ui.current = { status: "closed", reason };
+      render(<AttachVideo setId="s1" athleteId="a1" />);
+      const more = screen.getByText(HEALTH_VIDEO_OFF_MORE);
+      expect(more.closest("details")).toHaveTextContent(HEALTH_GATE_COPY.video[reason]);
+      expect(more.closest("details")).not.toHaveAttribute("open");
+    },
+  );
 });
 
 

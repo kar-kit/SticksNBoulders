@@ -121,6 +121,28 @@ function transact<T>(
   });
 }
 
+const listeners = new Set<() => void>();
+
+/**
+ * Calls `listener` after every write to the store, from any function below.
+ * IndexedDB raises no change events of its own, so a screen that shows the
+ * count of waiting clips has no other way to stay current. Same tab only.
+ */
+export function subscribePendingUploads(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+}
+
+function notifyPendingChanged(): void {
+  for (const listener of [...listeners]) {
+    try {
+      listener();
+    } catch {
+      // One bad listener must not cost the others, or the write that fired it.
+    }
+  }
+}
+
 /**
  * Every operation swallows its own failure.
  *
@@ -137,7 +159,9 @@ async function withStore<T>(
   try {
     const db = await openDatabase();
     try {
-      return await transact(db, mode, run);
+      const result = await transact(db, mode, run);
+      if (mode === "readwrite") notifyPendingChanged();
+      return result;
     } finally {
       db.close();
     }
