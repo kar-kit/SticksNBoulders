@@ -205,8 +205,9 @@ function lastTouched(file: SourceFile): number | null {
  * 2. Still uploading -- kept, always. No set can point at a partial upload
  *    yet, but the athlete's phone may still be sending it; and a partial file
  *    is not something a backup can copy, so no backup could ever cover its
- *    deletion. Uploads abandoned after five attempts stay here too, and are
- *    reported so someone can decide about them.
+ *    deletion. Uploads whose clip was later deleted from the phone (at the
+ *    attempt cap, or removed by the athlete) stay here too, and are reported so
+ *    someone can decide about them.
  * 3. Touched inside `minAgeMs`, or undatable -- kept, and listed.
  * 4. Everything else is an orphan.
  */

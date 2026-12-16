@@ -4,11 +4,18 @@ import { ID } from "appwrite";
 import { enqueue } from "@/lib/offline/client";
 import {
   forgetUpload,
+  markHeld,
+  parkUpload,
   pendingUploads,
-  recordAttempt,
-  refundAttempt,
+  recordPassEnd,
   rememberUpload,
+  stampStartedAt,
+  unparkUpload,
+  type PendingUpload,
+  type SetLabel,
 } from "./pending-store";
+import { ageAnchor, capReached, failureCounts, hasBeenParked, isParked, isPrompted, shouldPark } from "./park";
+import { noticeFor, pruneDeletionNotices, writeDeletionNotice } from "./deletion-notices";
 import { uploadResumable } from "./resumable-upload";
 import { startPoster } from "./poster-upload";
 import { checkClip, type ClipRejection } from "./clip";
@@ -36,22 +43,25 @@ import { discardClipFile, healthHeldFor, watchHealthClosed } from "@/lib/legal/h
 
 export { VIDEO_BUCKET } from "./bucket";
 
-/**
- * How many times a clip is retried across app starts before it is abandoned.
- *
- * Five, because the failures this exists for are transient -- a dropped
- * connection, a locked phone -- and anything surviving five separate app
- * launches is broken in a way retrying will not fix. Left in the store
- * forever it would hold tens of megabytes of a phone's quota indefinitely.
- */
-export const MAX_UPLOAD_ATTEMPTS = 5;
+// A clip is never deleted for being slow. After PARK_AFTER_DAYS it is parked
+// (stops retrying by itself, stays on the phone); at MAX_ATTEMPTS counted failed
+// passes it is parked too, and deleted WITH a notice only if it was already
+// parked once and the athlete has been shown the waiting popup for it. Both
+// rules are in ./park.ts.
+
+/** Whether the browser thinks the phone has a network. True where it cannot say. */
+const isOnline = (): boolean => typeof navigator === "undefined" || navigator.onLine !== false;
 
 export type UploadResult =
   | { ok: true; fileId: string }
   | ClipRejection
   /**
    * Did not finish, but the clip is kept on the phone and goes by itself --
-   * on the next app start or the next sign-in. Never deleted for this.
+   * on the next app start or the next sign-in, until it has been waiting for
+   * PARK_AFTER_DAYS (./park.ts), when it is parked, and deleted only at the attempt
+   * cap, and only once it has been parked, shown to the athlete in the waiting
+   * popup and retried, with a notice (./park.ts, MAX_ATTEMPTS). Never deleted
+   * silently for this.
    */
   | { ok: false; reason: "pending"; message: string }
   /**
@@ -86,6 +96,11 @@ const SIGNED_OUT_MESSAGE =
 export interface UploadOptions {
   /** 0-100, for the progress line under the row. */
   onProgress?: (percent: number) => void;
+  /**
+   * The set's exercise and number, if the caller has them. Kept with the clip
+   * and copied into a deletion notice. Optional: nothing needs it to upload.
+   */
+  setLabel?: SetLabel;
 }
 
 /**
@@ -98,7 +113,7 @@ export async function attachClipToSet(
   setId: string,
   athleteId: string,
   file: File,
-  { onProgress }: UploadOptions = {},
+  { onProgress, setLabel }: UploadOptions = {},
 ): Promise<UploadResult> {
   const check = checkClip(file);
   if (!check.ok) return check;
@@ -122,7 +137,9 @@ export async function attachClipToSet(
     size: file.size,
     blob: file,
     startedAt: Date.now(),
-    attempts: 1,
+    // Counted when the pass ends, if at all (park.ts, MAX_ATTEMPTS).
+    attempts: 0,
+    ...(setLabel && { setLabel }),
   });
 
   // The poster (F12) is grabbed and uploaded while the clip uploads, never
@@ -158,6 +175,10 @@ export async function attachClipToSet(
     // retryable: the transport already tried one fresh JWT, and what is left
     // is waiting for the athlete to sign in -- which also re-runs the resume.
     if (result.retryable) {
+      await recordPassEnd(fileId, {
+        counted: failureCounts(result, { confirmedBefore: 0, online: isOnline() }),
+        uploadedCount: result.uploadedCount,
+      });
       return {
         ok: false,
         reason: "pending",
@@ -196,26 +217,70 @@ export async function attachClipToSet(
  * Deliberately quiet: the athlete already saw the set logged, and a clip
  * finishing in the background is not news. Failures stay in the store for the
  * next attempt rather than interrupting whatever they are doing now.
+ *
+ * A clip that has been waiting longer than PARK_AFTER_DAYS is parked instead of
+ * retried (./park.ts): marked, left on the phone, skipped from then on until
+ * `retryParkedUpload`. Nothing is deleted for age.
+ *
+ * A clip with MAX_ATTEMPTS counted failed passes is PARKED, unless it was already
+ * parked once and the athlete has been shown the waiting popup for it
+ * (`promptedAt`), in which case it is deleted, and only after a deletion notice
+ * has been stored (deletion-notices.ts). The check runs before a pass and again
+ * right after a counted failure, and a clip whose notice could not be stored is
+ * kept. The order per clip: parked clips are skipped, a missing start time is
+ * stamped, an old clip is parked (before the cap, because keeping
+ * is the gentler outcome), the cap is checked, the pass runs, and its failure is
+ * counted or not (park.ts says which). A clip held for consent never gets this
+ * far, so the cap can never delete it. `now` is the clock, injectable for tests.
  */
-export async function resumeInterruptedUploads(athleteId: string): Promise<{ resumed: number; failed: number }> {
+export async function resumeInterruptedUploads(
+  athleteId: string,
+  now: () => number = Date.now,
+): Promise<{ resumed: number; failed: number }> {
   // Only this athlete's. On a shared phone the last athlete's clip would
   // otherwise upload under the next one's session; it waits for its owner.
   // B1: held clips wait on the phone, untouched and not counted as attempts.
-  if (!(await consentAllows(athleteId))) return { resumed: 0, failed: 0 };
-  const pending = (await pendingUploads()).filter((entry) => entry.athleteId === athleteId);
+  const mine = (await pendingUploads()).filter((entry) => entry.athleteId === athleteId);
+  if (!(await consentAllows(athleteId))) {
+    // Held clips are not aged while they cannot go up: the clock is moved to
+    // now, so one held for a month is retried, not parked, when consent returns.
+    // That is the only write: no attempt counted, nothing parked or deleted.
+    const clock = now();
+    for (const entry of mine) if (!isParked(entry)) await markHeld(entry.fileId, clock);
+    return { resumed: 0, failed: 0 };
+  }
+  const pending = mine;
   let resumed = 0;
   let failed = 0;
+  await pruneDeletionNotices(now());
 
   for (const entry of pending) {
-    if (entry.attempts >= MAX_UPLOAD_ATTEMPTS) {
-      // Something about this file is wrong in a way retrying will not fix.
-      // Dropped rather than left to occupy quota on a phone forever.
-      await forgetUpload(entry.fileId);
-      failed += 1;
+    // Parked by an earlier pass: left exactly as it is until the athlete acts.
+    if (isParked(entry)) continue;
+
+    const clock = now();
+    if (ageAnchor(entry) === null) {
+      // No usable start time (an entry from an older build, or a damaged one).
+      // Never parked on missing data: the clock starts now, and the clip is
+      // retried as normal.
+      await stampStartedAt(entry.fileId, clock);
+    } else if (shouldPark(entry, clock)) {
+      // Kept, not deleted, and not counted as an attempt. Not retried either:
+      // it has had its time.
+      await parkUpload(entry.fileId, clock);
       continue;
     }
 
-    await recordAttempt(entry.fileId);
+    if (capReached(entry.attempts)) {
+      const outcome = await applyCap(entry, clock);
+      if (outcome === "parked") continue;
+      if (outcome === "deleted") {
+        failed += 1;
+        continue;
+      }
+      // The notice could not be stored, so the clip stays and is tried as usual.
+    }
+
     const result = await uploadResumable(entry.blob, {
       fileId: entry.fileId,
       athleteId: entry.athleteId,
@@ -237,15 +302,97 @@ export async function resumeInterruptedUploads(athleteId: string): Promise<{ res
       await forgetUpload(entry.fileId);
       resumed += 1;
     } else {
-      if (!result.retryable) await forgetUpload(entry.fileId);
-      // Being signed out says nothing about the file. Counted, five app starts
-      // without a session would abandon a clip the server never refused.
-      if (result.authExpired) await refundAttempt(entry.fileId);
+      // A permanent rejection is dropped at once, as before: retrying a refusal
+      // is a loop. (Still a silent delete; it is the transport's business.)
+      if (!result.retryable) {
+        await forgetUpload(entry.fileId);
+      } else {
+        // Counted when the pass ENDS, and only if the file or server is the
+        // likely cause (park.ts, MAX_ATTEMPTS): not offline, not signed out,
+        // and no new chunks confirmed.
+        const counted = failureCounts(result, { confirmedBefore: entry.chunksConfirmed, online: isOnline() });
+        await recordPassEnd(entry.fileId, { counted, uploadedCount: result.uploadedCount });
+        const attempts = Number.isFinite(entry.attempts) ? entry.attempts : 0;
+        if (counted && capReached(attempts + 1)) await applyCap({ ...entry, attempts: attempts + 1 }, clock);
+      }
       failed += 1;
     }
   }
 
   return { resumed, failed };
+}
+
+/**
+ * What reaching MAX_ATTEMPTS does (park.ts). A clip is deleted only if it has
+ * been parked at least once AND the athlete has been shown the waiting popup for
+ * it (`promptedAt`); otherwise it is kept parked, file and all, so the athlete
+ * sees it in the prompt first. "kept" means the notice could not be stored.
+ */
+async function applyCap(entry: PendingUpload, now: number): Promise<"parked" | "deleted" | "kept"> {
+  if (!(hasBeenParked(entry) && isPrompted(entry))) {
+    await parkUpload(entry.fileId, now);
+    return "parked";
+  }
+  return (await deleteAtCap(entry, now)) ? "deleted" : "kept";
+}
+
+/**
+ * Deletes a clip that hit MAX_ATTEMPTS, but only once its notice is stored. If
+ * the notice cannot be stored the clip is kept: a delete the athlete cannot be
+ * told about is the silent delete this exists to end.
+ */
+async function deleteAtCap(entry: PendingUpload, now: number): Promise<boolean> {
+  if (!(await writeDeletionNotice(noticeFor(entry, now, "max-attempts")))) return false;
+  await forgetUpload(entry.fileId);
+  return true;
+}
+
+/**
+ * Retry-now for a parked clip: takes it out of the parked state so the next
+ * `resumeInterruptedUploads` pass picks it up. Not wired to any UI yet.
+ *
+ * It does not start an upload itself. Two uploaders for one file id is the
+ * risk single-flight (PR D) exists to close, so a card calls this and then
+ * `resumeInterruptedUploads(athleteId)`. The age clock restarts from now, so
+ * the clip gets a full PARK_AFTER_DAYS again; its recording time is kept.
+ *
+ * It restarts the attempt count at 0 (in `unparkUpload`), so the cap bites again
+ * after the next MAX_ATTEMPTS counted failures: a retried clip gets a fair run,
+ * and retry-now always has a visible end. A clip that reaches the cap after a
+ * retry is deleted, with a notice, because the athlete has already been shown it
+ * (`promptedAt` survives the retry).
+ *
+ * Returns false, changing nothing, when the clip is not parked, belongs to
+ * another athlete, or is gone.
+ */
+export async function retryParkedUpload(
+  athleteId: string,
+  fileId: string,
+  now: () => number = Date.now,
+): Promise<boolean> {
+  const entry = (await pendingUploads()).find((upload) => upload.fileId === fileId);
+  if (!entry || entry.athleteId !== athleteId || !isParked(entry)) return false;
+  await unparkUpload(fileId, now());
+  return true;
+}
+
+/**
+ * Remove, for a parked clip the athlete chose to let go. The only place a
+ * parked clip is deleted, and only when this is called. Not wired to any UI yet.
+ *
+ * Deletes the copy on the phone only. A partly uploaded file on the server is
+ * not touched here, and the orphan sweep (`npm run clips:sweep`) keeps in-flight
+ * uploads on purpose (appwrite/backup/orphans.ts, rule 2), so it stays there
+ * until something else removes it. Whether and how to clean that up is open.
+ *
+ * Returns false, deleting nothing, when the clip is not parked, belongs to
+ * another athlete, or is gone.
+ */
+export async function removeParkedUpload(athleteId: string, fileId: string): Promise<boolean> {
+  const entry = (await pendingUploads()).find((upload) => upload.fileId === fileId);
+  if (!entry || entry.athleteId !== athleteId || !isParked(entry)) return false;
+  await forgetUpload(fileId);
+  return true;
 }
 
 /**

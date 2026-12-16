@@ -1,6 +1,7 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { attachClipToSet } from "@/lib/video/upload";
+import { SLOW_AFTER_MS } from "@/lib/video/clip-status";
 import { AttachVideo } from "./attach-video";
 
 vi.mock("@/lib/video/upload", () => ({
@@ -107,6 +108,80 @@ describe("the coach's ask as a popup (F18)", () => {
   });
 });
 
+describe("the camera while a clip is going up", () => {
+  const pickFile = (container: HTMLElement) =>
+    userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).upload(
+      container.querySelector("input[type=file]") as HTMLInputElement,
+      new File(["x"], "squat.mp4", { type: "video/mp4" }),
+    );
+
+  /** An upload the test steers: progress on demand, finish when told. */
+  const steerable = () => {
+    let progress: (percent: number) => void = () => {};
+    let finish: (result: { ok: true; fileId: string }) => void = () => {};
+    vi.mocked(attachClipToSet).mockImplementationOnce(
+      (_set, _athlete, _file, options) =>
+        new Promise((resolve) => {
+          progress = options?.onProgress ?? (() => {});
+          finish = resolve as typeof finish;
+        }),
+    );
+    return { progress: (percent: number) => act(() => progress(percent)), finish: (result: { ok: true; fileId: string }) => act(async () => finish(result)) };
+  };
+
+  beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
+  afterEach(() => vi.useRealTimers());
+
+  it("says Sending with the percent on the button, and what to do beneath it", async () => {
+    const upload = steerable();
+    const { container } = render_("none");
+    await pickFile(container);
+    await upload.progress(37);
+
+    const button = screen.getByRole("button", { name: "Sending 37%" });
+    expect(button).toBeDisabled();
+    expect(screen.getByText("Keep SNB open.")).toBeInTheDocument();
+    // The button already says it: the line is not repeated.
+    expect(screen.getAllByText("Sending 37%")).toHaveLength(1);
+    expect(screen.queryByText(/uploading/i)).not.toBeInTheDocument();
+  });
+
+  it("says the signal is slow after 20 seconds with the same percent, and Sending again when it moves", async () => {
+    const upload = steerable();
+    const { container } = render_("none");
+    await pickFile(container);
+    await upload.progress(37);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SLOW_AFTER_MS - 1_000);
+    });
+    expect(screen.queryByText(/Slow signal/)).not.toBeInTheDocument();
+    // The same number again is not movement.
+    await upload.progress(37);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_100);
+    });
+    expect(screen.getByText("Slow signal. Still sending, 37%.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sending 37%" })).toBeInTheDocument();
+
+    await upload.progress(40);
+    expect(screen.queryByText(/Slow signal/)).not.toBeInTheDocument();
+    expect(screen.getByText("Keep SNB open.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sending 40%" })).toBeInTheDocument();
+  });
+
+  it("goes back to Replace video when the clip lands, with no status line left", async () => {
+    const upload = steerable();
+    const { container } = render_("none");
+    await pickFile(container);
+    await upload.progress(90);
+    await upload.finish({ ok: true, fileId: "f1" });
+
+    expect(screen.getByRole("button", { name: "Replace video" })).toBeEnabled();
+    expect(screen.queryByText("Keep SNB open.")).not.toBeInTheDocument();
+  });
+});
+
 describe("a clip that did not finish but was kept", () => {
   const pick = async (container: HTMLElement) =>
     userEvent
@@ -134,7 +209,7 @@ describe("a clip that did not finish but was kept", () => {
 
     const status = await screen.findByText("It will upload once you sign in again.");
     expect(status.closest("[data-upload]")).toHaveAttribute("data-upload", "pending");
-    expect(screen.getByRole("button", { name: "Video pending" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Not sent yet" })).toBeEnabled();
     expect(onAttached).toHaveBeenCalledTimes(1);
   });
 
@@ -153,5 +228,51 @@ describe("a clip that did not finish but was kept", () => {
     expect(status.closest("[data-upload]")).toHaveAttribute("data-upload", "failed");
     expect(screen.getByRole("button", { name: "Add video" })).toBeEnabled();
     expect(onAttached).not.toHaveBeenCalled();
+  });
+});
+
+describe("the camera's touch target and upload bar", () => {
+  it("is a 44px target, plain or asked for, without moving to a bigger size", () => {
+    const { unmount } = render_("none");
+    expect(screen.getByRole("button", { name: "Add video" })).toHaveClass("min-h-11");
+    unmount();
+    render_("prompt");
+    expect(screen.getByRole("button", { name: "Add video" })).toHaveClass("min-h-11");
+  });
+
+  it("draws the shared upload bar, with its percent clamped to 0 to 100", async () => {
+    let report: (percent: number) => void = () => {};
+    let finish: () => void = () => {};
+    vi.mocked(attachClipToSet).mockImplementationOnce(
+      (_setId, _athleteId, _file, options) =>
+        new Promise((resolve) => {
+          report = options?.onProgress ?? report;
+          finish = () => resolve({ ok: true, fileId: "f1" });
+        }),
+    );
+    const { container } = render_("none");
+    await userEvent
+      .setup()
+      .upload(
+        container.querySelector("input[type=file]") as HTMLInputElement,
+        new File(["x"], "squat.mp4", { type: "video/mp4" }),
+      );
+
+    const bar = await screen.findByRole("progressbar", { name: "Video uploading" });
+    expect(bar).toHaveAttribute("aria-valuenow", "0");
+
+    act(() => report(37));
+    expect(bar).toHaveAttribute("aria-valuenow", "37");
+    expect(bar.firstElementChild).toHaveStyle({ width: "37%" });
+
+    act(() => report(140));
+    expect(bar).toHaveAttribute("aria-valuenow", "100");
+    expect(bar.firstElementChild).toHaveStyle({ width: "100%" });
+
+    act(() => report(-5));
+    expect(bar).toHaveAttribute("aria-valuenow", "0");
+
+    act(() => finish());
+    await vi.waitFor(() => expect(screen.queryByRole("progressbar")).not.toBeInTheDocument());
   });
 });

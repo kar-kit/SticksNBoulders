@@ -4,10 +4,15 @@ import { useEffect, useId, useRef, useState, type MouseEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { usePresence } from "@/components/ui/motion";
+import { UploadBar } from "@/components/ui/sync-mark";
 import { attachClipToSet, type UploadResult } from "@/lib/video/upload";
 import type { VideoAsk } from "@/lib/logging/video-prompt";
 import { isClosed, useHealthConsent } from "@/lib/legal/health-gate-client";
-import { HEALTH_GATE_COPY } from "@/lib/legal/health-gate-copy";
+import { HEALTH_GATE_COPY, HEALTH_VIDEO_OFF_MORE } from "@/lib/legal/health-gate-copy";
+import { clipStatus } from "@/lib/video/clip-status";
+import { clearLiveUpload, reportLiveUpload } from "@/lib/video/live-uploads";
+import { useSlowClock } from "@/lib/video/use-clip-status";
+import { ClipStatusLine } from "@/components/video/clip-status-line";
 
 /**
  * The camera, one per exercise.
@@ -37,7 +42,8 @@ const GATE_ON = process.env.NEXT_PUBLIC_CONSENT_FLOW === "on";
 
 type State =
   | { status: "idle" }
-  | { status: "uploading"; percent: number }
+  /** `movedAt`: epoch ms the percent last changed, for the slow-signal line. */
+  | { status: "uploading"; percent: number; movedAt: number }
   | { status: "done" }
   /** Did not finish, but kept on the phone and still on its way. */
   | { status: "pending"; message: string }
@@ -109,12 +115,25 @@ export function AttachVideo({
 
   const pick = async (file: File | undefined) => {
     if (!file) return;
-    setState({ status: "uploading", percent: 0 });
+    setState({ status: "uploading", percent: 0, movedAt: Date.now() });
+    reportLiveUpload(setId, 0, Date.now());
     onUploadingChange?.(true);
 
     const result = await attachClipToSet(setId, athleteId, file, {
-      onProgress: (percent) => setState({ status: "uploading", percent }),
-    }).finally(() => onUploadingChange?.(false));
+      onProgress: (percent) => {
+        const now = Date.now();
+        // A repeat of the same number is not movement.
+        setState((current) =>
+          current.status === "uploading" && current.percent === percent
+            ? current
+            : { status: "uploading", percent, movedAt: now },
+        );
+        reportLiveUpload(setId, percent, now);
+      },
+    }).finally(() => {
+      clearLiveUpload(setId);
+      onUploadingChange?.(false);
+    });
 
     // The message comes from the check that refused it -- "that clip is 48MB,
     // film a shorter one" is actionable on a gym floor; "upload failed" is not.
@@ -130,13 +149,24 @@ export function AttachVideo({
     if (input.current) input.current.value = "";
   };
 
-  const label = GATE_ON && isClosed(health)
-    ? HEALTH_GATE_COPY.videoOff
-    : state.status === "pending"
-      ? "Video pending"
-      : state.status === "done" || hasVideo
-        ? "Replace video"
-        : "Add video";
+  // The words for every state come from clipStatus, the same function the
+  // Clips tab and the Feedback row ask. While video is off nothing else is
+  // said: the clip, if any, is held, and the line is about turning it on.
+  const slowNow = useSlowClock(state.status === "uploading" ? [state.movedAt] : []);
+  const status = clipStatus({
+    consent: closed ? health.reason : "open",
+    now: slowNow,
+    hasVideo: state.status === "done" || hasVideo,
+    entry: !closed && state.status === "pending" ? {} : null,
+    progress: !closed && state.status === "uploading" ? { percent: state.percent, movedAt: state.movedAt } : null,
+  });
+  // A clip this camera started that the switch is now holding. The camera
+  // only knows of one it just picked; the Clips tab counts the rest.
+  const held =
+    closed && (state.status === "uploading" || state.status === "pending")
+      ? clipStatus({ consent: health.reason, now: slowNow, entry: {} })
+      : null;
+  const label = status.label;
 
   const asking = ask !== "none";
 
@@ -192,42 +222,39 @@ export function AttachVideo({
       <Button
         variant={asking ? "secondary" : "ghost"}
         size="sm"
-        className={asking ? "border-accent-line text-foreground" : undefined}
+        // min-h-11 lifts the sm button's 36px to the 44px thumb floor; its look is unchanged.
+        className={asking ? "min-h-11 border-accent-line text-foreground" : "min-h-11"}
         data-camera=""
         data-video-ask={asking ? ask : undefined}
         disabled={state.status === "uploading" || closed}
         onClick={() => input.current?.click()}
       >
-        {state.status === "uploading" ? `Uploading ${state.percent}%` : label}
+        {label}
       </Button>
 
-      {state.status === "uploading" ? (
-        <div
-          role="progressbar"
-          aria-valuenow={state.percent}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-label="Uploading video"
-          className="h-0.5 w-24 overflow-hidden rounded-full bg-border"
-        >
-          <div
-            className="h-full bg-foreground transition-[width] duration-200"
-            style={{ width: `${state.percent}%` }}
-          />
+      {state.status === "uploading" ? <UploadBar percent={state.percent} className="w-24" /> : null}
+
+      {GATE_ON && isClosed(health) ? (
+        <div data-health-gate="video" className="flex max-w-[220px] flex-col items-end gap-1 text-right">
+          <ClipStatusLine status={status} />
+          {held ? <ClipStatusLine status={held} /> : null}
+          {/* The full wording, one tap away: the line above is the short form. */}
+          <details className="text-ui text-muted">
+            <summary className="tap flex min-h-11 cursor-pointer items-center justify-end">{HEALTH_VIDEO_OFF_MORE}</summary>
+            <p className="m-0 text-left">{HEALTH_GATE_COPY.video[health.reason]}</p>
+          </details>
         </div>
       ) : null}
 
-      {GATE_ON && isClosed(health) ? (
-        <p role="status" data-health-gate="video" className="m-0 max-w-[220px] text-right text-caption text-muted">
-          {HEALTH_GATE_COPY.video[health.reason]}
-        </p>
+      {status.kind === "sending" || status.kind === "slow" ? (
+        <ClipStatusLine status={status} beneathLabel className="max-w-[220px] justify-end text-right" />
       ) : null}
 
       {state.status === "failed" || state.status === "pending" ? (
         <p
           role="status"
           data-upload={state.status}
-          className="m-0 max-w-[220px] text-right text-caption text-muted"
+          className="m-0 max-w-[220px] text-right text-ui text-muted"
         >
           {state.message}
         </p>

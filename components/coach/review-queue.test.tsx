@@ -255,7 +255,7 @@ describe("a playback url that expires", () => {
       expect(container.querySelector("video")).toHaveAttribute("src", "/api/clip/file-joey-1?t=fresh"),
     );
     expect(queueStore.fetchClipUrls).toHaveBeenLastCalledWith(["file-joey-1"]);
-    expect(screen.queryByText(/would not play/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("asks for the proxy a row names, keyed by the clip, and re-mints it the same way (v22)", async () => {

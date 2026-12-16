@@ -601,7 +601,7 @@ describe("a clip added after the session (F21)", () => {
     await user.click(await screen.findByRole("button", { name: "Edit set 1 of Squat" }));
     await user.upload(fileInput(), clip());
     expect(await screen.findByText(/it will carry on by itself/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Video pending" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Not sent yet" })).toBeInTheDocument();
     expect(retireReplacedClip).not.toHaveBeenCalled();
   });
 
