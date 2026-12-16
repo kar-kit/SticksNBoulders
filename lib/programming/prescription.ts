@@ -145,6 +145,49 @@ export function parsePrescription(input: string): PrescriptionSpec | null {
   return { kind: "freeform", text };
 }
 
+/** `@7/8/9`, `rpe 8/9`: one `@` or `rpe` in front of slash-separated numbers. */
+const RPE_LIST = /^(?:@|rpe\s*)(\d+(?:\.\d+)?(?:\s*\/\s*\d+(?:\.\d+)?)+)$/i;
+
+/**
+ * A load cell that lists one entry per set: "67.5% 72.5% 75%" on three sets,
+ * "@7/8/9", "70% @7, 75% @8, 80% @9". One spec per set, in order, or null.
+ *
+ * `parsePrescription` calls such a cell freeform (it is not one percentage
+ * and not one RPE), and stays that way: the editor, the bump and the coach
+ * signals all read freeform as "the coach's words". Only the logger's
+ * `targetsFor` asks this, so each set answers its own entry.
+ *
+ * Deliberately narrow, so a coach's sentence is never read as a number:
+ * the cell must not already be a single prescription, there must be exactly
+ * `setCount` entries (two or more), and every entry must be a percentage, an
+ * RPE or both. A bare number is not accepted: "100 110 120" could be kilos,
+ * reps or anything, and the logger does not guess.
+ */
+export function parsePerSetList(input: string, setCount: number): PrescriptionSpec[] | null {
+  const text = input.trim();
+  if (!text || setCount < 2) return null;
+  const whole = parsePrescription(text);
+  if (whole && whole.kind !== "freeform") return null;
+
+  // "@7/8/9": the bare 8 and 9 are RPEs, not 8 kg and 9 kg.
+  const shorthand = RPE_LIST.exec(text);
+  if (shorthand) {
+    const values = shorthand[1].split("/").map((part) => Number(part.trim()));
+    if (values.length !== setCount || !values.every((value) => isRpe(value))) return null;
+    return values.map((rpe) => ({ kind: "rpe", rpe }) as PrescriptionSpec);
+  }
+
+  const entries = (/[,/]/.test(text) ? text.split(/\s*[,/]\s*/) : text.split(/\s+/)).filter(Boolean);
+  if (entries.length !== setCount) return null;
+  const specs: PrescriptionSpec[] = [];
+  for (const entry of entries) {
+    const spec = parsePrescription(entry);
+    if (spec?.kind !== "percent" && spec?.kind !== "capped" && spec?.kind !== "rpe") return null;
+    specs.push(spec);
+  }
+  return specs;
+}
+
 /**
  * True when the matched parts account for the whole cell, ignoring the glue
  * between them.
