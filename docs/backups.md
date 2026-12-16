@@ -565,8 +565,8 @@ athletes go between opens. [Unverified] that `$updatedAt` moves with each
 chunk, which would date a resumed upload from when it finished; if it does
 not, the age runs from the first chunk and the margin absorbs it.
 
-Uploads abandoned after five attempts stay unfinished forever and are never
-swept: no backup can hold a partial file, so none could cover deleting it.
+Uploads whose clip was later deleted from the phone (at the attempt cap, or
+removed by the athlete) stay unfinished forever and are never swept: no backup can hold a partial file, so none could cover deleting it.
 The dry run counts them. What to do about them is open.
 
 **`--delete` refuses, deleting nothing,** unless the newest dump under
