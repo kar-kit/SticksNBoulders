@@ -1,5 +1,10 @@
 import type { NextConfig } from "next";
 import { execSync } from "node:child_process";
+import { assertQaProject } from "./lib/qa/guard";
+
+// A QA build (NEXT_PUBLIC_SNB_QA=1) fails here, before it compiles anything, if
+// it is pointed at the production Appwrite project. A no-op when the flag is off.
+assertQaProject(process.env);
 
 /**
  * One identifier per deploy, shared by the service worker and Next's own skew
@@ -63,6 +68,9 @@ const nextConfig: NextConfig = {
     // Only the exact string "off" (the emergency kill switch) builds the old
     // form back in.
     NEXT_PUBLIC_ACCESS_CODE_GATE: process.env.NEXT_PUBLIC_ACCESS_CODE_GATE ?? "",
+    // The QA build flag (lib/qa/flag.ts). "" unless exactly "1", so the layout's
+    // inline comparison folds and a flag-off build carries no banner code.
+    NEXT_PUBLIC_SNB_QA: process.env.NEXT_PUBLIC_SNB_QA === "1" ? "1" : "",
   },
   // The public site's home page. With NEXT_PUBLIC_PUBLIC_SITE unset (production
   // today) there is no rewrite and `/` is app/page.tsx, byte for byte as before.

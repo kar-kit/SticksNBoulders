@@ -4,6 +4,11 @@ import "./globals.css";
 import { SessionProvider } from "@/lib/auth/session-context";
 import { ServiceWorker } from "@/components/pwa/service-worker";
 import { SPLASH_SCREENS, splashMedia, splashPath } from "@/lib/pwa/splash";
+import { QaBanner } from "@/components/qa/qa-banner";
+import { QA_APP_NAME, QA_SHORT_NAME, qaBuildOn } from "@/lib/qa/flag";
+
+/** A QA build (NEXT_PUBLIC_SNB_QA=1) says so in its title and its install name. Off, every value is what it was. */
+const QA = qaBuildOn();
 
 /** The app background. Also the manifest's, the launch images' and the status bar's. */
 const BACKGROUND = "#1d1c22";
@@ -26,13 +31,14 @@ const plexMono = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Sticks N Boulders",
+  // The template reaches every page title below, which are plain strings.
+  title: QA ? { default: QA_APP_NAME, template: "QA %s" } : "Sticks N Boulders",
   description: "Powerlifting coaching software. Programming, logging and video review.",
-  applicationName: "Sticks N Boulders",
+  applicationName: QA ? QA_APP_NAME : "Sticks N Boulders",
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
-    title: "SnB",
+    title: QA ? QA_SHORT_NAME : "SnB",
     // iOS only uses a launch image on an exact screen match; without one the
     // launch screen has historically been white. See scripts/pwa-splash.mts.
     startupImage: SPLASH_SCREENS.map((s) => ({ url: splashPath(s), media: splashMedia(s) })),
@@ -61,6 +67,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       style={{ backgroundColor: BACKGROUND }}
     >
       <body className="min-h-full flex flex-col bg-background text-foreground">
+        {process.env.NEXT_PUBLIC_SNB_QA === "1" ? <QaBanner buildId={process.env.NEXT_PUBLIC_SNB_BUILD_ID} /> : null}
         <SessionProvider>{children}</SessionProvider>
         <ServiceWorker />
       </body>
