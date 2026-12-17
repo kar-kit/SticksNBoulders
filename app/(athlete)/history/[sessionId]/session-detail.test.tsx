@@ -1,9 +1,10 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { SessionDetail } from "./session-detail";
 import type { SessionRecord } from "@/lib/logging/session";
 import type { Exercise } from "@/lib/exercises/match";
 import type { HistorySet } from "@/lib/logging/history-store";
+import { resetLiveUploads } from "@/lib/video/live-uploads";
 
 const push = vi.fn();
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
@@ -141,6 +142,8 @@ function setup(over: Partial<SessionRecord> = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // The live-uploads store is module-level: one test's unfinished upload must not reach the next.
+  resetLiveUploads();
   loaded.fail = false;
   activeConfirm.current = undefined;
   units.unit = "kg";
@@ -788,5 +791,79 @@ describe("restating totals keeps a missed 0-rep set counted (F19 beside F23)", (
     for (const key of ["1", "5", "0"]) await user.click(screen.getByRole("button", { name: key }));
     await user.click(screen.getByRole("button", { name: /^Log Set 1$/ }));
     await waitFor(() => expect(sessionEdits.reviseSessionTotals).toHaveBeenCalledWith("s1", { setCount: 2, tonnageKg: 750 }));
+  });
+});
+
+describe("the pad and Cancel/Delete sit under the open set (B0)", () => {
+  // Twelve sets over two lifts is a real session: the pad used to render once,
+  // after the last exercise, so tapping an early set opened it far below the row.
+  const twoLifts = () => {
+    library.exercises = [
+      { id: "squat", name: "Squat", normalisedName: "squat", isGlobal: true },
+      { id: "bench", name: "Bench Press", normalisedName: "bench press", isGlobal: true },
+    ];
+    loaded.sets = [
+      ...[1, 2, 3, 4, 5, 6].map((n) =>
+        set({ clientSetId: `sq-${n}`, setIndex: n, loadKg: 100 + n, loggedAt: new Date(Date.UTC(2026, 8, 14, 9, n)) }),
+      ),
+      ...[1, 2, 3, 4, 5, 6].map((n) =>
+        set({ clientSetId: `bp-${n}`, exerciseId: "bench", setIndex: n, loadKg: 60 + n, loggedAt: new Date(Date.UTC(2026, 8, 14, 9, 30 + n)) }),
+      ),
+    ];
+  };
+  const follows = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+  const scrollIntoView = vi.fn();
+
+  beforeEach(() => {
+    scrollIntoView.mockClear();
+    Element.prototype.scrollIntoView = scrollIntoView;
+  });
+  afterEach(() => {
+    // @ts-expect-error jsdom has no scrollIntoView; put the gap back.
+    delete Element.prototype.scrollIntoView;
+  });
+
+  it("puts the number pad and Cancel/Delete inside the open set's exercise, before the next set", async () => {
+    twoLifts();
+    const { user } = setup();
+    await user.click(await screen.findByRole("button", { name: "Edit set 1 of Squat" }));
+
+    const squat = screen.getByRole("region", { name: "Squat" });
+    expect(within(squat).getByRole("region", { name: "Weight, kg keypad" })).toBeInTheDocument();
+    expect(within(squat).getByRole("button", { name: "Cancel" })).toBeInTheDocument();
+    expect(within(squat).getByRole("button", { name: "Delete set" })).toBeInTheDocument();
+
+    // Directly under the open row: ahead of set 2 of the same lift, and so of
+    // everything after it, not left at the end of the page.
+    const pad = within(squat).getByRole("region", { name: "Weight, kg keypad" });
+    const cancel = within(squat).getByRole("button", { name: "Cancel" });
+    const next = screen.getByRole("button", { name: "Edit set 2 of Squat" });
+    expect(follows(cancel, pad)).toBe(true);
+    expect(follows(pad, next)).toBe(true);
+    expect(follows(pad, screen.getByRole("button", { name: "Edit set 1 of Bench Press" }))).toBe(true);
+  });
+
+  it("does the same for the RPE sheet, and for a set in the second exercise", async () => {
+    twoLifts();
+    const { user } = setup();
+    await user.click(await screen.findByRole("button", { name: "Edit set 3 of Bench Press" }));
+    await user.click(screen.getByRole("button", { name: /RPE/ }));
+
+    const bench = screen.getByRole("region", { name: "Bench Press" });
+    const sheet = within(bench).getByRole("region", { name: /^RPE for set/ });
+    expect(follows(sheet, screen.getByRole("button", { name: "Edit set 4 of Bench Press" }))).toBe(true);
+    expect(within(bench).getByRole("button", { name: "Delete set" })).toBeInTheDocument();
+  });
+
+  it("asks the browser to scroll the pad into view when it opens and when the field changes", async () => {
+    twoLifts();
+    const { user } = setup();
+    await user.click(await screen.findByRole("button", { name: "Edit set 1 of Squat" }));
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
+    const opened = scrollIntoView.mock.calls.length;
+
+    await user.click(screen.getByRole("button", { name: "Reps" }));
+    await waitFor(() => expect(scrollIntoView.mock.calls.length).toBeGreaterThan(opened));
+    expect(scrollIntoView.mock.calls[0][0]).toMatchObject({ block: "nearest" });
   });
 });

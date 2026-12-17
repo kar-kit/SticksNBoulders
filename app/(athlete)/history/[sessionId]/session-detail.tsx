@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
@@ -205,6 +205,22 @@ export function SessionDetail({ sessionId }: { sessionId: string }) {
   }, [ordered, nameOf]);
 
   const editingSet = ordered.find((set) => set.clientSetId === editingId) ?? null;
+
+  /**
+   * The open set's Cancel/Delete and its pad or RPE chips. They render under
+   * the row, so on a long session they can still start below the fold: bring
+   * them up when the pad or sheet opens or the field changes. `nearest` moves
+   * nothing when they are already wholly in view. Optional-called because
+   * jsdom has no scrollIntoView.
+   */
+  const controlsRef = useRef<HTMLDivElement>(null);
+  const padField = pad?.field ?? null;
+  useEffect(() => {
+    if (padField === null && !rpeOpen) return;
+    const reduce =
+      typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    controlsRef.current?.scrollIntoView?.({ block: "nearest", behavior: reduce ? "auto" : "smooth" });
+  }, [editingId, padField, rpeOpen]);
 
   /**
    * Sets of this session still on the phone. Not drawn -- History shows what
@@ -595,6 +611,62 @@ export function SessionDetail({ sessionId }: { sessionId: string }) {
                             />
                           </div>
                         ) : null}
+                        {/* Under the open set, not after the last exercise: on a long
+                            session the pad used to open far below the row it types
+                            into. Scrolled into view when it opens (see controlsRef). */}
+                        <div ref={controlsRef} className="flex flex-col gap-3">
+                          <div className="flex gap-3">
+                            <Button block variant="secondary" onClick={stopEditing} disabled={busy}>
+                              Cancel
+                            </Button>
+                            {/* Deleting is deliberately one tap with no confirmation dialog: it
+                                is the fix for a set that should not be there, and the queue can
+                                be watched to see it go. */}
+                            <Button block variant="danger" onClick={remove} disabled={busy || uploadingFor === set.clientSetId}>
+                              Delete set
+                            </Button>
+                          </div>
+
+                          {pad !== null && draft.cardio ? (
+                            // A cardio correction's pad (F23): time, then level, then done.
+                            <NumberPad
+                              state={pad}
+                              onChange={applyPad}
+                              onNext={() => (pad.field === "duration" ? focusField("level") : setPad(null))}
+                              nextLabel={pad.field === "duration" ? "Level" : "Done"}
+                              onDismiss={pad.field === "duration" ? () => setPad(null) : undefined}
+                            />
+                          ) : pad !== null ? (
+                            <NumberPad
+                              state={pad}
+                              onChange={applyPad}
+                              onNext={() => (pad.field === "load" ? focusField("reps") : focusField("rpe"))}
+                              nextLabel={pad.field === "load" ? "Reps" : draft.isWarmup ? "Done" : "RPE"}
+                              isWarmup={draft.isWarmup}
+                              onToggleWarmup={(isWarmup) =>
+                                setDraft((prev) =>
+                                  prev ? { ...prev, isWarmup, rpe: rpeAfterWarmupChange(isWarmup, prev.rpe) } : prev,
+                                )
+                              }
+                              failed={draft.failed}
+                              onToggleFailed={(failed) => setDraft((prev) => (prev ? { ...prev, failed } : prev))}
+                              onDismiss={() => setPad(null)}
+                            />
+                          ) : null}
+
+                          {rpeOpen ? (
+                            <RpeSheet
+                              setIndex={1}
+                              value={draft.rpe}
+                              onSelect={(value) => {
+                                setDraft((prev) => (prev ? { ...prev, rpe: value } : prev));
+                                setRpeOpen(false);
+                              }}
+                              failed={draft.failed}
+                              onToggleFailed={(failed) => setDraft((prev) => (prev ? { ...prev, failed } : prev))}
+                            />
+                          ) : null}
+                        </div>
                       </div>
                     ) : (
                       <button
@@ -651,60 +723,6 @@ export function SessionDetail({ sessionId }: { sessionId: string }) {
               Delete session
             </Button>
           )
-        ) : null}
-
-        {editingSet && draft ? (
-          <div className="flex gap-3">
-            <Button block variant="secondary" onClick={stopEditing} disabled={busy}>
-              Cancel
-            </Button>
-            {/* Deleting is deliberately one tap with no confirmation dialog: it
-                is the fix for a set that should not be there, and the queue can
-                be watched to see it go. */}
-            <Button block variant="danger" onClick={remove} disabled={busy || uploadingFor === editingSet.clientSetId}>
-              Delete set
-            </Button>
-          </div>
-        ) : null}
-
-        {pad !== null && draft?.cardio ? (
-          // A cardio correction's pad (F23): time, then level, then done.
-          <NumberPad
-            state={pad}
-            onChange={applyPad}
-            onNext={() => (pad.field === "duration" ? focusField("level") : setPad(null))}
-            nextLabel={pad.field === "duration" ? "Level" : "Done"}
-            onDismiss={pad.field === "duration" ? () => setPad(null) : undefined}
-          />
-        ) : pad !== null && draft ? (
-          <NumberPad
-            state={pad}
-            onChange={applyPad}
-            onNext={() => (pad.field === "load" ? focusField("reps") : focusField("rpe"))}
-            nextLabel={pad.field === "load" ? "Reps" : draft.isWarmup ? "Done" : "RPE"}
-            isWarmup={draft.isWarmup}
-            onToggleWarmup={(isWarmup) =>
-              setDraft((prev) =>
-                prev ? { ...prev, isWarmup, rpe: rpeAfterWarmupChange(isWarmup, prev.rpe) } : prev,
-              )
-            }
-            failed={draft.failed}
-            onToggleFailed={(failed) => setDraft((prev) => (prev ? { ...prev, failed } : prev))}
-            onDismiss={() => setPad(null)}
-          />
-        ) : null}
-
-        {rpeOpen && draft ? (
-          <RpeSheet
-            setIndex={1}
-            value={draft.rpe}
-            onSelect={(value) => {
-              setDraft((prev) => (prev ? { ...prev, rpe: value } : prev));
-              setRpeOpen(false);
-            }}
-            failed={draft.failed}
-            onToggleFailed={(failed) => setDraft((prev) => (prev ? { ...prev, failed } : prev))}
-          />
         ) : null}
       </div>
     </div>
