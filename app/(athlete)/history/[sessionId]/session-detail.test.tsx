@@ -867,3 +867,34 @@ describe("the pad and Cancel/Delete sit under the open set (B0)", () => {
     expect(scrollIntoView.mock.calls[0][0]).toMatchObject({ block: "nearest" });
   });
 });
+
+describe("the RPE sheet names the open set (B1)", () => {
+  it("reads SET 3 on the third working set, not SET 1", async () => {
+    loaded.sets = [1, 2, 3].map((n) =>
+      set({ clientSetId: `st-${n}`, setIndex: n, loggedAt: new Date(Date.UTC(2026, 8, 14, 9, n)) }),
+    );
+    const { user } = setup();
+    await user.click(await screen.findByRole("button", { name: "Edit set 3 of Squat" }));
+    await user.click(screen.getByRole("button", { name: /RPE/ }));
+
+    expect(screen.getByRole("region", { name: "RPE for set 3" })).toHaveTextContent("RPE · SET 3");
+  });
+
+  it("counts working sets only, so a warm-up before it does not shift the number", async () => {
+    // Default fixture: a warm-up, then two working sets. The second working set is set 2.
+    const { user } = setup();
+    await user.click(await screen.findByRole("button", { name: "Edit set 2 of Squat" }));
+    await user.click(screen.getByRole("button", { name: /RPE/ }));
+
+    expect(screen.getByRole("region", { name: "RPE for set 2" })).toHaveTextContent("RPE · SET 2");
+  });
+
+  it("numbers a warm-up that was switched to a working set as the next working set", async () => {
+    const { user } = setup();
+    await user.click(await screen.findByRole("button", { name: "Edit warm-up set of Squat" }));
+    await user.click(screen.getByRole("switch", { name: /warm-up/i }));
+    await user.click(screen.getByRole("button", { name: /RPE/ }));
+
+    expect(screen.getByRole("region", { name: "RPE for set 1" })).toHaveTextContent("RPE · SET 1");
+  });
+});

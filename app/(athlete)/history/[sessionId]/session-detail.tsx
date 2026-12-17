@@ -656,7 +656,10 @@ export function SessionDetail({ sessionId }: { sessionId: string }) {
 
                           {rpeOpen ? (
                             <RpeSheet
-                              setIndex={1}
+                              // The number the athlete calls this set: working sets
+                              // before it, plus one. Not `index`, which reads "W" on a
+                              // logged warm-up the athlete has just switched to working.
+                              setIndex={block.sets.slice(0, at).filter((s) => !s.isWarmup).length + 1}
                               value={draft.rpe}
                               onSelect={(value) => {
                                 setDraft((prev) => (prev ? { ...prev, rpe: value } : prev));
