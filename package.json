@@ -31,6 +31,7 @@
     "reviews:clips": "tsx --env-file-if-exists=.env.local --env-file-if-exists=.local.env scripts/backfill-review-clips.mts",
     "circles:rename": "tsx --env-file-if-exists=.env.local --env-file-if-exists=.local.env scripts/circle-rename.mts",
     "exercises:seed": "tsx --env-file-if-exists=.env.local --env-file-if-exists=.local.env scripts/seed-exercises.mts",
+    "programs:per-set": "tsx --env-file-if-exists=.env.local --env-file-if-exists=.local.env scripts/migrate-per-set.mts",
     "programs:seed": "tsx --env-file-if-exists=.env.local --env-file-if-exists=.local.env scripts/seed-program.mts",
     "e1rm:backfill": "tsx --env-file-if-exists=.env.local --env-file-if-exists=.local.env scripts/backfill-e1rm.mts",
     "rollups:rebuild": "tsx --env-file-if-exists=.env.local --env-file-if-exists=.local.env scripts/rebuild-rollups.mts",
