@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PendingDot } from "@/components/ui/sync-mark";
 import { ClipStatusLine } from "@/components/video/clip-status-line";
+import { ParkedClipCards } from "@/components/video/parked-clip-cards";
 import { useArrivals } from "@/components/ui/motion";
 import { ClipThumb } from "@/components/video/clip-thumb";
 import { useSession } from "@/lib/auth/session-context";
@@ -107,15 +108,22 @@ export function ClipsView() {
   const waiting = usePendingClips(athleteId);
   const live = useLiveUploads();
   const consent = useClipConsent();
-  const slowNow = useSlowClock((waiting ?? []).flatMap((clip) => live.get(clip.setId)?.movedAt ?? []));
+  // A parked clip has its own card (U6a) with the buttons, so the one line
+  // speaks only of the rest. While video is off the line stays the only voice:
+  // a held clip cannot be retried, so it has no card.
+  const lineClips = useMemo(
+    () => (waiting ?? []).filter((clip) => consent !== "open" || clip.parkedAt === undefined),
+    [waiting, consent],
+  );
+  const slowNow = useSlowClock(lineClips.flatMap((clip) => live.get(clip.setId)?.movedAt ?? []));
   const summary = useMemo(
     () =>
       summariseClipStatuses(
-        (waiting ?? []).map((clip) =>
+        lineClips.map((clip) =>
           clipStatus({ entry: clip, progress: live.get(clip.setId) ?? null, consent, now: slowNow }),
         ),
       ),
-    [waiting, live, consent, slowNow],
+    [lineClips, live, consent, slowNow],
   );
 
   const loadMore = async () => {
@@ -192,6 +200,8 @@ export function ClipsView() {
           prefix={summary.prefix ?? undefined}
         />
       ) : null}
+
+      {consent === "open" ? <ParkedClipCards athleteId={athleteId} clips={waiting} /> : null}
 
       {entry.status === "loading" ? (
         <p className="m-0 text-ui text-muted" aria-busy>

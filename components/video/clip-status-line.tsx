@@ -32,6 +32,8 @@ function present(kind: ClipStatusKind): Presentation {
       return { dot: true, live: true };
     case "waiting":
       return { dot: true, live: true };
+    case "parked":
+      return { dot: true, live: true };
     case "held":
       return { dot: true, live: true };
     case "consent-off":
