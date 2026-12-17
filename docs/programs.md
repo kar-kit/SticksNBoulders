@@ -220,22 +220,36 @@ athlete's thumb:
   not the repriced one, and it shows on a logged row too. Backoff rows and
   rows whose load is not a percentage carry none.
 
-Under the exercise name there is one thing and one thing only: the coach's own
-note for the line (`plannedNotes`, from `line.notes`). Nothing is derived. A
-line with no note, or one that is only whitespace, renders no element at all,
-so no list, no gap and no reserved height. The note is trimmed and shown as
-typed. When the exercise has more than one line, each note carries the
-existing set prefix, "Set 2: ..." or "Sets 1 to 3: ...", so it says which sets
-it is about; a line without a note is left out. The text wraps, so it reads at
-360px. The accessible name of the list is "<Exercise> coach notes".
+Under the exercise name there are two things, both typed by the coach and
+shown as typed (`plannedNotes`). Nothing else is derived.
 
-This drops five things the Log row used to say (13 Dec 2026): the capped
+- **A freeform load** (`70 kg (85%)`, `heavy single, belt on`): a load cell the
+  app cannot turn into kilos, a percentage or an RPE, so no row can show it.
+  It reads "Coach says: <text>" (17 Dec 2026, Joey's call: it had been dropped
+  on 13 Dec, and Home showed it while Log showed nothing). It is decided per
+  set from the set's own target kind, not from the line, so a per-set list
+  ("67.5% 72.5% 75%", "@7/8/9", below) adds nothing here: each of its sets has
+  a real target on its row. A list whose entries do not match the set count is
+  still freeform and shows as text. It appears once per line, not once per set,
+  and it is the coach's words in the coach's unit: a pound-reading athlete sees
+  "70 kg" unchanged, as on Home.
+- **The coach's note** for the line (`line.notes`), trimmed and shown as typed,
+  after the load text.
+
+A line with neither renders no element at all, so no list, no gap and no
+reserved height. When the exercise has more than one line, each string carries
+the existing set prefix, "Set 2: ..." or "Sets 1 to 3: ...", so it says which
+sets it is about; a line with neither is left out. The text wraps, so it reads
+at 360px. The accessible name of the list is "<Exercise> coach notes".
+
+This still drops four things the Log row used to say (13 Dec 2026): the capped
 line's ceiling ("Stop at RPE 8", added after Kenny's review of #195 because
-the dashed target reads as "aim for 8"), the pause, the backoff rule, the top
-of a rep range and a freeform load. Nothing else on the row shows them. They
-are still in `lineSummaries`, which Today, My Program, the coach's Athlete View
-and the read API read unchanged, and the pause still rides in the snapshot
-stored on each set.
+the dashed target reads as "aim for 8"), the pause, the backoff rule and the
+top of a rep range. Nothing else on the row shows them. They are still in
+`lineSummaries`, which Today, My Program, the coach's Athlete View and the read
+API read unchanged, and the pause still rides in the snapshot stored on each
+set. The freeform text itself was never lost from the logged set: its snapshot
+carries it.
 
 ### One entry per set in a single load cell (16 Dec 2026)
 
@@ -250,6 +264,63 @@ words as before, and `lineSummaries` still prints the cell as typed. Entries
 must be percentages, RPEs or both: a list of bare numbers ("100 110 120") and
 any count that is not the set count stay freeform. Before this, such a cell
 parsed as freeform and the Log showed blank KG and RPE cells with no label.
+
+### Moving a list-in-a-cell line to per-set rows (`npm run programs:per-set`)
+
+_Source: Joey, 16 Dec 2026._ The builder stores sets that differ as separate
+adjacent `prescriptions` rows of one exercise, each with its own `load` text
+(`67.5%`, `@8`, `75% @8`) and `set_count` = the length of a run of identical
+sets (`lib/programming/set-rows.ts`). A line whose single `load` cell lists one
+value per set only reads set by set because `parsePerSetList` reads it. The
+migration rewrites such lines into the builder's own shape, so nothing depends
+on that parser.
+
+```
+npm run programs:per-set -- --athlete <userId>                                  # dry run, reads only
+npm run programs:per-set -- --athlete <userId> --apply --i-have-a-typed-go      # writes
+npm run programs:per-set -- --rollback <backup.json> --apply --i-have-a-typed-go
+```
+
+Add `--production` when the configured project is production: without it the
+tool stops before any client exists, dry run included. Output carries labels and
+values only; ids appear as an 8-character hash.
+
+- **Converts** a line whose load cell `parsePerSetList` accepts with exactly
+  as many entries as the line has sets (`67.5% 72.5% 75%`, `@7/8/9`,
+  `70% @7, 75% @8, 80% @9`). Identical neighbours merge (`@8/8/9` becomes
+  2 x `@8` and 1 x `@9`), the first row keeps the original id, warm-ups stay
+  on the first row, pause, video and reference lift ride on every row.
+  Checked before it writes: each set must come out with the same kind, RPE,
+  percentage label, kilos, text and snapshot as it had.
+- **Leaves for a human**: freeform text (`70 kg (85%)`), bare numbers,
+  a list whose count is not the set count, and any line with a backoff (its top
+  set is read from the line's own sets) or a note (it would repeat on every row).
+- **`--bare-slash-is-rpe`** (off by default, tool only; the app's parser is not
+  changed): a bare slash list such as `8/9/10` or `7/7.5/8`, with exactly one
+  value per set and every value an RPE (6 to 10 in halves), is converted as if
+  it were `@8/9/10`. Kilos (`130/135/140`), anything outside 6 to 10, a wrong
+  count and space-separated numbers stay with a human, and so does a line with
+  a backoff or a note. Read the dry run first: a small accessory at 8, 9 and 10 kg
+  looks the same as RPE 8, 9 and 10.
+- **Leaves alone**: a single percentage, RPE or kilo load, and a line with no load.
+- **Skips any day that has a session**, finished or in progress, and says so.
+  A set logged on the old line keeps pointing at its id, which after the split
+  holds only the first run, so changing a day an athlete has already started
+  would change what the coach signals read for those sets. A logged day never
+  stops having a session, so those days stay as a list in a cell for good; they
+  read correctly once the list reader (#208) is live. The day is checked again
+  just before it is written, in case a session started in between.
+- **Writes** go through `runProgramOp`, the function `/api/program` calls: the
+  same schema, the same coach and active-link check. They never touch
+  `sessions` or `sets`, and queue no notification email.
+- **Backup first**: every prescription row of every day it may write goes to a
+  mode 600 JSON file (default `.migrate-per-set-backups/`, git-ignored) and is
+  read back before the first write, with a journal of the rows it creates.
+  `--rollback` restores the fields, removes the journalled rows and restores the
+  order; it skips a day with a session in progress or started since.
+- **Before dev is promoted**: production (9fc3f63) has no list reader, but it
+  reads the builder's per-set rows correctly (`targetsFor` expands each line by
+  its own `set_count` and `load`), so the migration is safe to run first.
 
 ## Duplicate week and copy program (Order 20)
 

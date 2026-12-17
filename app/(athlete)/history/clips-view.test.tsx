@@ -47,7 +47,7 @@ vi.mock("@/lib/offline/client", () => ({
 }));
 
 const pending = vi.hoisted(() => ({
-  uploads: [] as { athleteId: string; setId: string }[],
+  uploads: [] as { athleteId: string; setId: string; fileId?: string; startedAt?: number; parkedAt?: number }[],
   listeners: new Set<() => void>(),
 }));
 vi.mock("@/lib/video/pending-store", () => ({
@@ -62,6 +62,10 @@ const health = vi.hoisted(() => ({
   ui: { status: "open" } as { status: "open" } | { status: "closed"; reason: "withdrawn" | "never" | "outdated" },
 }));
 vi.mock("@/lib/legal/health-gate-client", () => ({ useHealthConsent: () => health.ui }));
+
+// The parked card names its clip from the server; here no set is found.
+vi.mock("@/lib/video/set-facts", () => ({ fetchSetFacts: async () => new Map() }));
+vi.mock("@/lib/video/parked-actions", () => ({ retryParkedClips: vi.fn(), removeParkedClip: vi.fn() }));
 
 // Posters are F12's business and tested there; here a thumbnail is a box.
 vi.mock("@/lib/video/poster-cache", () => ({ usePosterUrl: () => null }));
@@ -251,6 +255,32 @@ describe("offline", () => {
       render(<ClipsView />);
       await said(/1 clip: Not sent yet\. Open SNB with signal to finish\./);
       expect(line()).toHaveAttribute("data-clip-status", "waiting");
+    });
+
+    it("gives a parked clip its card, and the one line speaks only of the clips that are still going", async () => {
+      pending.uploads = [
+        { athleteId: "joey", fileId: "f-9", setId: "st-9", startedAt: Date.UTC(2026, 11, 1, 9), parkedAt: Date.UTC(2026, 11, 15, 9) },
+        { athleteId: "joey", setId: "st-8", startedAt: Date.UTC(2026, 11, 10, 9) },
+      ];
+      render(<ClipsView />);
+      await said(/1 clip: Not sent yet\. Open SNB with signal to finish\./);
+      expect(document.querySelectorAll("[data-parked-clip]")).toHaveLength(1);
+      expect(screen.getByRole("button", { name: "Try again", description: "" })).toBeInTheDocument();
+    });
+
+    it("with only a parked clip there is no line that tells the athlete to open SNB", async () => {
+      pending.uploads = [{ athleteId: "joey", fileId: "f-9", setId: "st-9", startedAt: Date.UTC(2026, 11, 1, 9), parkedAt: Date.UTC(2026, 11, 15, 9) }];
+      render(<ClipsView />);
+      await waitFor(() => expect(document.querySelectorAll("[data-parked-clip]")).toHaveLength(1));
+      expect(screen.queryByText(/Open SNB with signal/)).not.toBeInTheDocument();
+    });
+
+    it("while video is off a parked clip is held: the line says so and there is no card to retry", async () => {
+      health.ui = { status: "closed", reason: "withdrawn" };
+      pending.uploads = [{ athleteId: "joey", fileId: "f-9", setId: "st-9", startedAt: Date.UTC(2026, 11, 1, 9), parkedAt: Date.UTC(2026, 11, 15, 9) }];
+      render(<ClipsView />);
+      await said(/1 clip waiting\. It sends when you turn health information back on in Me\./);
+      expect(document.querySelector("[data-parked-clip]")).toBeNull();
     });
 
     it("says nothing when no clip is waiting", async () => {

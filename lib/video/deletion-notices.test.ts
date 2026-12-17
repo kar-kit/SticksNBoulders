@@ -1,7 +1,9 @@
 import {
+  NOTICE_EXPIRE_AFTER_SHOWN_DAYS,
   NOTICE_PRUNE_AFTER_DAYS,
   NOTICES_DB,
   acknowledgeDeletionNotice,
+  markNoticesShown,
   noticeFor,
   pendingDeletionNotices,
   pruneDeletionNotices,
@@ -164,5 +166,61 @@ describe("pruning", () => {
     await writeDeletionNotice(notice({ acknowledged: true }));
     await pruneDeletionNotices(NOW + 400 * DAY);
     expect(fake.rows(NOTICES_DB, "notices").size).toBe(1);
+  });
+});
+
+describe("expiry of an unacknowledged notice, counted from when it was first shown", () => {
+  const SHOWN_WINDOW = NOTICE_EXPIRE_AFTER_SHOWN_DAYS * DAY;
+
+  it("keeps the window at 90 days", () => {
+    expect(NOTICE_EXPIRE_AFTER_SHOWN_DAYS).toBe(90);
+  });
+
+  it("shows a notice unseen for 100 days once, then removes it 90 days after that first showing", async () => {
+    await writeDeletionNotice(notice({ deletedAt: NOW }));
+
+    // The app is next opened 100 days later. Pruning runs on open, before anything is shown.
+    const reopened = NOW + 100 * DAY;
+    await pruneDeletionNotices(reopened);
+    expect((await pendingDeletionNotices("joey")).map((n) => n.id)).toEqual(["file-1"]);
+
+    await markNoticesShown("joey", ["file-1"], reopened);
+
+    // Not removed a day before the window ends, removed when it ends.
+    await pruneDeletionNotices(reopened + SHOWN_WINDOW - DAY);
+    expect(await pendingDeletionNotices("joey")).toHaveLength(1);
+    await pruneDeletionNotices(reopened + SHOWN_WINDOW);
+    expect(fake.rows(NOTICES_DB, "notices").size).toBe(0);
+  });
+
+  it("never removes a notice that has not been shown, however old", async () => {
+    await writeDeletionNotice(notice({ deletedAt: NOW - 400 * DAY }));
+    await pruneDeletionNotices(NOW + 400 * DAY);
+    expect(fake.rows(NOTICES_DB, "notices").size).toBe(1);
+  });
+
+  it("keeps the first showing time when the notice is shown again", async () => {
+    await writeDeletionNotice(notice());
+    await markNoticesShown("joey", ["file-1"], NOW);
+    await markNoticesShown("joey", ["file-1"], NOW + 30 * DAY);
+    const [stored] = await pendingDeletionNotices("joey");
+    expect(stored?.firstShownAt).toBe(NOW);
+  });
+
+  it("marks only the named notices, and only this athlete's", async () => {
+    await writeDeletionNotice(notice({ id: "a" }));
+    await writeDeletionNotice(notice({ id: "b" }));
+    await writeDeletionNotice(notice({ id: "c", athleteId: "someone-else" }));
+    await markNoticesShown("joey", ["a", "c", "missing"], NOW);
+    const rows = fake.rows(NOTICES_DB, "notices") as unknown as Map<string, DeletionNotice>;
+    expect(rows.get("a")?.firstShownAt).toBe(NOW);
+    expect(rows.get("b")?.firstShownAt).toBeUndefined();
+    expect(rows.get("c")?.firstShownAt).toBeUndefined();
+  });
+
+  it("is a no-op for an empty list and when storage is unavailable", async () => {
+    await expect(markNoticesShown("joey", [], NOW)).resolves.toBeUndefined();
+    vi.stubGlobal("indexedDB", undefined);
+    await expect(markNoticesShown("joey", ["file-1"], NOW)).resolves.toBeUndefined();
   });
 });

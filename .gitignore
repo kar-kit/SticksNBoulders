@@ -57,3 +57,6 @@ functions/*/dist.tar.gz
 # A PR body is written for `gh pr create --body-file`, never committed: tracked, it
 # conflicted on every merge because every PR rewrote the same path.
 .github/pr-body.md
+
+# per-set migration backups (program rows, local only)
+/.migrate-per-set-backups/

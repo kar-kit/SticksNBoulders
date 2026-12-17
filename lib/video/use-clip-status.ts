@@ -16,6 +16,8 @@ export interface PendingClip {
   setId: string;
   startedAt: number;
   attempts: number;
+  /** Set once the app has stopped retrying it by itself (park.ts). */
+  parkedAt?: number;
 }
 
 /**
@@ -39,7 +41,13 @@ export function usePendingClips(athleteId: string): PendingClip[] | null {
           setClips(
             all
               .filter((entry) => entry.athleteId === athleteId)
-              .map(({ fileId, setId, startedAt, attempts }) => ({ fileId, setId, startedAt, attempts })),
+              .map(({ fileId, setId, startedAt, attempts, parkedAt }) => ({
+                fileId,
+                setId,
+                startedAt,
+                attempts,
+                ...(parkedAt !== undefined && { parkedAt }),
+              })),
           );
         })
         .catch(() => {});

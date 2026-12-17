@@ -19,4 +19,11 @@ export async function register() {
 
   if (result.status === "fail") throw new Error(result.message);
   if (result.status === "warn") console.warn(`[startup] ${result.message}`);
+
+  // A QA server refuses to start against the production Appwrite project. The
+  // build already checked; this covers a server started with another env.
+  if (process.env.NEXT_PHASE !== "phase-production-build") {
+    const { assertQaProject } = await import("@/lib/qa/guard");
+    assertQaProject(process.env);
+  }
 }

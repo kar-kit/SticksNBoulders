@@ -11,7 +11,7 @@ import { isClosed, useHealthConsent } from "@/lib/legal/health-gate-client";
 import { HEALTH_GATE_COPY, HEALTH_VIDEO_OFF_MORE } from "@/lib/legal/health-gate-copy";
 import { clipStatus } from "@/lib/video/clip-status";
 import { clearLiveUpload, reportLiveUpload } from "@/lib/video/live-uploads";
-import { useSlowClock } from "@/lib/video/use-clip-status";
+import { useLiveUploads, useSlowClock } from "@/lib/video/use-clip-status";
 import { ClipStatusLine } from "@/components/video/clip-status-line";
 
 /**
@@ -95,12 +95,26 @@ export function AttachVideo({
   const input = useRef<HTMLInputElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<State>({ status: "idle" });
+  /**
+   * This set's upload as the global store knows it. The camera's own state is
+   * gone when the screen unmounts and the upload is not, so a camera mounted
+   * after the upload began (leave History, come back) reads it from here: it
+   * must not offer a second pick, and it shows the bar again.
+   */
+  const live = useLiveUploads().get(setId) ?? null;
+  const uploadProgress =
+    state.status === "uploading"
+      ? { percent: state.percent, movedAt: state.movedAt }
+      : live
+        ? { percent: live.percent, movedAt: live.movedAt }
+        : null;
+  const uploading = uploadProgress !== null;
   const heading = useId();
   // B1: with health information off there is no video to add, and the coach's
   // ask cannot be answered. Constantly open while the consent flow is off.
   const health = useHealthConsent();
   const closed = GATE_ON && isClosed(health);
-  const popup = usePresence(nudge && state.status !== "uploading" && !closed);
+  const popup = usePresence(nudge && !uploading && !closed);
   /** How the last popup was answered: Later hands the focus to the camera. */
   const answered = useRef<"attach" | "later">("later");
 
@@ -152,18 +166,18 @@ export function AttachVideo({
   // The words for every state come from clipStatus, the same function the
   // Clips tab and the Feedback row ask. While video is off nothing else is
   // said: the clip, if any, is held, and the line is about turning it on.
-  const slowNow = useSlowClock(state.status === "uploading" ? [state.movedAt] : []);
+  const slowNow = useSlowClock(uploadProgress ? [uploadProgress.movedAt] : []);
   const status = clipStatus({
     consent: closed ? health.reason : "open",
     now: slowNow,
     hasVideo: state.status === "done" || hasVideo,
     entry: !closed && state.status === "pending" ? {} : null,
-    progress: !closed && state.status === "uploading" ? { percent: state.percent, movedAt: state.movedAt } : null,
+    progress: !closed ? uploadProgress : null,
   });
   // A clip this camera started that the switch is now holding. The camera
   // only knows of one it just picked; the Clips tab counts the rest.
   const held =
-    closed && (state.status === "uploading" || state.status === "pending")
+    closed && (uploading || state.status === "pending")
       ? clipStatus({ consent: health.reason, now: slowNow, entry: {} })
       : null;
   const label = status.label;
@@ -226,13 +240,13 @@ export function AttachVideo({
         className={asking ? "min-h-11 border-accent-line text-foreground" : "min-h-11"}
         data-camera=""
         data-video-ask={asking ? ask : undefined}
-        disabled={state.status === "uploading" || closed}
+        disabled={uploading || closed}
         onClick={() => input.current?.click()}
       >
         {label}
       </Button>
 
-      {state.status === "uploading" ? <UploadBar percent={state.percent} className="w-24" /> : null}
+      {uploadProgress ? <UploadBar percent={uploadProgress.percent} className="w-24" /> : null}
 
       {GATE_ON && isClosed(health) ? (
         <div data-health-gate="video" className="flex max-w-[220px] flex-col items-end gap-1 text-right">
