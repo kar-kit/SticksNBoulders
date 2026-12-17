@@ -136,8 +136,8 @@ function setup(over: Partial<SessionRecord> = {}) {
     drop,
     reload: vi.fn(),
   };
-  render(<SessionDetail sessionId="s1" />);
-  return { user: userEvent.setup() };
+  const { unmount } = render(<SessionDetail sessionId="s1" />);
+  return { user: userEvent.setup(), unmount };
 }
 
 beforeEach(() => {
@@ -896,5 +896,45 @@ describe("the RPE sheet names the open set (B1)", () => {
     await user.click(screen.getByRole("button", { name: /RPE/ }));
 
     expect(screen.getByRole("region", { name: "RPE for set 1" })).toHaveTextContent("RPE · SET 1");
+  });
+});
+
+describe("a clip sending holds Delete set and the camera from the global upload store (B2)", () => {
+  const clip = () => new File(["x"], "squat.mov", { type: "video/quicktime" });
+  const fileInput = () => document.querySelector<HTMLInputElement>('[aria-label="Video"] input[type=file]')!;
+
+  it("still holds both after the screen is left and opened again mid-upload", async () => {
+    let finish: (result: import("@/lib/video/upload").UploadResult) => void = () => {};
+    upload.attachClipToSet.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+    const first = setup();
+    await first.user.click(await screen.findByRole("button", { name: "Edit set 1 of Squat" }));
+    await first.user.upload(fileInput(), clip());
+    expect(await screen.findByRole("button", { name: "Delete set" })).toBeDisabled();
+
+    // Leave History (the screen unmounts, the upload carries on) and come back.
+    first.unmount();
+    const second = setup();
+    await second.user.click(await screen.findByRole("button", { name: "Edit set 1 of Squat" }));
+
+    // Delete would orphan the clip when it lands, and a second pick would start a second upload.
+    expect(screen.getByRole("button", { name: "Delete set" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /^Sending/ })).toBeDisabled();
+    expect(upload.attachClipToSet).toHaveBeenCalledTimes(1);
+
+    await act(async () => finish({ ok: true, fileId: "f-new" }));
+    expect(screen.getByRole("button", { name: "Delete set" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Add video" })).toBeEnabled();
+  });
+
+  it("holds Delete for the set that is sending only, not for its neighbours", async () => {
+    let finish: (result: import("@/lib/video/upload").UploadResult) => void = () => {};
+    upload.attachClipToSet.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+    const first = setup();
+    await first.user.click(await screen.findByRole("button", { name: "Edit set 1 of Squat" }));
+    await first.user.upload(fileInput(), clip());
+    await first.user.click(screen.getByRole("button", { name: "Cancel" }));
+    await first.user.click(await screen.findByRole("button", { name: "Edit set 2 of Squat" }));
+    expect(screen.getByRole("button", { name: "Delete set" })).toBeEnabled();
+    await act(async () => finish({ ok: true, fileId: "f-new" }));
   });
 });

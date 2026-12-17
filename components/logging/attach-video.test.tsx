@@ -2,6 +2,7 @@ import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { attachClipToSet } from "@/lib/video/upload";
 import { SLOW_AFTER_MS } from "@/lib/video/clip-status";
+import { clearLiveUpload, reportLiveUpload, resetLiveUploads } from "@/lib/video/live-uploads";
 import { AttachVideo } from "./attach-video";
 
 vi.mock("@/lib/video/upload", () => ({
@@ -274,5 +275,30 @@ describe("the camera's touch target and upload bar", () => {
 
     act(() => finish());
     await vi.waitFor(() => expect(screen.queryByRole("progressbar")).not.toBeInTheDocument());
+  });
+});
+
+describe("an upload already running for this set (B2)", () => {
+  afterEach(() => resetLiveUploads());
+
+  it("shows Sending on a camera mounted after the upload began, and will not start a second", () => {
+    // The screen was left and came back: the upload is in the global store, this camera never saw it start.
+    act(() => reportLiveUpload("s1", 37, Date.now()));
+    render_("none");
+    expect(screen.getByRole("button", { name: "Sending 37%" })).toBeDisabled();
+    expect(screen.getByRole("progressbar")).toBeInTheDocument();
+  });
+
+  it("does not show another set's upload", () => {
+    act(() => reportLiveUpload("other", 37, Date.now()));
+    render_("none");
+    expect(screen.getByRole("button", { name: "Add video" })).toBeEnabled();
+  });
+
+  it("goes back to idle when the store clears", () => {
+    act(() => reportLiveUpload("s1", 37, Date.now()));
+    render_("none");
+    act(() => clearLiveUpload("s1"));
+    expect(screen.getByRole("button", { name: "Add video" })).toBeEnabled();
   });
 });

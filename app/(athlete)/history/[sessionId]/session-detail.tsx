@@ -43,6 +43,7 @@ import type { QueuedOp } from "@/lib/offline/queue";
 import { useUnits } from "@/lib/profile/units-context";
 import { loadFromInput, loadIn } from "@/lib/units";
 import { retireReplacedClip } from "@/lib/video/my-clips-store";
+import { useLiveUploads } from "@/lib/video/use-clip-status";
 import type { UploadResult } from "@/lib/video/upload";
 import { DeleteSessionConfirm, SessionFieldsForm } from "./session-fields";
 
@@ -131,12 +132,13 @@ export function SessionDetail({ sessionId }: { sessionId: string }) {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   /**
-   * The set whose clip is uploading from this screen. Delete set waits for
-   * it, as on the Log and the Clips screen: a finished upload would otherwise
-   * re-attach a clip to the set just deleted. Kept here, not in the camera,
-   * because Save and Cancel close the row mid-upload and the upload carries on.
+   * Clips sending right now, from the global store, not from this screen's
+   * state. Delete set waits for its own set's clip, as on the Log and the Clips
+   * screen: a finished upload would otherwise re-attach a clip to the set just
+   * deleted. The screen can be left and opened again while the upload carries
+   * on, and the store is what still knows.
    */
-  const [uploadingFor, setUploadingFor] = useState<string | null>(null);
+  const liveUploads = useLiveUploads();
   /** The set read failed, so the screen cannot know what a delete would leave behind. */
   const [loadFailed, setLoadFailed] = useState(false);
 
@@ -604,10 +606,6 @@ export function SessionDetail({ sessionId }: { sessionId: string }) {
                               athleteId={athleteId}
                               hasVideo={Boolean(set.videoFileId)}
                               onAttached={clipAttached(set.clientSetId, set.videoFileId ?? null)}
-                              onUploadingChange={(uploading) => {
-                                const id = set.clientSetId;
-                                setUploadingFor((was) => (uploading ? id : was === id ? null : was));
-                              }}
                             />
                           </div>
                         ) : null}
@@ -622,7 +620,7 @@ export function SessionDetail({ sessionId }: { sessionId: string }) {
                             {/* Deleting is deliberately one tap with no confirmation dialog: it
                                 is the fix for a set that should not be there, and the queue can
                                 be watched to see it go. */}
-                            <Button block variant="danger" onClick={remove} disabled={busy || uploadingFor === set.clientSetId}>
+                            <Button block variant="danger" onClick={remove} disabled={busy || liveUploads.has(set.clientSetId)}>
                               Delete set
                             </Button>
                           </div>
