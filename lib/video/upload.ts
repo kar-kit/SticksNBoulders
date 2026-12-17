@@ -236,6 +236,12 @@ export async function attachClipToSet(
 export async function resumeInterruptedUploads(
   athleteId: string,
   now: () => number = Date.now,
+  /**
+   * Set ids with an upload running in this tab right now (the camera's own).
+   * Their clip is in the pending store too, and a second uploader on one file
+   * id is the hazard single-flight exists to close, so a pass leaves them be.
+   */
+  running: ReadonlySet<string> = new Set(),
 ): Promise<{ resumed: number; failed: number }> {
   // Only this athlete's. On a shared phone the last athlete's clip would
   // otherwise upload under the next one's session; it waits for its owner.
@@ -257,6 +263,8 @@ export async function resumeInterruptedUploads(
   for (const entry of pending) {
     // Parked by an earlier pass: left exactly as it is until the athlete acts.
     if (isParked(entry)) continue;
+    // Being uploaded by the camera in this tab: not ours to touch.
+    if (running.has(entry.setId)) continue;
 
     const clock = now();
     if (ageAnchor(entry) === null) {
@@ -349,7 +357,9 @@ async function deleteAtCap(entry: PendingUpload, now: number): Promise<boolean> 
 
 /**
  * Retry-now for a parked clip: takes it out of the parked state so the next
- * `resumeInterruptedUploads` pass picks it up. Not wired to any UI yet.
+ * `resumeInterruptedUploads` pass picks it up. The Clips-tab card and the waiting
+ * popup call it through `retryParkedClips` (parked-actions.ts), which also asks
+ * for one pass at a time (resume-queue.ts).
  *
  * It does not start an upload itself. Two uploaders for one file id is the
  * risk single-flight (PR D) exists to close, so a card calls this and then
@@ -378,7 +388,8 @@ export async function retryParkedUpload(
 
 /**
  * Remove, for a parked clip the athlete chose to let go. The only place a
- * parked clip is deleted, and only when this is called. Not wired to any UI yet.
+ * parked clip is deleted, and only when this is called. The card's Remove button
+ * (after its confirm) calls it through `removeParkedClip`.
  *
  * Deletes the copy on the phone only. A partly uploaded file on the server is
  * not touched here, and the orphan sweep (`npm run clips:sweep`) keeps in-flight

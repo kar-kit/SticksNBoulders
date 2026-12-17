@@ -1,4 +1,5 @@
 import { HEALTH_GATE_COPY, HEALTH_VIDEO_OFF_LINE } from "@/lib/legal/health-gate-copy";
+import { parkedClipText } from "./parked-copy";
 
 /**
  * What one clip's status says, everywhere it is said.
@@ -19,14 +20,17 @@ import { HEALTH_GATE_COPY, HEALTH_VIDEO_OFF_LINE } from "@/lib/legal/health-gate
 export const SLOW_AFTER_MS = 20_000;
 
 /**
- * Implemented now: idle, sending, slow, waiting, held, consent-off.
+ * Implemented now: idle, sending, slow, waiting, parked, held, consent-off.
  *
  * Planned, not built, so not in the union yet (each arrives with the work that
  * can tell the state apart): retrying and waiting-for-network (the resumable
- * transport's status), paused until the athlete returns, parked after N days
- * (park.ts), resumed, "Clip sent", and consent-needs-review with its button.
+ * transport's status), paused until the athlete returns, resumed, "Clip sent",
+ * and consent-needs-review with its button.
+ *
+ * `parked` is a clip the app has stopped retrying by itself (park.ts). It is
+ * not "waiting": nothing will send it until the athlete chooses Try again.
  */
-export type ClipStatusKind = "idle" | "sending" | "slow" | "waiting" | "held" | "consent-off";
+export type ClipStatusKind = "idle" | "sending" | "slow" | "waiting" | "parked" | "held" | "consent-off";
 
 /** What the athlete can press, once a state has a button. Nothing returns one yet. */
 export interface ClipStatusAction {
@@ -51,7 +55,7 @@ export interface ClipStatus {
 export interface PendingEntryView {
   startedAt?: number;
   attempts?: number;
-  /** Not read yet: parking (PR B) arrives with its own state. */
+  /** Set once the app has stopped retrying the clip by itself (park.ts). */
   parkedAt?: number;
 }
 
@@ -106,6 +110,13 @@ export function clipStatus(input: ClipStatusInput): ClipStatus {
     return { kind: "sending", label, text: label, hint: "Keep SNB open.", percent };
   }
 
+  if (entry && typeof entry.parkedAt === "number" && Number.isFinite(entry.parkedAt)) {
+    // Parked: the app is no longer retrying. Not "Open SNB with signal to
+    // finish", which is not true of it; the card on the Clips tab has the buttons.
+    const text = parkedClipText(entry.startedAt);
+    return { kind: "parked", label: "Didn't send", text };
+  }
+
   if (entry) {
     // In the store and nothing running in this tab. On today's code the app
     // picks it up at the next start with signal, so it says what is true: not
@@ -122,7 +133,7 @@ export function clipCountLabel(count: number): string {
 }
 
 /** Most worth saying first: a clip that is stuck over one that is moving. */
-const PRIORITY: ClipStatusKind[] = ["held", "waiting", "slow", "sending"];
+const PRIORITY: ClipStatusKind[] = ["held", "parked", "waiting", "slow", "sending"];
 
 export interface ClipSummary {
   count: number;
