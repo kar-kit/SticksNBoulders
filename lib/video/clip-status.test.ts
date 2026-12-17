@@ -213,3 +213,31 @@ describe("summaries for the Clips tab", () => {
     expect(clipCountLabel(3)).toBe("3 clips");
   });
 });
+
+describe("clipStatus: a parked clip", () => {
+  // 09:00 UTC is the same calendar day in every zone CI runs.
+  const started = Date.UTC(2026, 11, 1, 9, 0, 0);
+  const parked = { startedAt: started, attempts: 3, parkedAt: started + 14 * 86_400_000 };
+
+  it("says it did not send, with the day it started waiting, and does not promise a retry", () => {
+    const status = clipStatus({ ...base, entry: parked });
+    expect(status).toMatchObject({ kind: "parked", text: "This clip didn't send. Waiting since 1 Dec." });
+    // "Open SNB with signal to finish" is not true of a clip the app has stopped retrying.
+    expect(status.text).not.toMatch(/open snb/i);
+  });
+
+  it("is still a waiting clip, not a parked one, until parkedAt is set", () => {
+    expect(clipStatus({ ...base, entry: { startedAt: started, attempts: 3 } }).kind).toBe("waiting");
+  });
+
+  it("is held, not parked, while video is off: nothing can send it", () => {
+    expect(clipStatus({ ...base, consent: "withdrawn", entry: parked }).kind).toBe("held");
+  });
+
+  it("is the clip worth saying over one that is waiting or moving", () => {
+    const park = clipStatus({ ...base, entry: parked });
+    const waiting = clipStatus({ ...base, entry });
+    const moving = clipStatus({ ...base, progress: { percent: 10, movedAt: NOW } });
+    expect(summariseClipStatuses([moving, waiting, park])?.kind).toBe("parked");
+  });
+});

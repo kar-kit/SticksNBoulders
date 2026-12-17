@@ -5267,6 +5267,61 @@ describe("prefilled rows: the coach's RPE and percentage on the rows", () => {
     expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Sets 1 to 2: easy", "Set 4: grind it"]);
   });
 
+  // Joey, 17 Dec 2026: Bench "1 x 2 · 70 kg (85%)" showed on Home and nothing on Log.
+  it("(g) a freeform load shows as the coach typed it under the name, once, with nothing invented on the rows", async () => {
+    day([line({ id: "a", position: 0, setCount: 2, reps: 2, load: "70 kg (85%)" })]);
+    setup({ active: session({ programDayId: "d1" }) });
+    await screen.findByRole("group", { name: "Set 2" });
+    const list = screen.getByRole("list", { name: "Squat coach notes" });
+    expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Coach says: 70 kg (85%)"]);
+    // Once on the screen, not once per set, and not also in a row.
+    expect(screen.getAllByText(/70 kg \(85%\)/)).toHaveLength(1);
+    for (const n of [1, 2]) {
+      expect(cell(n, "weight in kilograms")).toHaveTextContent("KG");
+      expect(cell(n, "RPE")).not.toHaveAttribute("data-target");
+      expect(within(screen.getByRole("group", { name: `Set ${n}` })).queryByText(/%/)).not.toBeInTheDocument();
+    }
+  });
+
+  it("(g) a freeform load and the coach's note both show, the load first", async () => {
+    day([line({ id: "a", position: 0, setCount: 1, reps: 1, load: "heavy single, belt on", notes: "film from the side" })]);
+    setup({ active: session({ programDayId: "d1" }) });
+    const list = await screen.findByRole("list", { name: "Squat coach notes" });
+    expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "Coach says: heavy single, belt on",
+      "film from the side",
+    ]);
+  });
+
+  it("(g) a per-set list adds no coach's-words line: each row already has its own target", async () => {
+    day([
+      line({ id: "a", position: 0, setCount: 3, reps: 3, load: "67.5% 72.5% 75%" }),
+    ]);
+    setup({ active: session({ programDayId: "d1" }) });
+    await screen.findByRole("group", { name: "Set 3" });
+    expect(screen.queryByRole("list", { name: "Squat coach notes" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Coach says/)).not.toBeInTheDocument();
+    expect(screen.getAllByText("72.5%")).toHaveLength(1);
+  });
+
+  it("(g) a per-set RPE list adds no coach's-words line either", async () => {
+    day([line({ id: "a", position: 0, setCount: 3, reps: 8, load: "@7/8/9" })]);
+    setup({ active: session({ programDayId: "d1" }) });
+    await screen.findByRole("group", { name: "Set 3" });
+    expect(screen.queryByText(/Coach says/)).not.toBeInTheDocument();
+    expect(cell(2, "RPE")).toHaveAttribute("data-target");
+  });
+
+  it("(g) a clean numeric prescription is unchanged: no coach's-words line, the target on the row", async () => {
+    day([line({ id: "a", position: 0, setCount: 1, reps: 3, load: "75%" })]);
+    setup({ active: session({ programDayId: "d1" }) });
+    await screen.findByRole("group", { name: "Set 1" });
+    expect(screen.queryByText(/Coach says/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Squat coach notes" })).not.toBeInTheDocument();
+    expect(cell(1, "weight in kilograms")).toHaveTextContent(/^120$/);
+    expect(screen.getByText("75%")).toBeInTheDocument();
+  });
+
   it("(d) ticking row 1 without touching RPE logs the prescribed RPE (was: no RPE, until record-planned-rpe)", async () => {
     threeLines(true);
     const { user } = setup({ active: session({ programDayId: "d1" }) });

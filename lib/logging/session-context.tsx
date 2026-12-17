@@ -11,7 +11,7 @@ import { lastFinishedSession, pickActiveSession, type SessionRecord } from "./se
 import { applyQueuedSessionEdits, mergeById, queuedSessions } from "./offline-view";
 import { forgetActiveSession, recallActiveSession, rememberActiveSession } from "./active-session-cache";
 import { attachQueue, subscribeToQueue } from "@/lib/offline/client";
-import { resumeInterruptedUploads } from "@/lib/video/upload";
+import { resumeSerially } from "@/lib/video/resume-queue";
 import type { QueuedOp } from "@/lib/offline/queue";
 
 /**
@@ -120,7 +120,7 @@ export function TrainingSessionProvider({
     // seconds of re-sending rather than the whole file. Deliberately silent --
     // the athlete already saw the set logged, and a video finishing in the
     // background is not news they need interrupting for.
-    void resumeInterruptedUploads(athleteId);
+    void resumeSerially(athleteId);
     return stop;
   }, [athleteId]);
 

@@ -1,9 +1,10 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { SessionDetail } from "./session-detail";
 import type { SessionRecord } from "@/lib/logging/session";
 import type { Exercise } from "@/lib/exercises/match";
 import type { HistorySet } from "@/lib/logging/history-store";
+import { resetLiveUploads } from "@/lib/video/live-uploads";
 
 const push = vi.fn();
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
@@ -135,12 +136,14 @@ function setup(over: Partial<SessionRecord> = {}) {
     drop,
     reload: vi.fn(),
   };
-  render(<SessionDetail sessionId="s1" />);
-  return { user: userEvent.setup() };
+  const { unmount } = render(<SessionDetail sessionId="s1" />);
+  return { user: userEvent.setup(), unmount };
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // The live-uploads store is module-level: one test's unfinished upload must not reach the next.
+  resetLiveUploads();
   loaded.fail = false;
   activeConfirm.current = undefined;
   units.unit = "kg";
@@ -788,5 +791,295 @@ describe("restating totals keeps a missed 0-rep set counted (F19 beside F23)", (
     for (const key of ["1", "5", "0"]) await user.click(screen.getByRole("button", { name: key }));
     await user.click(screen.getByRole("button", { name: /^Log Set 1$/ }));
     await waitFor(() => expect(sessionEdits.reviseSessionTotals).toHaveBeenCalledWith("s1", { setCount: 2, tonnageKg: 750 }));
+  });
+});
+
+describe("the pad and Cancel/Delete sit under the open set (B0)", () => {
+  // Twelve sets over two lifts is a real session: the pad used to render once,
+  // after the last exercise, so tapping an early set opened it far below the row.
+  const twoLifts = () => {
+    library.exercises = [
+      { id: "squat", name: "Squat", normalisedName: "squat", isGlobal: true },
+      { id: "bench", name: "Bench Press", normalisedName: "bench press", isGlobal: true },
+    ];
+    loaded.sets = [
+      ...[1, 2, 3, 4, 5, 6].map((n) =>
+        set({ clientSetId: `sq-${n}`, setIndex: n, loadKg: 100 + n, loggedAt: new Date(Date.UTC(2026, 8, 14, 9, n)) }),
+      ),
+      ...[1, 2, 3, 4, 5, 6].map((n) =>
+        set({ clientSetId: `bp-${n}`, exerciseId: "bench", setIndex: n, loadKg: 60 + n, loggedAt: new Date(Date.UTC(2026, 8, 14, 9, 30 + n)) }),
+      ),
+    ];
+  };
+  const follows = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+  const scrollIntoView = vi.fn();
+
+  beforeEach(() => {
+    scrollIntoView.mockClear();
+    Element.prototype.scrollIntoView = scrollIntoView;
+  });
+  afterEach(() => {
+    // @ts-expect-error jsdom has no scrollIntoView; put the gap back.
+    delete Element.prototype.scrollIntoView;
+  });
+
+  it("puts the number pad and Cancel/Delete inside the open set's exercise, before the next set", async () => {
+    twoLifts();
+    const { user } = setup();
+    await user.click(await screen.findByRole("button", { name: "Edit set 1 of Squat" }));
+
+    const squat = screen.getByRole("region", { name: "Squat" });
+    expect(within(squat).getByRole("region", { name: "Weight, kg keypad" })).toBeInTheDocument();
+    expect(within(squat).getByRole("button", { name: "Cancel" })).toBeInTheDocument();
+    expect(within(squat).getByRole("button", { name: "Delete set" })).toBeInTheDocument();
+
+    // Directly under the open row: ahead of set 2 of the same lift, and so of
+    // everything after it, not left at the end of the page.
+    const pad = within(squat).getByRole("region", { name: "Weight, kg keypad" });
+    const cancel = within(squat).getByRole("button", { name: "Cancel" });
+    const next = screen.getByRole("button", { name: "Edit set 2 of Squat" });
+    expect(follows(cancel, pad)).toBe(true);
+    expect(follows(pad, next)).toBe(true);
+    expect(follows(pad, screen.getByRole("button", { name: "Edit set 1 of Bench Press" }))).toBe(true);
+  });
+
+  it("does the same for the RPE sheet, and for a set in the second exercise", async () => {
+    twoLifts();
+    const { user } = setup();
+    await user.click(await screen.findByRole("button", { name: "Edit set 3 of Bench Press" }));
+    await user.click(screen.getByRole("button", { name: /RPE/ }));
+
+    const bench = screen.getByRole("region", { name: "Bench Press" });
+    const sheet = within(bench).getByRole("region", { name: /^RPE for set/ });
+    expect(follows(sheet, screen.getByRole("button", { name: "Edit set 4 of Bench Press" }))).toBe(true);
+    expect(within(bench).getByRole("button", { name: "Delete set" })).toBeInTheDocument();
+  });
+
+  it("asks the browser to scroll the pad into view when it opens and when the field changes", async () => {
+    twoLifts();
+    const { user } = setup();
+    await user.click(await screen.findByRole("button", { name: "Edit set 1 of Squat" }));
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
+    const opened = scrollIntoView.mock.calls.length;
+
+    await user.click(screen.getByRole("button", { name: "Reps" }));
+    await waitFor(() => expect(scrollIntoView.mock.calls.length).toBeGreaterThan(opened));
+    expect(scrollIntoView.mock.calls[0][0]).toMatchObject({ block: "nearest" });
+  });
+});
+
+describe("the RPE sheet names the open set (B1)", () => {
+  it("reads SET 3 on the third working set, not SET 1", async () => {
+    loaded.sets = [1, 2, 3].map((n) =>
+      set({ clientSetId: `st-${n}`, setIndex: n, loggedAt: new Date(Date.UTC(2026, 8, 14, 9, n)) }),
+    );
+    const { user } = setup();
+    await user.click(await screen.findByRole("button", { name: "Edit set 3 of Squat" }));
+    await user.click(screen.getByRole("button", { name: /RPE/ }));
+
+    expect(screen.getByRole("region", { name: "RPE for set 3" })).toHaveTextContent("RPE · SET 3");
+  });
+
+  it("counts working sets only, so a warm-up before it does not shift the number", async () => {
+    // Default fixture: a warm-up, then two working sets. The second working set is set 2.
+    const { user } = setup();
+    await user.click(await screen.findByRole("button", { name: "Edit set 2 of Squat" }));
+    await user.click(screen.getByRole("button", { name: /RPE/ }));
+
+    expect(screen.getByRole("region", { name: "RPE for set 2" })).toHaveTextContent("RPE · SET 2");
+  });
+
+  it("numbers a warm-up that was switched to a working set as the next working set", async () => {
+    const { user } = setup();
+    await user.click(await screen.findByRole("button", { name: "Edit warm-up set of Squat" }));
+    await user.click(screen.getByRole("switch", { name: /warm-up/i }));
+    await user.click(screen.getByRole("button", { name: /RPE/ }));
+
+    expect(screen.getByRole("region", { name: "RPE for set 1" })).toHaveTextContent("RPE · SET 1");
+  });
+});
+
+describe("a clip sending holds Delete set and the camera from the global upload store (B2)", () => {
+  const clip = () => new File(["x"], "squat.mov", { type: "video/quicktime" });
+  const fileInput = () => document.querySelector<HTMLInputElement>('[aria-label="Video"] input[type=file]')!;
+
+  it("still holds both after the screen is left and opened again mid-upload", async () => {
+    let finish: (result: import("@/lib/video/upload").UploadResult) => void = () => {};
+    upload.attachClipToSet.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+    const first = setup();
+    await first.user.click(await screen.findByRole("button", { name: "Edit set 1 of Squat" }));
+    await first.user.upload(fileInput(), clip());
+    expect(await screen.findByRole("button", { name: "Delete set" })).toBeDisabled();
+
+    // Leave History (the screen unmounts, the upload carries on) and come back.
+    first.unmount();
+    const second = setup();
+    await second.user.click(await screen.findByRole("button", { name: "Edit set 1 of Squat" }));
+
+    // Delete would orphan the clip when it lands, and a second pick would start a second upload.
+    expect(screen.getByRole("button", { name: "Delete set" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /^Sending/ })).toBeDisabled();
+    expect(upload.attachClipToSet).toHaveBeenCalledTimes(1);
+
+    await act(async () => finish({ ok: true, fileId: "f-new" }));
+    expect(screen.getByRole("button", { name: "Delete set" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Add video" })).toBeEnabled();
+  });
+
+  it("holds Delete for the set that is sending only, not for its neighbours", async () => {
+    let finish: (result: import("@/lib/video/upload").UploadResult) => void = () => {};
+    upload.attachClipToSet.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+    const first = setup();
+    await first.user.click(await screen.findByRole("button", { name: "Edit set 1 of Squat" }));
+    await first.user.upload(fileInput(), clip());
+    await first.user.click(screen.getByRole("button", { name: "Cancel" }));
+    await first.user.click(await screen.findByRole("button", { name: "Edit set 2 of Squat" }));
+    expect(screen.getByRole("button", { name: "Delete set" })).toBeEnabled();
+    await act(async () => finish({ ok: true, fileId: "f-new" }));
+  });
+});
+
+describe("switching sets with unsaved changes asks first (E1)", () => {
+  const scrollIntoView = vi.fn();
+  beforeEach(() => {
+    scrollIntoView.mockClear();
+    Element.prototype.scrollIntoView = scrollIntoView;
+  });
+  afterEach(() => {
+    // @ts-expect-error jsdom has no scrollIntoView; put the gap back.
+    delete Element.prototype.scrollIntoView;
+  });
+  const typeOver = async (user: ReturnType<typeof userEvent.setup>, keys: string[]) => {
+    for (const key of keys) await user.click(screen.getByRole("button", { name: key }));
+  };
+
+  it("keeps set 1 open with its typed number and says why, instead of dropping the change", async () => {
+    const { user } = setup();
+    await user.click(await screen.findByRole("button", { name: "Edit set 1 of Squat" }));
+    await typeOver(user, ["1", "4", "5"]);
+
+    await user.click(screen.getByRole("button", { name: "Edit set 2 of Squat" }));
+
+    const hint = screen.getByText("You changed set 1. Save or Cancel first.");
+    expect(hint.closest('[role="status"]')).not.toBeNull();
+    // Still on set 1, with the draft intact: the active row is the one with the Log button.
+    expect(screen.getByRole("button", { name: /^Log Set 1$/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Log Set 2$/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Set 1" })).toHaveTextContent("145");
+    // Nothing was saved for the athlete.
+    expect(editSet).not.toHaveBeenCalled();
+    // The tap must not look dead when the open card is off screen.
+    expect(scrollIntoView).toHaveBeenCalled();
+  });
+
+  it("lets Cancel put the set back, after which the switch works", async () => {
+    const { user } = setup();
+    await user.click(await screen.findByRole("button", { name: "Edit set 1 of Squat" }));
+    await typeOver(user, ["1", "4", "5"]);
+    await user.click(screen.getByRole("button", { name: "Edit set 2 of Squat" }));
+
+    await user.click(screen.getByRole("button", { name: "Cancel changes to set 1" }));
+    expect(screen.queryByText(/Save or Cancel first/)).not.toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Set 1" })).toHaveTextContent("140");
+
+    await user.click(screen.getByRole("button", { name: "Edit set 2 of Squat" }));
+    expect(screen.getByRole("button", { name: /^Log Set 2$/ })).toBeInTheDocument();
+  });
+
+  it("switches freely when nothing was changed", async () => {
+    const { user } = setup();
+    await user.click(await screen.findByRole("button", { name: "Edit set 1 of Squat" }));
+    await user.click(screen.getByRole("button", { name: "Edit set 2 of Squat" }));
+
+    expect(screen.queryByText(/Save or Cancel first/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Log Set 2$/ })).toBeInTheDocument();
+  });
+
+  it("treats typing the original number back as no change", async () => {
+    const { user } = setup();
+    await user.click(await screen.findByRole("button", { name: "Edit set 1 of Squat" }));
+    await typeOver(user, ["1", "4", "5"]);
+    await typeOver(user, ["Backspace", "Backspace", "Backspace", "1", "4", "0"]);
+
+    await user.click(screen.getByRole("button", { name: "Edit set 2 of Squat" }));
+    expect(screen.getByRole("button", { name: /^Log Set 2$/ })).toBeInTheDocument();
+  });
+
+  describe("every field of the draft counts as a change", () => {
+    const changes: Array<[string, (user: ReturnType<typeof userEvent.setup>) => Promise<void>]> = [
+      [
+        "a typed note",
+        async (user) => {
+          await user.click(screen.getByRole("button", { name: "Add a note to set 1" }));
+          await user.type(screen.getByRole("textbox"), "felt heavy");
+        },
+      ],
+      ["the Warm-up switch", async (user) => user.click(screen.getByRole("switch", { name: /warm-up/i }))],
+      ["the Failed switch", async (user) => user.click(screen.getByRole("switch", { name: /failed/i }))],
+      [
+        "a different RPE",
+        async (user) => {
+          await user.click(screen.getByRole("button", { name: /RPE/ }));
+          await user.click(screen.getByRole("button", { name: "9" }));
+        },
+      ],
+    ];
+    it.each(changes)("%s", async (_name, change) => {
+      const { user } = setup();
+      await user.click(await screen.findByRole("button", { name: "Edit set 1 of Squat" }));
+      await change(user);
+      await user.click(screen.getByRole("button", { name: "Edit set 2 of Squat" }));
+      expect(screen.getByText(/Save or Cancel first/)).toBeInTheDocument();
+      expect(editSet).not.toHaveBeenCalled();
+    });
+  });
+
+  it("drops the notice once Save writes the change, and the next switch is free", async () => {
+    const { user } = setup();
+    await user.click(await screen.findByRole("button", { name: "Edit set 1 of Squat" }));
+    await typeOver(user, ["1", "4", "5"]);
+    await user.click(screen.getByRole("button", { name: "Edit set 2 of Squat" }));
+    await user.click(screen.getByRole("button", { name: /^Log Set 1$/ }));
+
+    await waitFor(() => expect(editSet).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText(/Save or Cancel first/)).not.toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "Edit set 2 of Squat" }));
+    expect(screen.getByRole("button", { name: /^Log Set 2$/ })).toBeInTheDocument();
+  });
+
+  // Not a regression test for this slice: 130 to 135 already worked through
+  // the pad on dev. It guards the path Joey reported, idle and mid-upload.
+  describe("130 to 135 saves through editSet (guard)", () => {
+    beforeEach(() => {
+      loaded.sets = [set({ clientSetId: "st-1", loadKg: 130, reps: 3, rpe: 6 })];
+    });
+
+    it("when idle", async () => {
+      const { user } = setup();
+      await user.click(await screen.findByRole("button", { name: "Edit set 1 of Squat" }));
+      await typeOver(user, ["1", "3", "5"]);
+      await user.click(screen.getByRole("button", { name: /^Log Set 1$/ }));
+
+      await waitFor(() => expect(editSet).toHaveBeenCalledTimes(1));
+      expect(editSet.mock.calls[0][0]).toBe("st-1");
+      expect(editSet.mock.calls[0][1]).toMatchObject({ loadKg: 135, reps: 3, rpe: 6 });
+    });
+
+    it("while a clip is sending", async () => {
+      let finish: (result: import("@/lib/video/upload").UploadResult) => void = () => {};
+      upload.attachClipToSet.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+      const { user } = setup();
+      await user.click(await screen.findByRole("button", { name: "Edit set 1 of Squat" }));
+      await user.upload(
+        document.querySelector<HTMLInputElement>('[aria-label="Video"] input[type=file]')!,
+        new File(["x"], "squat.mov", { type: "video/quicktime" }),
+      );
+      await typeOver(user, ["1", "3", "5"]);
+      await user.click(screen.getByRole("button", { name: /^Log Set 1$/ }));
+
+      await waitFor(() => expect(editSet).toHaveBeenCalledTimes(1));
+      expect(editSet.mock.calls[0][1]).toMatchObject({ loadKg: 135 });
+      await act(async () => finish({ ok: true, fileId: "f-new" }));
+    });
   });
 });

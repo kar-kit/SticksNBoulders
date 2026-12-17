@@ -220,22 +220,36 @@ athlete's thumb:
   not the repriced one, and it shows on a logged row too. Backoff rows and
   rows whose load is not a percentage carry none.
 
-Under the exercise name there is one thing and one thing only: the coach's own
-note for the line (`plannedNotes`, from `line.notes`). Nothing is derived. A
-line with no note, or one that is only whitespace, renders no element at all,
-so no list, no gap and no reserved height. The note is trimmed and shown as
-typed. When the exercise has more than one line, each note carries the
-existing set prefix, "Set 2: ..." or "Sets 1 to 3: ...", so it says which sets
-it is about; a line without a note is left out. The text wraps, so it reads at
-360px. The accessible name of the list is "<Exercise> coach notes".
+Under the exercise name there are two things, both typed by the coach and
+shown as typed (`plannedNotes`). Nothing else is derived.
 
-This drops five things the Log row used to say (13 Dec 2026): the capped
+- **A freeform load** (`70 kg (85%)`, `heavy single, belt on`): a load cell the
+  app cannot turn into kilos, a percentage or an RPE, so no row can show it.
+  It reads "Coach says: <text>" (17 Dec 2026, Joey's call: it had been dropped
+  on 13 Dec, and Home showed it while Log showed nothing). It is decided per
+  set from the set's own target kind, not from the line, so a per-set list
+  ("67.5% 72.5% 75%", "@7/8/9", below) adds nothing here: each of its sets has
+  a real target on its row. A list whose entries do not match the set count is
+  still freeform and shows as text. It appears once per line, not once per set,
+  and it is the coach's words in the coach's unit: a pound-reading athlete sees
+  "70 kg" unchanged, as on Home.
+- **The coach's note** for the line (`line.notes`), trimmed and shown as typed,
+  after the load text.
+
+A line with neither renders no element at all, so no list, no gap and no
+reserved height. When the exercise has more than one line, each string carries
+the existing set prefix, "Set 2: ..." or "Sets 1 to 3: ...", so it says which
+sets it is about; a line with neither is left out. The text wraps, so it reads
+at 360px. The accessible name of the list is "<Exercise> coach notes".
+
+This still drops four things the Log row used to say (13 Dec 2026): the capped
 line's ceiling ("Stop at RPE 8", added after Kenny's review of #195 because
-the dashed target reads as "aim for 8"), the pause, the backoff rule, the top
-of a rep range and a freeform load. Nothing else on the row shows them. They
-are still in `lineSummaries`, which Today, My Program, the coach's Athlete View
-and the read API read unchanged, and the pause still rides in the snapshot
-stored on each set.
+the dashed target reads as "aim for 8"), the pause, the backoff rule and the
+top of a rep range. Nothing else on the row shows them. They are still in
+`lineSummaries`, which Today, My Program, the coach's Athlete View and the read
+API read unchanged, and the pause still rides in the snapshot stored on each
+set. The freeform text itself was never lost from the logged set: its snapshot
+carries it.
 
 ### One entry per set in a single load cell (16 Dec 2026)
 

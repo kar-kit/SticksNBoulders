@@ -1,4 +1,5 @@
 import type { MetadataRoute } from "next";
+import { QA_APP_NAME, QA_SHORT_NAME, qaBuildOn } from "@/lib/qa/flag";
 
 /**
  * The install manifest. Checked by `npm run e2e:pwa`, which loads every icon and
@@ -16,8 +17,9 @@ import type { MetadataRoute } from "next";
 export default function manifest(): MetadataRoute.Manifest {
   return {
     id: "/",
-    name: "Sticks N Boulders",
-    short_name: "SnB",
+    // A QA build (NEXT_PUBLIC_SNB_QA=1) installs under its own name. Off, unchanged.
+    name: qaBuildOn() ? QA_APP_NAME : "Sticks N Boulders",
+    short_name: qaBuildOn() ? QA_SHORT_NAME : "SnB",
     description: "Powerlifting coaching software. Programming, logging and video review.",
     lang: "en-GB",
     dir: "ltr",

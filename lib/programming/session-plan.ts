@@ -506,35 +506,45 @@ export function prescribedPercentOf(target: SetTarget | null): PrescribedPercent
 }
 
 /**
- * The coach's own words for the Log screen: one string per prescription line
- * that has a note, empty when none does. This is the line under the exercise
- * name, and it carries nothing but what the coach typed in `line.notes`.
+ * The coach's own words for the Log screen: the line under the exercise name.
+ * Two things go there, both typed by the coach and shown as typed.
  *
- * Nothing is derived. A capped line's ceiling, the top of a rep range, a
- * pause, a percentage's basis, a freeform load and a backoff rule are all
- * left to the rows and to `lineSummaries` (Today, My Program, the coach's
- * Athlete View and the read API); none of them is repeated here. A note that
- * is empty or only whitespace counts as no note, so a line without one adds
- * nothing and a block with none gets no element at all.
+ * 1. A freeform load (`70 kg (85%)`, `heavy single, belt on`): a cell the app
+ *    cannot turn into kilos, a percentage or an RPE. No row can show it, so it
+ *    appears here as `Coach says: <text>`. Decided per set from the target's
+ *    own kind, not the line's: a per-set list ("67.5% 72.5% 75%", "@7/8/9")
+ *    parses as freeform for the line but each of its sets has a real target, so
+ *    it adds nothing here. A list that does not fit the set count stays
+ *    freeform and shows as text.
+ * 2. The coach's note (`line.notes`), trimmed. Empty or whitespace-only counts
+ *    as no note.
  *
- * With more than one line on the exercise each says which sets it is about
- * ("Set 2: ..." or "Sets 1 to 3: ..."), since a note on set 1 is not a note
- * on set 4.
+ * Nothing else is derived. A capped line's ceiling, the top of a rep range, a
+ * pause, a percentage's basis and a backoff rule are all left to the rows and
+ * to `lineSummaries` (Today, My Program, the coach's Athlete View and the read
+ * API). A line with neither adds nothing and a block with none gets no element.
+ *
+ * With more than one line on the exercise each string says which sets it is
+ * about ("Set 2: ..." or "Sets 1 to 3: ..."), since a note on set 1 is not a
+ * note on set 4.
  */
 export function plannedNotes(exercise: PlannedExercise, targets: readonly SetTarget[]): string[] {
   const several = exercise.lines.length > 1;
   const notes: string[] = [];
   for (const line of exercise.lines) {
-    const text = line.notes?.trim();
-    if (!text) continue;
-    let which = "";
     const own = targets.filter((t) => t.prescriptionId === line.id);
+    const first = own.find((t) => !t.backoff);
+    const words = first?.kind === "freeform" ? first.display.trim() : "";
+    const note = line.notes?.trim() ?? "";
+    if (!words && !note) continue;
+    let which = "";
     if (several && own.length > 0) {
       const numbers = own.map((t) => t.setNumber);
       const [from, to] = [Math.min(...numbers), Math.max(...numbers)];
       which = from === to ? `Set ${from}: ` : `Sets ${from} to ${to}: `;
     }
-    notes.push(`${which}${text}`);
+    if (words) notes.push(`${which}Coach says: ${words}`);
+    if (note) notes.push(`${which}${note}`);
   }
   return notes;
 }

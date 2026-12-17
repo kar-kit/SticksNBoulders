@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
@@ -43,6 +43,7 @@ import type { QueuedOp } from "@/lib/offline/queue";
 import { useUnits } from "@/lib/profile/units-context";
 import { loadFromInput, loadIn } from "@/lib/units";
 import { retireReplacedClip } from "@/lib/video/my-clips-store";
+import { useLiveUploads } from "@/lib/video/use-clip-status";
 import type { UploadResult } from "@/lib/video/upload";
 import { DeleteSessionConfirm, SessionFieldsForm } from "./session-fields";
 
@@ -106,6 +107,33 @@ interface Draft {
   level?: number | null;
 }
 
+/** What a set looks like as a draft, so opening a set and checking for changes agree. */
+function draftOf(set: HistorySet): Draft {
+  return {
+    loadKg: set.loadKg,
+    reps: set.reps,
+    rpe: (set.rpe as RpeValue | null) ?? null,
+    isWarmup: set.isWarmup,
+    failed: set.failed === true,
+    notes: set.notes ?? "",
+    ...(isCardioSet(set) ? { cardio: true, durationSeconds: set.durationSeconds ?? null, level: set.level ?? null } : {}),
+  };
+}
+
+/** Whether two drafts would save the same set. A blank note and no note are the same. */
+function sameDraft(a: Draft, b: Draft): boolean {
+  return (
+    a.loadKg === b.loadKg &&
+    a.reps === b.reps &&
+    a.rpe === b.rpe &&
+    a.isWarmup === b.isWarmup &&
+    a.failed === b.failed &&
+    noteOf(a.notes) === noteOf(b.notes) &&
+    (a.durationSeconds ?? null) === (b.durationSeconds ?? null) &&
+    (a.level ?? null) === (b.level ?? null)
+  );
+}
+
 export function SessionDetail({ sessionId }: { sessionId: string }) {
   const router = useRouter();
   const { state: sessionState } = useSession();
@@ -117,6 +145,13 @@ export function SessionDetail({ sessionId }: { sessionId: string }) {
   const [sets, setSets] = useState<HistorySet[] | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
+  /** The open set as it was when it opened: what "changed" is measured against. */
+  const [original, setOriginal] = useState<Draft | null>(null);
+  /**
+   * Taps on another set while the open one has unsaved changes (E1). Counts up
+   * so each blocked tap scrolls the notice into view again; zero is none.
+   */
+  const [blockedTaps, setBlockedTaps] = useState(0);
   const [pad, setPad] = useState<PadState | null>(null);
   const [rpeOpen, setRpeOpen] = useState(false);
   /**
@@ -131,12 +166,13 @@ export function SessionDetail({ sessionId }: { sessionId: string }) {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   /**
-   * The set whose clip is uploading from this screen. Delete set waits for
-   * it, as on the Log and the Clips screen: a finished upload would otherwise
-   * re-attach a clip to the set just deleted. Kept here, not in the camera,
-   * because Save and Cancel close the row mid-upload and the upload carries on.
+   * Clips sending right now, from the global store, not from this screen's
+   * state. Delete set waits for its own set's clip, as on the Log and the Clips
+   * screen: a finished upload would otherwise re-attach a clip to the set just
+   * deleted. The screen can be left and opened again while the upload carries
+   * on, and the store is what still knows.
    */
-  const [uploadingFor, setUploadingFor] = useState<string | null>(null);
+  const liveUploads = useLiveUploads();
   /** The set read failed, so the screen cannot know what a delete would leave behind. */
   const [loadFailed, setLoadFailed] = useState(false);
 
@@ -205,6 +241,32 @@ export function SessionDetail({ sessionId }: { sessionId: string }) {
   }, [ordered, nameOf]);
 
   const editingSet = ordered.find((set) => set.clientSetId === editingId) ?? null;
+
+  /**
+   * The open set's Cancel/Delete and its pad or RPE chips. They render under
+   * the row, so on a long session they can still start below the fold: bring
+   * them up when the pad or sheet opens or the field changes. `nearest` moves
+   * nothing when they are already wholly in view. Optional-called because
+   * jsdom has no scrollIntoView.
+   */
+  const controlsRef = useRef<HTMLDivElement>(null);
+  const padField = pad?.field ?? null;
+  useEffect(() => {
+    if (padField === null && !rpeOpen) return;
+    const reduce =
+      typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    controlsRef.current?.scrollIntoView?.({ block: "nearest", behavior: reduce ? "auto" : "smooth" });
+  }, [editingId, padField, rpeOpen]);
+
+  /** The open set has typed changes that no Save has written. */
+  const dirty = draft !== null && original !== null && !sameDraft(draft, original);
+  const switchHintRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (blockedTaps === 0) return;
+    // The open card may be off screen: a tap that only changed something up
+    // there would look dead.
+    switchHintRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [blockedTaps]);
 
   /**
    * Sets of this session still on the phone. Not drawn -- History shows what
@@ -293,15 +355,10 @@ export function SessionDetail({ sessionId }: { sessionId: string }) {
   const startEditing = (set: HistorySet) => {
     setEditingId(set.clientSetId);
     const cardio = isCardioSet(set);
-    setDraft({
-      loadKg: set.loadKg,
-      reps: set.reps,
-      rpe: (set.rpe as RpeValue | null) ?? null,
-      isWarmup: set.isWarmup,
-      failed: set.failed === true,
-      notes: set.notes ?? "",
-      ...(cardio ? { cardio, durationSeconds: set.durationSeconds ?? null, level: set.level ?? null } : {}),
-    });
+    const opened = draftOf(set);
+    setDraft(opened);
+    setOriginal(opened);
+    setBlockedTaps(0);
     // A cardio set opens on its time (F23), a lift on its weight.
     setPad(cardio ? beginEdit("duration", set.durationSeconds ?? null) : beginEdit("load", loadIn(set.loadKg, unit), unit));
     setRpeOpen(false);
@@ -311,6 +368,8 @@ export function SessionDetail({ sessionId }: { sessionId: string }) {
   const stopEditing = () => {
     setEditingId(null);
     setDraft(null);
+    setOriginal(null);
+    setBlockedTaps(0);
     setPad(null);
     setRpeOpen(false);
     setNoteOpen(false);
@@ -547,6 +606,27 @@ export function SessionDetail({ sessionId }: { sessionId: string }) {
                           onConfirm={save}
                           unit={unit}
                         />
+                        {blockedTaps > 0 && dirty ? (
+                          <div
+                            ref={switchHintRef}
+                            role="status"
+                            className="flex items-center justify-between gap-3 rounded-card border border-accent-line bg-surface py-1 pr-1 pl-3"
+                          >
+                            <p className="m-0 text-caption text-foreground">
+                              {`You changed ${draft.isWarmup || index === "W" ? "the warm-up set" : `set ${index}`}. Save or Cancel first.`}
+                            </p>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="min-h-11"
+                              onClick={stopEditing}
+                              disabled={busy}
+                              aria-label={`Cancel changes to ${draft.isWarmup || index === "W" ? "the warm-up set" : `set ${index}`}`}
+                            >
+                              Cancel
+                            </Button>
+                          </div>
+                        ) : null}
                         {/* Typing a note puts the keyboard up, so the pad and the
                             chips step aside rather than stacking under it. */}
                         {noteOpen ? (
@@ -588,19 +668,81 @@ export function SessionDetail({ sessionId }: { sessionId: string }) {
                               athleteId={athleteId}
                               hasVideo={Boolean(set.videoFileId)}
                               onAttached={clipAttached(set.clientSetId, set.videoFileId ?? null)}
-                              onUploadingChange={(uploading) => {
-                                const id = set.clientSetId;
-                                setUploadingFor((was) => (uploading ? id : was === id ? null : was));
-                              }}
                             />
                           </div>
                         ) : null}
+                        {/* Under the open set, not after the last exercise: on a long
+                            session the pad used to open far below the row it types
+                            into. Scrolled into view when it opens (see controlsRef). */}
+                        <div ref={controlsRef} className="flex flex-col gap-3">
+                          <div className="flex gap-3">
+                            <Button block variant="secondary" onClick={stopEditing} disabled={busy}>
+                              Cancel
+                            </Button>
+                            {/* Deleting is deliberately one tap with no confirmation dialog: it
+                                is the fix for a set that should not be there, and the queue can
+                                be watched to see it go. */}
+                            <Button block variant="danger" onClick={remove} disabled={busy || liveUploads.has(set.clientSetId)}>
+                              Delete set
+                            </Button>
+                          </div>
+
+                          {pad !== null && draft.cardio ? (
+                            // A cardio correction's pad (F23): time, then level, then done.
+                            <NumberPad
+                              state={pad}
+                              onChange={applyPad}
+                              onNext={() => (pad.field === "duration" ? focusField("level") : setPad(null))}
+                              nextLabel={pad.field === "duration" ? "Level" : "Done"}
+                              onDismiss={pad.field === "duration" ? () => setPad(null) : undefined}
+                            />
+                          ) : pad !== null ? (
+                            <NumberPad
+                              state={pad}
+                              onChange={applyPad}
+                              onNext={() => (pad.field === "load" ? focusField("reps") : focusField("rpe"))}
+                              nextLabel={pad.field === "load" ? "Reps" : draft.isWarmup ? "Done" : "RPE"}
+                              isWarmup={draft.isWarmup}
+                              onToggleWarmup={(isWarmup) =>
+                                setDraft((prev) =>
+                                  prev ? { ...prev, isWarmup, rpe: rpeAfterWarmupChange(isWarmup, prev.rpe) } : prev,
+                                )
+                              }
+                              failed={draft.failed}
+                              onToggleFailed={(failed) => setDraft((prev) => (prev ? { ...prev, failed } : prev))}
+                              onDismiss={() => setPad(null)}
+                            />
+                          ) : null}
+
+                          {rpeOpen ? (
+                            <RpeSheet
+                              // The number the athlete calls this set: working sets
+                              // before it, plus one. Not `index`, which reads "W" on a
+                              // logged warm-up the athlete has just switched to working.
+                              setIndex={block.sets.slice(0, at).filter((s) => !s.isWarmup).length + 1}
+                              value={draft.rpe}
+                              onSelect={(value) => {
+                                setDraft((prev) => (prev ? { ...prev, rpe: value } : prev));
+                                setRpeOpen(false);
+                              }}
+                              failed={draft.failed}
+                              onToggleFailed={(failed) => setDraft((prev) => (prev ? { ...prev, failed } : prev))}
+                            />
+                          ) : null}
+                        </div>
                       </div>
                     ) : (
                       <button
                         key={set.clientSetId}
                         type="button"
                         onClick={() => {
+                          // E1: another set is open with changes. Switching would drop
+                          // them without a word, and saving for the athlete would
+                          // rewrite logged numbers silently, so say so and stay.
+                          if (editingId !== null && dirty) {
+                            setBlockedTaps((taps) => taps + 1);
+                            return;
+                          }
                           setConfirmingDelete(false);
                           setEditingFields(false);
                           startEditing(set);
@@ -651,60 +793,6 @@ export function SessionDetail({ sessionId }: { sessionId: string }) {
               Delete session
             </Button>
           )
-        ) : null}
-
-        {editingSet && draft ? (
-          <div className="flex gap-3">
-            <Button block variant="secondary" onClick={stopEditing} disabled={busy}>
-              Cancel
-            </Button>
-            {/* Deleting is deliberately one tap with no confirmation dialog: it
-                is the fix for a set that should not be there, and the queue can
-                be watched to see it go. */}
-            <Button block variant="danger" onClick={remove} disabled={busy || uploadingFor === editingSet.clientSetId}>
-              Delete set
-            </Button>
-          </div>
-        ) : null}
-
-        {pad !== null && draft?.cardio ? (
-          // A cardio correction's pad (F23): time, then level, then done.
-          <NumberPad
-            state={pad}
-            onChange={applyPad}
-            onNext={() => (pad.field === "duration" ? focusField("level") : setPad(null))}
-            nextLabel={pad.field === "duration" ? "Level" : "Done"}
-            onDismiss={pad.field === "duration" ? () => setPad(null) : undefined}
-          />
-        ) : pad !== null && draft ? (
-          <NumberPad
-            state={pad}
-            onChange={applyPad}
-            onNext={() => (pad.field === "load" ? focusField("reps") : focusField("rpe"))}
-            nextLabel={pad.field === "load" ? "Reps" : draft.isWarmup ? "Done" : "RPE"}
-            isWarmup={draft.isWarmup}
-            onToggleWarmup={(isWarmup) =>
-              setDraft((prev) =>
-                prev ? { ...prev, isWarmup, rpe: rpeAfterWarmupChange(isWarmup, prev.rpe) } : prev,
-              )
-            }
-            failed={draft.failed}
-            onToggleFailed={(failed) => setDraft((prev) => (prev ? { ...prev, failed } : prev))}
-            onDismiss={() => setPad(null)}
-          />
-        ) : null}
-
-        {rpeOpen && draft ? (
-          <RpeSheet
-            setIndex={1}
-            value={draft.rpe}
-            onSelect={(value) => {
-              setDraft((prev) => (prev ? { ...prev, rpe: value } : prev));
-              setRpeOpen(false);
-            }}
-            failed={draft.failed}
-            onToggleFailed={(failed) => setDraft((prev) => (prev ? { ...prev, failed } : prev))}
-          />
         ) : null}
       </div>
     </div>
