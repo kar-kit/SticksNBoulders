@@ -107,6 +107,33 @@ interface Draft {
   level?: number | null;
 }
 
+/** What a set looks like as a draft, so opening a set and checking for changes agree. */
+function draftOf(set: HistorySet): Draft {
+  return {
+    loadKg: set.loadKg,
+    reps: set.reps,
+    rpe: (set.rpe as RpeValue | null) ?? null,
+    isWarmup: set.isWarmup,
+    failed: set.failed === true,
+    notes: set.notes ?? "",
+    ...(isCardioSet(set) ? { cardio: true, durationSeconds: set.durationSeconds ?? null, level: set.level ?? null } : {}),
+  };
+}
+
+/** Whether two drafts would save the same set. A blank note and no note are the same. */
+function sameDraft(a: Draft, b: Draft): boolean {
+  return (
+    a.loadKg === b.loadKg &&
+    a.reps === b.reps &&
+    a.rpe === b.rpe &&
+    a.isWarmup === b.isWarmup &&
+    a.failed === b.failed &&
+    noteOf(a.notes) === noteOf(b.notes) &&
+    (a.durationSeconds ?? null) === (b.durationSeconds ?? null) &&
+    (a.level ?? null) === (b.level ?? null)
+  );
+}
+
 export function SessionDetail({ sessionId }: { sessionId: string }) {
   const router = useRouter();
   const { state: sessionState } = useSession();
@@ -118,6 +145,13 @@ export function SessionDetail({ sessionId }: { sessionId: string }) {
   const [sets, setSets] = useState<HistorySet[] | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
+  /** The open set as it was when it opened: what "changed" is measured against. */
+  const [original, setOriginal] = useState<Draft | null>(null);
+  /**
+   * Taps on another set while the open one has unsaved changes (E1). Counts up
+   * so each blocked tap scrolls the notice into view again; zero is none.
+   */
+  const [blockedTaps, setBlockedTaps] = useState(0);
   const [pad, setPad] = useState<PadState | null>(null);
   const [rpeOpen, setRpeOpen] = useState(false);
   /**
@@ -224,6 +258,16 @@ export function SessionDetail({ sessionId }: { sessionId: string }) {
     controlsRef.current?.scrollIntoView?.({ block: "nearest", behavior: reduce ? "auto" : "smooth" });
   }, [editingId, padField, rpeOpen]);
 
+  /** The open set has typed changes that no Save has written. */
+  const dirty = draft !== null && original !== null && !sameDraft(draft, original);
+  const switchHintRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (blockedTaps === 0) return;
+    // The open card may be off screen: a tap that only changed something up
+    // there would look dead.
+    switchHintRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [blockedTaps]);
+
   /**
    * Sets of this session still on the phone. Not drawn -- History shows what
    * Appwrite has -- but counted, so restating the totals from the server's
@@ -311,15 +355,10 @@ export function SessionDetail({ sessionId }: { sessionId: string }) {
   const startEditing = (set: HistorySet) => {
     setEditingId(set.clientSetId);
     const cardio = isCardioSet(set);
-    setDraft({
-      loadKg: set.loadKg,
-      reps: set.reps,
-      rpe: (set.rpe as RpeValue | null) ?? null,
-      isWarmup: set.isWarmup,
-      failed: set.failed === true,
-      notes: set.notes ?? "",
-      ...(cardio ? { cardio, durationSeconds: set.durationSeconds ?? null, level: set.level ?? null } : {}),
-    });
+    const opened = draftOf(set);
+    setDraft(opened);
+    setOriginal(opened);
+    setBlockedTaps(0);
     // A cardio set opens on its time (F23), a lift on its weight.
     setPad(cardio ? beginEdit("duration", set.durationSeconds ?? null) : beginEdit("load", loadIn(set.loadKg, unit), unit));
     setRpeOpen(false);
@@ -329,6 +368,8 @@ export function SessionDetail({ sessionId }: { sessionId: string }) {
   const stopEditing = () => {
     setEditingId(null);
     setDraft(null);
+    setOriginal(null);
+    setBlockedTaps(0);
     setPad(null);
     setRpeOpen(false);
     setNoteOpen(false);
@@ -565,6 +606,27 @@ export function SessionDetail({ sessionId }: { sessionId: string }) {
                           onConfirm={save}
                           unit={unit}
                         />
+                        {blockedTaps > 0 && dirty ? (
+                          <div
+                            ref={switchHintRef}
+                            role="status"
+                            className="flex items-center justify-between gap-3 rounded-card border border-accent-line bg-surface py-1 pr-1 pl-3"
+                          >
+                            <p className="m-0 text-caption text-foreground">
+                              {`You changed ${draft.isWarmup || index === "W" ? "the warm-up set" : `set ${index}`}. Save or Cancel first.`}
+                            </p>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="min-h-11"
+                              onClick={stopEditing}
+                              disabled={busy}
+                              aria-label={`Cancel changes to ${draft.isWarmup || index === "W" ? "the warm-up set" : `set ${index}`}`}
+                            >
+                              Cancel
+                            </Button>
+                          </div>
+                        ) : null}
                         {/* Typing a note puts the keyboard up, so the pad and the
                             chips step aside rather than stacking under it. */}
                         {noteOpen ? (
@@ -674,6 +736,13 @@ export function SessionDetail({ sessionId }: { sessionId: string }) {
                         key={set.clientSetId}
                         type="button"
                         onClick={() => {
+                          // E1: another set is open with changes. Switching would drop
+                          // them without a word, and saving for the athlete would
+                          // rewrite logged numbers silently, so say so and stay.
+                          if (editingId !== null && dirty) {
+                            setBlockedTaps((taps) => taps + 1);
+                            return;
+                          }
                           setConfirmingDelete(false);
                           setEditingFields(false);
                           startEditing(set);
