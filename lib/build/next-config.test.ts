@@ -54,4 +54,26 @@ describe("next.config", () => {
     const config = await load({ SNB_BUILD_ID: "mine", NEXT_DEPLOYMENT_ID: "", VERCEL_GIT_COMMIT_SHA: "0123456789abcdef0123" });
     expect(config.deploymentId).toBe("mine");
   });
+
+  describe("QA build flag", () => {
+    it("is defined as an empty string when off, so the bundler can fold it", async () => {
+      const config = await load({ NEXT_PUBLIC_SNB_QA: undefined, SNB_BUILD_ID: "abc123", NEXT_DEPLOYMENT_ID: "" });
+      expect(config.env?.NEXT_PUBLIC_SNB_QA).toBe("");
+    });
+
+    it("is 1 only for the exact string 1", async () => {
+      const on = await load({ NEXT_PUBLIC_SNB_QA: "1", NEXT_PUBLIC_APPWRITE_PROJECT_ID: "some-qa-project", NEXT_DEPLOYMENT_ID: "" });
+      expect(on.env?.NEXT_PUBLIC_SNB_QA).toBe("1");
+      const off = await load({ NEXT_PUBLIC_SNB_QA: "true", NEXT_DEPLOYMENT_ID: "" });
+      expect(off.env?.NEXT_PUBLIC_SNB_QA).toBe("");
+    });
+
+    it("fails the build when a QA build has no Appwrite project id", async () => {
+      await expect(load({ NEXT_PUBLIC_SNB_QA: "1", NEXT_PUBLIC_APPWRITE_PROJECT_ID: undefined, NEXT_DEPLOYMENT_ID: "" })).rejects.toThrow(/QA build refused/);
+    });
+
+    it("does not look at the project id when the flag is off", async () => {
+      await expect(load({ NEXT_PUBLIC_SNB_QA: undefined, NEXT_PUBLIC_APPWRITE_PROJECT_ID: undefined, NEXT_DEPLOYMENT_ID: "" })).resolves.toBeDefined();
+    });
+  });
 });
