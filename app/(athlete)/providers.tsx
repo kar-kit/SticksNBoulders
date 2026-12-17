@@ -2,6 +2,7 @@
 
 import { lazy, Suspense } from "react";
 import { useRecordMode, useSession } from "@/lib/auth/session-context";
+import { ClipPrompts } from "@/components/video/clip-prompts";
 import { ExerciseLibraryProvider } from "@/lib/exercises/library-context";
 import { TrainingSessionProvider } from "@/lib/logging/session-context";
 import { UnitsProvider } from "@/lib/profile/units-context";
@@ -43,6 +44,9 @@ export function AthleteProviders({ children }: { children: React.ReactNode }) {
               <ConsentGate userId={athleteId} />
             </Suspense>
           ) : null}
+          {/* The waiting popup (and, with it, the removal notice): inside the training
+              provider, which tells it whether a session is in progress. */}
+          {athleteId ? <ClipPrompts athleteId={athleteId} /> : null}
         </TrainingSessionProvider>
       </ExerciseLibraryProvider>
     </UnitsProvider>
