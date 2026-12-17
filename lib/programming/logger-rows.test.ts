@@ -260,7 +260,7 @@ describe("the coach's note under the exercise name", () => {
     expect(notes(day(line({ load: null })))).toEqual([]);
   });
 
-  it("derives nothing: a pause, a backoff, a rep range, a basis and a freeform load add no text", () => {
+  it("derives nothing: a pause, a backoff, a rep range and a basis add no text", () => {
     expect(notes(day(line({ setCount: 3, reps: 5, load: "75%", pauseSeconds: 2, videoRequired: true })))).toEqual([]);
     expect(notes(day(line({ reps: 3, load: "@8", backoff: "3 x 90%" })))).toEqual([]);
     expect(
@@ -270,13 +270,50 @@ describe("the coach's note under the exercise name", () => {
     ).toEqual([]);
     expect(notes(day(line({ setCount: 3, reps: 8, repMax: 10, load: "70%" })))).toEqual([]);
     expect(notes(day(line({ load: "90% of tested" })))).toEqual([]);
-    expect(notes(day(line({ load: "heavy single, belt on" })))).toEqual([]);
+  });
+
+  // Joey, 17 Dec 2026: free text SHOULD show on Log again (it was dropped on 13 Dec with the derived text).
+  it("shows a freeform load exactly as the coach typed it, and nothing for a load the rows can show", () => {
+    expect(notes(day(line({ setCount: 1, reps: 2, load: "70 kg (85%)" })))).toEqual(["Coach says: 70 kg (85%)"]);
+    expect(notes(day(line({ load: "heavy single, belt on" })))).toEqual(["Coach says: heavy single, belt on"]);
+    expect(notes(day(line({ load: "  heavy  " })))).toEqual(["Coach says: heavy"]);
+    for (const load of ["142.5", "75%", "@8", "75% @8", "90% of tested", null]) {
+      expect(notes(day(line({ load })))).toEqual([]);
+    }
+  });
+
+  it("shows a freeform load once, not once per set", () => {
+    expect(notes(day(line({ setCount: 4, reps: 3, load: "70 kg (85%)" })))).toEqual(["Coach says: 70 kg (85%)"]);
+  });
+
+  it("adds nothing for a per-set list, which prices each set, and shows a list that does not fit the sets", () => {
+    expect(notes(day(line({ setCount: 3, reps: 3, load: "67.5% 72.5% 75%" })))).toEqual([]);
+    expect(notes(day(line({ setCount: 3, reps: 8, load: "@7/8/9" })))).toEqual([]);
+    expect(notes(day(line({ setCount: 3, reps: 3, load: "70% @7, 75% @8, 80% @9" })))).toEqual([]);
+    expect(notes(day(line({ setCount: 3, reps: 3, load: "67.5% 72.5%" })))).toEqual(["Coach says: 67.5% 72.5%"]);
+  });
+
+  it("keeps a backoff's rule out even when the working load is freeform", () => {
+    expect(notes(day(line({ setCount: 2, reps: 3, load: "heavy", backoff: "3 x 90%" })))).toEqual(["Coach says: heavy"]);
+  });
+
+  it("gives a freeform load first and the coach's note after it, both as typed", () => {
+    expect(notes(day(line({ load: "heavy single, belt on", notes: "film from the side" })))).toEqual([
+      "Coach says: heavy single, belt on",
+      "film from the side",
+    ]);
+  });
+
+  it("says which sets a freeform load is about once an exercise has more than one line", () => {
+    const plan = day(
+      line({ setCount: 2, reps: 5, load: "70 kg (85%)" }),
+      line({ setCount: 3, reps: 5, load: "75%" }),
+      line({ setCount: 1, reps: 1, load: "top single", notes: "belt" }),
+    );
+    expect(notes(plan)).toEqual(["Sets 1 to 2: Coach says: 70 kg (85%)", "Set 6: Coach says: top single", "Set 6: belt"]);
   });
 
   it("gives the coach's note exactly as typed, and only the note, when the line has other prescription", () => {
-    expect(notes(day(line({ load: "heavy single, belt on", notes: "film from the side" })))).toEqual([
-      "film from the side",
-    ]);
     expect(
       notes(day(line({ setCount: 2, reps: 5, load: "75% @8", pauseSeconds: 3, backoff: "2 x 90%", notes: "belt", videoRequired: true }))),
     ).toEqual(["belt"]);
