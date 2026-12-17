@@ -13,6 +13,7 @@ import {
 import { headerOf, planGroup, runPlan } from "../lib/programming/set-rows";
 import {
   classifyLine,
+  type ClassifyOptions,
   fieldOf,
   hash8,
   LINE_FIELDS,
@@ -243,6 +244,7 @@ export async function applyPlan(
   deps: CliDeps,
   backupDir: string,
   athleteId: string,
+  classify: ClassifyOptions = {},
 ): Promise<{ result: ApplyResult; ok: boolean }> {
   const { tables, files, log } = { tables: deps.makeTables(config), files: deps.files, log: deps.log };
   const databaseId = config.databaseId;
@@ -276,7 +278,7 @@ export async function applyPlan(
         // Re-read just before writing: a line someone edited since the plan is left alone.
         const current = await dayLines(tables, databaseId, dayId);
         const fresh = current.find((l) => l.id === c.lineId);
-        const verdict = fresh ? classifyLine(fresh) : null;
+        const verdict = fresh ? classifyLine(fresh, classify) : null;
         if (!fresh || lineSignature(fresh) !== c.signature || verdict?.kind !== "convert") {
           result.changedMeanwhile++;
           log(`  skipped, changed meanwhile: ${c.label.program} W${c.label.week} D${c.label.day} line ${c.label.line}`);
@@ -511,6 +513,7 @@ export async function runCli(argv: readonly string[], env: Record<string, string
     lines: data.lines,
     exerciseNames: data.exerciseNames,
     coachFilter: flags.coach,
+    classify: { bareRpe: flags.bareRpe },
   });
   const coaches = new Set(data.programs.filter((p) => !flags.coach || p.coachId === flags.coach).map((p) => p.coachId));
   deps.log(renderPlan(plan, flags.apply ? "apply" : "dry run"));
@@ -526,7 +529,7 @@ export async function runCli(argv: readonly string[], env: Record<string, string
   }
   const dir = flags.backupDir ?? ".migrate-per-set-backups";
   deps.log("");
-  const { result, ok } = await applyPlan(plan, data, config, guard.label, deps, dir, athleteId);
+  const { result, ok } = await applyPlan(plan, data, config, guard.label, deps, dir, athleteId, { bareRpe: flags.bareRpe });
   deps.log(
     `\n${result.converted} line(s) converted, ${result.rowsCreated} row(s) created, ${result.changedMeanwhile} changed meanwhile (skipped), ${result.refused} refused.`,
   );

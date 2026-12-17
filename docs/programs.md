@@ -281,6 +281,13 @@ values only; ids appear as an 8-character hash.
 - **Leaves for a human**: freeform text (`70 kg (85%)`), bare numbers,
   a list whose count is not the set count, and any line with a backoff (its top
   set is read from the line's own sets) or a note (it would repeat on every row).
+- **`--bare-slash-is-rpe`** (off by default, tool only; the app's parser is not
+  changed): a bare slash list such as `8/9/10` or `7/7.5/8`, with exactly one
+  value per set and every value an RPE (6 to 10 in halves), is converted as if
+  it were `@8/9/10`. Kilos (`130/135/140`), anything outside 6 to 10, a wrong
+  count and space-separated numbers stay with a human, and so does a line with
+  a backoff or a note. Read the dry run first: a small accessory at 8, 9 and 10 kg
+  looks the same as RPE 8, 9 and 10.
 - **Leaves alone**: a single percentage, RPE or kilo load, and a line with no load.
 - **Skips any day that has a session**, finished or in progress, and says so.
   A set logged on the old line keeps pointing at its id, which after the split

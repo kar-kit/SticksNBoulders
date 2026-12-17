@@ -652,3 +652,102 @@ describe("the helper the writes go through", () => {
     expect(w.log.join("\n")).toMatch(/refused, nothing written/);
   });
 });
+
+describe("--bare-slash-is-rpe (opt in, tool only)", () => {
+  const BARE = "--bare-slash-is-rpe";
+
+  async function bareDay() {
+    const w = world();
+    const { weekId } = await w.program();
+    const dayId = await w.day(weekId, "2026-12-17");
+    const L = (exercise: string, fields: Parameters<typeof w.line>[2]) => w.line(dayId, exercise, fields);
+    await L("Lat Pulldown", { setCount: 3, reps: 10, load: "8/9/10" });
+    await L("Leg Press", { setCount: 3, reps: 8, load: "7/7.5/8" });
+    await L("Chin Up", { setCount: 3, reps: 5, load: "6/6.5/7" });
+    await L("Curl", { setCount: 3, reps: 12, load: "8/8/9" });
+    await L("Shrug", { setCount: 3, reps: 10, load: "130/135/140" });
+    await L("Dip", { setCount: 3, reps: 10, load: "5/6/7" });
+    await L("Lunge", { setCount: 3, reps: 10, load: "8/9" });
+    await L("Barbell Row", { setCount: 3, reps: 8, load: "8.25/9/10" });
+    await L("Front Squat", { setCount: 3, reps: 3, load: "8/9/10", backoff: "3 x 90%" });
+    await L("Overhead Press", { setCount: 3, reps: 5, load: "8/9/10", notes: "slow" });
+    await L("Squat", { setCount: 3, reps: 5, load: "7 8 9" });
+    return { w, dayId };
+  }
+
+  it("does nothing with it off: every bare list stays for a human", async () => {
+    const { w, dayId } = await bareDay();
+    const before = w.snapshot();
+    expect(await w.run("--athlete", ATHLETE, ...APPLY)).toBe(0);
+    expect(w.snapshot()).toBe(before);
+    expect(w.log.join("\n")).toMatch(/Nothing to convert/);
+    expect(loadsOf(w.rowsOfDay(dayId), w.ex("Lat Pulldown"))).toEqual(["3:8/9/10"]);
+  });
+
+  it("reads a bare list of RPEs, all 6 to 10 in halves, one per set", async () => {
+    const { w, dayId } = await bareDay();
+    expect(await w.run("--athlete", ATHLETE, BARE, ...APPLY)).toBe(0);
+    const rows = w.rowsOfDay(dayId);
+    expect(loadsOf(rows, w.ex("Lat Pulldown"))).toEqual(["1:@8", "1:@9", "1:@10"]);
+    expect(loadsOf(rows, w.ex("Leg Press"))).toEqual(["1:@7", "1:@7.5", "1:@8"]);
+    expect(loadsOf(rows, w.ex("Chin Up"))).toEqual(["1:@6", "1:@6.5", "1:@7"]);
+    expect(loadsOf(rows, w.ex("Curl"))).toEqual(["2:@8", "1:@9"]);
+    expect(rows.filter((l) => l.exerciseId === w.ex("Lat Pulldown")).map((l) => l.loadKind)).toEqual(["rpe", "rpe", "rpe"]);
+  });
+
+  it("leaves kilos, out-of-range values, a wrong count, a non-half value and space-separated numbers for a human, with a reason", async () => {
+    const { w, dayId } = await bareDay();
+    await w.run("--athlete", ATHLETE, BARE);
+    const out = w.log.join("\n");
+    expect(out).toMatch(/"130\/135\/140" \(bare list with a value outside RPE 6 to 10/);
+    expect(out).toMatch(/"5\/6\/7" \(bare list with a value outside RPE 6 to 10/);
+    expect(out).toMatch(/"8\/9" \(bare list of 2 values but the line has 3 set/);
+    expect(out).toMatch(/"8.25\/9\/10" \(bare list with a value outside/);
+    expect(out).toMatch(/"7 8 9"/);
+    await w.run("--athlete", ATHLETE, BARE, ...APPLY);
+    const rows = w.rowsOfDay(dayId);
+    for (const name of ["Shrug", "Dip", "Lunge", "Barbell Row", "Squat"]) expect(rows.filter((l) => l.exerciseId === w.ex(name))).toHaveLength(1);
+  });
+
+  it("still leaves a line with a backoff rule or a note for a human", async () => {
+    const { w, dayId } = await bareDay();
+    await w.run("--athlete", ATHLETE, BARE, ...APPLY);
+    const rows = w.rowsOfDay(dayId);
+    expect(loadsOf(rows, w.ex("Front Squat"))).toEqual(["3:8/9/10"]);
+    expect(loadsOf(rows, w.ex("Overhead Press"))).toEqual(["3:8/9/10"]);
+    expect(w.log.join("\n")).toMatch(/has a backoff rule/);
+    expect(w.log.join("\n")).toMatch(/has a note/);
+  });
+
+  it("reads each set exactly as the app reads '@8/9/10' on the same line", async () => {
+    const { w, dayId } = await bareDay();
+    await w.run("--athlete", ATHLETE, BARE, ...APPLY);
+    const after = w.rowsOfDay(dayId);
+    const view = (lines: readonly Prescription[], exerciseId: string) =>
+      targetsFor(planDay(lines).find((p) => p.exerciseId === exerciseId)!, {}).map((t) => [t.kind, t.rpe, t.snapshot, targetRpeOf(t)]);
+    const reference = after.filter((l) => l.exerciseId === w.ex("Lat Pulldown")).slice(0, 1).map((l) => ({ ...l, setCount: 3, load: "@8/9/10" }));
+    expect(view(after, w.ex("Lat Pulldown"))).toEqual(view(reference, w.ex("Lat Pulldown")));
+  });
+
+  it("is idempotent, and the rollback puts the bare lists back", async () => {
+    const { w, dayId } = await bareDay();
+    const original = w.rowsOfDay(dayId).map((l) => [l.id, l.exerciseId, l.setCount, l.load]);
+    await w.run("--athlete", ATHLETE, BARE, ...APPLY);
+    const state = w.snapshot();
+    w.events.length = 0;
+    expect(await w.run("--athlete", ATHLETE, BARE, ...APPLY)).toBe(0);
+    expect(w.snapshot()).toBe(state);
+    expect(w.writeEvents()).toEqual([]);
+
+    const backup = [...w.files.keys()].find((k) => k.endsWith(".json"))!;
+    expect(await w.run("--rollback", backup, ...APPLY)).toBe(0);
+    expect(w.rowsOfDay(dayId).map((l) => [l.id, l.exerciseId, l.setCount, l.load])).toEqual(original);
+  });
+
+  it("is a tool flag only: the app's own parser still calls a bare list freeform", () => {
+    const line = { id: "l", exerciseId: "x", setCount: 3, load: "8/9/10" } as Prescription;
+    expect(classifyLine(line).kind).toBe("human");
+    expect(classifyLine(line, { bareRpe: true }).kind).toBe("convert");
+    expect(parseArgs(["--athlete", "u1", BARE]).ok).toBe(true);
+  });
+});

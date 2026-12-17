@@ -7,6 +7,7 @@ import {
   parsePrescription,
   type PrescriptionSpec,
 } from "../lib/programming/prescription";
+import { isPrescribableRpe } from "../lib/logging/set";
 import { planDay, prescribedPercentOf, repsLabel, targetRpeOf, targetsFor } from "../lib/programming/session-plan";
 import { headerOf, planGroup, specOf, type GroupPlan, type SetSpec } from "../lib/programming/set-rows";
 
@@ -48,6 +49,7 @@ export interface Flags {
   production: boolean;
   backupDir: string | null;
   rollback: string | null;
+  bareRpe: boolean;
 }
 
 export function parseArgs(argv: readonly string[]): { ok: true; flags: Flags } | { ok: false; error: string } {
@@ -59,6 +61,7 @@ export function parseArgs(argv: readonly string[]): { ok: true; flags: Flags } |
     production: false,
     backupDir: null,
     rollback: null,
+    bareRpe: false,
   };
   const takesValue = new Set(["--athlete", "--coach", "--backup-dir", "--rollback"]);
   for (let i = 0; i < argv.length; i++) {
@@ -74,6 +77,7 @@ export function parseArgs(argv: readonly string[]): { ok: true; flags: Flags } |
     } else if (arg === "--apply") flags.apply = true;
     else if (arg === "--i-have-a-typed-go") flags.typedGo = true;
     else if (arg === "--production") flags.production = true;
+    else if (arg === "--bare-slash-is-rpe") flags.bareRpe = true;
     else return { ok: false, error: `unknown argument ${arg}` };
   }
   if (flags.rollback === null && !flags.athlete) return { ok: false, error: "--athlete <user id> is required" };
@@ -141,7 +145,27 @@ export const lineSignature = (line: Prescription): string => JSON.stringify(LINE
  * What to do with one stored line. Conservative: anything the app's own
  * `parsePerSetList` does not accept at exactly the set count is left alone.
  */
-export function classifyLine(line: Prescription): Verdict {
+export interface ClassifyOptions {
+  /**
+   * `--bare-slash-is-rpe` (default off, tool only, the app's own parser is not
+   * changed): a bare slash list whose every value is a coach RPE (6 to 10 in
+   * halves) is read as one RPE per set, as `@8/9/10` is.
+   */
+  bareRpe?: boolean;
+}
+
+const BARE_SLASH_LIST = /^\d+(?:\.\d+)?(?:\s*\/\s*\d+(?:\.\d+)?)+$/;
+
+/** "8/9/10" on three sets as three RPE specs, or why not. Slash separated only; every value must be 6 to 10 in halves. */
+function parseBareRpeList(load: string, setCount: number): { specs: PrescriptionSpec[]; values: number[] } | { problem: string } | null {
+  if (!BARE_SLASH_LIST.test(load)) return null;
+  const values = load.split("/").map((part) => Number(part.trim()));
+  if (values.length !== setCount) return { problem: `bare list of ${values.length} values but the line has ${setCount} set(s)` };
+  if (!values.every((value) => isPrescribableRpe(value))) return { problem: "bare list with a value outside RPE 6 to 10 (kilos or reps?), left for a person" };
+  return { specs: values.map((rpe) => ({ kind: "rpe", rpe }) as PrescriptionSpec), values };
+}
+
+export function classifyLine(line: Prescription, options: ClassifyOptions = {}): Verdict {
   const load = line.load?.trim() ?? "";
   if (!load) return { kind: "unchanged", reason: "no load cell" };
   const whole = parsePrescription(load);
@@ -149,7 +173,17 @@ export function classifyLine(line: Prescription): Verdict {
     return { kind: "unchanged", reason: `already one ${whole.kind} prescription (the compact standard)` };
   }
 
-  const specs = parsePerSetList(load, line.setCount);
+  let specs = parsePerSetList(load, line.setCount);
+  // What the app reads the cell as today: the cell itself, or, for a bare list read as RPE, its "@8/9/10" spelling.
+  let reading: Prescription = line;
+  if (!specs && options.bareRpe) {
+    const bare = parseBareRpeList(load, line.setCount);
+    if (bare && "problem" in bare) return { kind: "human", reason: bare.problem };
+    if (bare) {
+      specs = bare.specs;
+      reading = { ...line, load: `@${bare.values.join("/")}` };
+    }
+  }
   if (!specs) {
     const entries = listLength(load);
     return {
@@ -189,7 +223,7 @@ export function classifyLine(line: Prescription): Verdict {
 
   // The split must read exactly as the list did: the same slots, in the same order.
   const after = afterLines(line, runs);
-  const mismatch = equivalenceProblem(line, after);
+  const mismatch = equivalenceProblem(reading, after);
   if (mismatch) return { kind: "human", reason: mismatch };
 
   return { kind: "convert", specs, loads, sets, runs };
@@ -306,6 +340,7 @@ export interface PlanInput {
   exerciseNames: ReadonlyMap<string, string>;
   /** Only these programs' coach, when given. */
   coachFilter?: string | null;
+  classify?: ClassifyOptions;
 }
 
 export function planMigration(input: PlanInput): Plan {
@@ -332,7 +367,7 @@ export function planMigration(input: PlanInput): Plan {
           exercise: exercise(line.exerciseId),
           line: index + 1,
         };
-        const verdict = classifyLine(line);
+        const verdict = classifyLine(line, input.classify);
         if (verdict.kind === "unchanged") plan.unchanged++;
         else if (verdict.kind === "human") plan.needsHuman.push({ label, load: clip(line.load ?? ""), reason: verdict.reason });
         else {
