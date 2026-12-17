@@ -196,13 +196,21 @@ it("leaves Enter on the focused Adjust program link to the link, rather than cle
   expect(adjust).toHaveAttribute("href", "/coach/programs?athlete=joey");
   expect(adjust).toHaveAttribute("target", "_blank");
 
+  // The comment box takes focus when the clip arrives, in an effect that can
+  // land after "3 waiting" is on screen. Let it land first: otherwise it can
+  // pull focus off the link. Enter then goes to the textarea, which ignores
+  // it, and "2 waiting" never shows.
+  await waitFor(() => expect(screen.getByRole("textbox")).toHaveFocus());
+
   adjust.focus();
+  expect(adjust).toHaveFocus();
   await userEvent.keyboard("{Enter}");
   expect(queueStore.clearClip).not.toHaveBeenCalled();
   expect(screen.getByText("3 waiting")).toBeInTheDocument();
 
   // Off the link, Enter still clears and advances, as before.
   adjust.blur();
+  expect(document.body).toHaveFocus();
   await userEvent.keyboard("{Enter}");
   expect(await screen.findByText("2 waiting")).toBeInTheDocument();
   expect(queueStore.clearClip).toHaveBeenCalledWith(
