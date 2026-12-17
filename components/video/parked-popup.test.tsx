@@ -186,6 +186,16 @@ describe("when it holds back", () => {
     expect(store.markPrompted).not.toHaveBeenCalled();
   });
 
+  it("waits while the re-consent screen is up, marks nothing, and shows once it has gone", async () => {
+    store.parked = [clip("a", "set-1", 10)];
+    const { rerender } = render(<ParkedPopup athleteId="joey" noticePending={false} reconsentUp />);
+    await waitFor(() => expect(store.listeners.size).toBe(1));
+    expect(popup()).toBeNull();
+    expect(store.markPrompted).not.toHaveBeenCalled();
+    rerender(<ParkedPopup athleteId="joey" noticePending={false} reconsentUp={false} />);
+    expect(await screen.findByText("Clips waiting to send")).toBeInTheDocument();
+  });
+
   it("shows when a clip is parked after the screen opened (the app-start pass parks it)", async () => {
     render(<ParkedPopup athleteId="joey" noticePending={false} />);
     await waitFor(() => expect(store.listeners.size).toBe(1));

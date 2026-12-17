@@ -26,8 +26,13 @@ import type { PendingUpload, SetLabel } from "./pending-store";
  *
  * What a notice holds: ids, a set label the caller gave, times, a reason and an
  * acknowledged flag. Never the video, the file name, the type, the size or a
- * token. Unacknowledged notices never expire, so a set id stays on the phone
- * after its video is gone until the athlete has seen the notice.
+ * token. A notice that has never been shown never expires, so a set id stays on
+ * the phone after its video is gone until the athlete has seen the notice. Once
+ * it has been shown, an unacknowledged notice is removed 90 days after that first
+ * showing (`firstShownAt`), so a notice does not sit on the phone for ever. The
+ * count starts at the first showing, not at the deletion, because pruning runs
+ * on app open before anything is displayed: counting from the deletion would
+ * erase a notice that was never seen after a long absence.
  */
 
 export const NOTICES_DB = "snb-video-notices";
@@ -36,6 +41,9 @@ const NOTICES_VERSION = 1;
 
 /** Days an acknowledged notice is kept before `pruneDeletionNotices` removes it. */
 export const NOTICE_PRUNE_AFTER_DAYS = 7;
+
+/** Days an unacknowledged notice is kept after it was first shown, then `pruneDeletionNotices` removes it. */
+export const NOTICE_EXPIRE_AFTER_SHOWN_DAYS = 90;
 
 /** Why the app deleted the clip. Only the cap deletes today; new reasons extend this union. */
 export type DeletionReason = "max-attempts";
@@ -54,6 +62,8 @@ export interface DeletionNotice {
   reason: DeletionReason;
   acknowledged: boolean;
   acknowledgedAt?: number;
+  /** When a notice was first on screen. Absent until then; set once, never moved. */
+  firstShownAt?: number;
 }
 
 const isTime = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
@@ -176,20 +186,45 @@ export async function acknowledgeDeletionNotice(
 }
 
 /**
- * Removes notices acknowledged more than NOTICE_PRUNE_AFTER_DAYS ago. Never an
- * unacknowledged one, however old, and never an acknowledged one with no
- * acknowledgement time.
+ * Records that these notices were on screen, so their 90 days start. Sets
+ * `firstShownAt` only where it is absent: a second showing never moves it.
+ * Skips another athlete's notice and ids that are not there. Resolves with
+ * nothing, and quietly does nothing when storage is unavailable.
+ */
+export async function markNoticesShown(athleteId: string, ids: readonly string[], now: number): Promise<void> {
+  if (ids.length === 0) return;
+  await withNotices(
+    "readwrite",
+    async (store) => {
+      for (const id of ids) {
+        const existing = (await promisify(store.get(id))) as DeletionNotice | undefined;
+        if (!existing || existing.athleteId !== athleteId || isTime(existing.firstShownAt)) continue;
+        await promisify(store.put({ ...existing, firstShownAt: now }));
+      }
+    },
+    undefined,
+  );
+}
+
+/**
+ * Removes notices that have outlived their window: acknowledged more than
+ * NOTICE_PRUNE_AFTER_DAYS ago, or unacknowledged and first shown at least
+ * NOTICE_EXPIRE_AFTER_SHOWN_DAYS ago. Never one that has not been shown, however
+ * old, and never an acknowledged one with no acknowledgement time.
  */
 export async function pruneDeletionNotices(now: number): Promise<void> {
-  const cutoff = now - NOTICE_PRUNE_AFTER_DAYS * 24 * 60 * 60 * 1000;
+  const day = 24 * 60 * 60 * 1000;
+  const acknowledgedCutoff = now - NOTICE_PRUNE_AFTER_DAYS * day;
+  const shownCutoff = now - NOTICE_EXPIRE_AFTER_SHOWN_DAYS * day;
   await withNotices(
     "readwrite",
     async (store) => {
       const all = (await promisify(store.getAll())) as DeletionNotice[];
       for (const notice of all) {
-        if (notice.acknowledged && isTime(notice.acknowledgedAt) && notice.acknowledgedAt <= cutoff) {
-          await promisify(store.delete(notice.id));
-        }
+        const acknowledgedLongAgo =
+          notice.acknowledged && isTime(notice.acknowledgedAt) && notice.acknowledgedAt <= acknowledgedCutoff;
+        const shownLongAgo = !notice.acknowledged && isTime(notice.firstShownAt) && notice.firstShownAt <= shownCutoff;
+        if (acknowledgedLongAgo || shownLongAgo) await promisify(store.delete(notice.id));
       }
     },
     undefined,

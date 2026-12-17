@@ -38,7 +38,16 @@ import { useClipLabels } from "@/lib/video/use-clip-labels";
  * "Later" (or Escape, or a tap outside) hides it until the next app open.
  */
 
-export function ParkedPopup({ athleteId, noticePending }: { athleteId: string; noticePending: boolean }) {
+export function ParkedPopup({
+  athleteId,
+  noticePending,
+  reconsentUp = false,
+}: {
+  athleteId: string;
+  noticePending: boolean;
+  /** The re-consent screen is up or about to be. It goes first. */
+  reconsentUp?: boolean;
+}) {
   const heading = useId();
   const training = useTrainingSessions();
   const pathname = usePathname() as string | null;
@@ -57,7 +66,7 @@ export function ParkedPopup({ athleteId, noticePending }: { athleteId: string; n
     if (!athleteId || answered || list !== null) return;
     let cancelled = false;
     const attempt = async () => {
-      if (popupHeld({ consentOpen, noticePending, trainingStatus, activeStartedAt, pathname, now: Date.now() })) return;
+      if (popupHeld({ consentOpen, noticePending, reconsentUp, trainingStatus, activeStartedAt, pathname, now: Date.now() })) return;
       // Read after the app-start pass has parked what it is going to park: the
       // store reports that write, which re-runs this.
       const found = await parkedUploadsForPrompt(athleteId);
@@ -69,9 +78,11 @@ export function ParkedPopup({ athleteId, noticePending }: { athleteId: string; n
       cancelled = true;
       stop();
     };
-  }, [athleteId, answered, list, consentOpen, noticePending, trainingStatus, activeStartedAt, pathname]);
+  }, [athleteId, answered, list, consentOpen, noticePending, reconsentUp, trainingStatus, activeStartedAt, pathname]);
 
-  const popup = usePresence(list);
+  // A notice that arrives while the popup is up takes the slot: the popup steps
+  // aside (it is not answered, so it comes back once the notice is).
+  const popup = usePresence(noticePending || reconsentUp ? null : list);
   const clips = useMemo(() => popup.shown ?? [], [popup.shown]);
   const showing = popup.shown !== null && !popup.leaving;
   const listed = useMemo(() => clips.slice(0, POPUP_ROWS), [clips]);
