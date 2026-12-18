@@ -87,7 +87,7 @@ export function FailedSlide({ title, href }: { title: string; href: string }) {
 /** Loading: the shape of the page, reserving the height so nothing jumps when it arrives. */
 export function StatsSkeleton() {
   return (
-    <div aria-busy className="flex h-[236px] flex-col gap-3 rounded-card border border-border bg-surface p-3">
+    <div aria-busy className="flex h-[278px] flex-col gap-3 rounded-card border border-border bg-surface p-3">
       <Skeleton className="h-5 w-24" />
       <Skeleton className="h-[110px] w-full" />
       <Skeleton className="h-5 w-full" />

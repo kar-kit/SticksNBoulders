@@ -3,20 +3,23 @@
 import { useCallback, useEffect, useState } from "react";
 import type { BodyweightEntry } from "@/lib/bodyweight/bodyweight";
 import { fetchBodyweight } from "@/lib/bodyweight/store";
-import type { ReferenceMaxEntry } from "@/lib/strength/reference-max";
-import { fetchReferenceMaxes } from "@/lib/strength/reference-max-store";
+import type { EstimatedWeek, ReferenceMaxEntry } from "@/lib/strength/reference-max";
+import { fetchEstimatedWeeks, fetchReferenceMaxes } from "@/lib/strength/reference-max-store";
 
 /**
  * What the Home stats carousel and the Bodyweight tile read: the athlete's
- * reference maxes (the source behind Me, Best lifts) and their weigh-ins (the
- * source behind /bodyweight). Two reads, independent: one failing leaves the
- * other showing, and a failed read says so in its slide instead of pretending
- * there is no data.
+ * reference maxes (the source behind Me, Best lifts), their weekly e1RM off the
+ * rollups (the line on Best lifts, and the number percentages are priced from)
+ * and their weigh-ins (the source behind /bodyweight). Three reads,
+ * independent: one failing leaves the others showing, and a failed read says
+ * so in its slide instead of pretending there is no data.
  */
 export type Source<T> = { status: "loading" } | { status: "ready"; rows: T[] } | { status: "failed" };
 
 export interface HomeStats {
   maxes: Source<ReferenceMaxEntry>;
+  /** One row per lift per week: the best e1RM that week. */
+  estimates: Source<EstimatedWeek>;
   bodyweight: Source<BodyweightEntry>;
   /** Folds a weigh-in just saved from the sheet into what is on screen. */
   addWeighIn: (entry: BodyweightEntry) => void;
@@ -24,6 +27,7 @@ export interface HomeStats {
 
 export function useHomeStats(athleteId: string | null): HomeStats {
   const [maxes, setMaxes] = useState<Source<ReferenceMaxEntry>>({ status: "loading" });
+  const [estimates, setEstimates] = useState<Source<EstimatedWeek>>({ status: "loading" });
   const [bodyweight, setBodyweight] = useState<Source<BodyweightEntry>>({ status: "loading" });
 
   useEffect(() => {
@@ -33,10 +37,15 @@ export function useHomeStats(athleteId: string | null): HomeStats {
       await Promise.resolve();
       if (cancelled) return;
       setMaxes({ status: "loading" });
+      setEstimates({ status: "loading" });
       setBodyweight({ status: "loading" });
       fetchReferenceMaxes(athleteId).then(
         (rows) => !cancelled && setMaxes({ status: "ready", rows }),
         () => !cancelled && setMaxes({ status: "failed" }),
+      );
+      fetchEstimatedWeeks(athleteId).then(
+        (rows) => !cancelled && setEstimates({ status: "ready", rows }),
+        () => !cancelled && setEstimates({ status: "failed" }),
       );
       fetchBodyweight(athleteId).then(
         (rows) => !cancelled && setBodyweight({ status: "ready", rows }),
@@ -56,5 +65,5 @@ export function useHomeStats(athleteId: string | null): HomeStats {
     });
   }, []);
 
-  return { maxes, bodyweight, addWeighIn };
+  return { maxes, estimates, bodyweight, addWeighIn };
 }

@@ -1,6 +1,6 @@
 import { browserAppwrite } from "@/appwrite/browser-client";
-import type { EstimatedInput, ReferenceMaxEntry, StoredKind } from "./reference-max";
-import { readEstimatedMaxes, readReferenceMaxes, type MaxReader } from "./reference-max-read";
+import type { EstimatedInput, EstimatedWeek, ReferenceMaxEntry, StoredKind } from "./reference-max";
+import { readEstimatedMaxes, readEstimatedWeeks, readReferenceMaxes, type MaxReader } from "./reference-max-read";
 
 /**
  * Reading an athlete's reference maxes, from the browser.
@@ -26,6 +26,12 @@ export async function fetchReferenceMaxes(athleteId: string): Promise<ReferenceM
 export async function fetchEstimatedMaxes(athleteId: string): Promise<Map<string, EstimatedInput>> {
   const { tables, databaseId } = browserAppwrite();
   return readEstimatedMaxes(tables as unknown as MaxReader, databaseId, athleteId);
+}
+
+/** Every week's best e1RM on each lift, off the rollups. See reference-max-read.ts. */
+export async function fetchEstimatedWeeks(athleteId: string): Promise<EstimatedWeek[]> {
+  const { tables, databaseId } = browserAppwrite();
+  return readEstimatedWeeks(tables as unknown as MaxReader, databaseId, athleteId);
 }
 
 export interface SetMaxRequest {

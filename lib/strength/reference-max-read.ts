@@ -1,5 +1,5 @@
 import { Query } from "appwrite";
-import type { EstimatedInput, ReferenceMaxEntry, StoredKind } from "./reference-max";
+import type { EstimatedInput, EstimatedWeek, ReferenceMaxEntry, StoredKind } from "./reference-max";
 
 /**
  * The two reads behind every athlete's maxes, against any reader.
@@ -97,20 +97,19 @@ export async function readReferenceMaxes(
 }
 
 /**
- * The best e1RM this athlete has produced on each lift, and the week it came
- * from. Keyed by exercise id.
+ * Every week of e1RM this athlete has on record, across every lift: the
+ * history behind the best-lifts graph, and (reduced to its maximum) behind
+ * `readEstimatedMaxes`. Rows come back in the order the rollups were created.
+ * A week with no e1RM is skipped, not drawn as zero.
  *
- * Straight off the rollups, one query for every lift rather than one per lift:
- * the panel shows several at once and the build plan holds coach screens to
- * 2.5s. The best is a maximum across weeks, not the latest week -- a deload
- * does not lower an athlete's estimated max.
+ * One query for every lift rather than one per lift, as for the maxes above.
  */
-export async function readEstimatedMaxes(
+export async function readEstimatedWeeks(
   tables: MaxReader,
   databaseId: string,
   athleteId: string,
-): Promise<Map<string, EstimatedInput>> {
-  const best = new Map<string, EstimatedInput>();
+): Promise<EstimatedWeek[]> {
+  const weeks: EstimatedWeek[] = [];
   let cursor: string | null = null;
 
   for (;;) {
@@ -127,16 +126,35 @@ export async function readEstimatedMaxes(
     for (const row of page.rows) {
       const valueKg = num(row.best_e1rm_kg);
       if (valueKg === null || valueKg <= 0) continue;
-      const exerciseId = String(row.exercise_id);
-      const current = best.get(exerciseId);
-      if (!current || valueKg > current.valueKg) {
-        best.set(exerciseId, { valueKg, asOf: String(row.week_start) });
-      }
+      weeks.push({ exerciseId: String(row.exercise_id), weekStart: String(row.week_start), valueKg });
     }
 
     if (page.rows.length < PAGE) break;
     cursor = page.rows[page.rows.length - 1].$id;
   }
 
+  return weeks;
+}
+
+/**
+ * The best e1RM this athlete has produced on each lift, and the week it came
+ * from. Keyed by exercise id.
+ *
+ * Straight off the rollups (`readEstimatedWeeks`). The best is a maximum across
+ * weeks, not the latest week -- a deload does not lower an athlete's estimated
+ * max.
+ */
+export async function readEstimatedMaxes(
+  tables: MaxReader,
+  databaseId: string,
+  athleteId: string,
+): Promise<Map<string, EstimatedInput>> {
+  const best = new Map<string, EstimatedInput>();
+  for (const week of await readEstimatedWeeks(tables, databaseId, athleteId)) {
+    const current = best.get(week.exerciseId);
+    if (!current || week.valueKg > current.valueKg) {
+      best.set(week.exerciseId, { valueKg: week.valueKg, asOf: week.weekStart });
+    }
+  }
   return best;
 }
