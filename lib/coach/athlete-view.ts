@@ -19,7 +19,7 @@ import type { Comment } from "@/lib/review/comments";
 import type { ClipSet } from "@/lib/review/queue";
 import {
   isSelfReported,
-  preferredMax,
+  pricingMax,
   resolveMaxes,
   type EstimatedInput,
   type MaxKind,
@@ -196,8 +196,10 @@ export interface MaxGridRow {
    */
   reported: ResolvedMax | null;
   /**
-   * Which of the three a percentage with no kind named would use. Shown, so a
-   * coach can see which number his programming is actually resolving against.
+   * Which of the three a percentage with no kind named would use: the best
+   * e1RM first, then the training max, then the tested max (`PRICING_ORDER`).
+   * Shown, so a coach can see which number his programming is actually
+   * resolving against. Not the order the columns are in.
    */
   usedForPercent: MaxKind | null;
   /**
@@ -258,7 +260,7 @@ export function maxGrid(
       exerciseId: exercise.id,
       exerciseName: exercise.name,
       ...maxes,
-      usedForPercent: preferredMax(maxes)?.kind ?? null,
+      usedForPercent: pricingMax(maxes)?.kind ?? null,
       upcoming: {
         tested: nextUpcoming(mine, "tested", asOf),
         training: nextUpcoming(mine, "training", asOf),

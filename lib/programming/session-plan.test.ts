@@ -473,11 +473,15 @@ describe("a percentage of another lift: the worked examples", () => {
   it("2. the kind is the load text's, on the reference lift", () => {
     const entries = [max({ kind: "tested", valueKg: 157.5, effectiveFrom: "2026-09-20T00:00:00.000Z" }), max({})];
     const estimated = new Map([["bench", { valueKg: 160, asOf: "2026-10-05T00:00:00.000Z" }]]);
-    expect(target("70%", entries, undefined, { estimated }).loadKg).toBe(105);
+    // A bare percentage prices from the reference lift's e1RM first (Dec 2026): 70% of 160 = 112, floored.
+    expect(target("70%", entries, undefined, { estimated }).loadKg).toBe(110);
+    // Without an e1RM it is the training max, exactly as before.
+    expect(target("70%", entries).loadKg).toBe(105);
     // 110.25 and 112, both rounded down.
     expect(target("70% of tested", entries, undefined, { estimated }).loadKg).toBe(110);
     expect(target("70% of e1rm", entries, undefined, { estimated }).loadKg).toBe(110);
-    expect(target("70% @8", entries, undefined, { estimated })).toMatchObject({ loadKg: 105, rpe: 8 });
+    expect(target("70% @8", entries, undefined, { estimated })).toMatchObject({ loadKg: 110, rpe: 8 });
+    expect(target("70% @8", entries)).toMatchObject({ loadKg: 105, rpe: 8 });
     expect(target("70% of tested", entries).snapshot).toBe("5 reps · 110 kg (70% of Bench Press, tested 157.5)");
   });
 
@@ -893,5 +897,95 @@ describe("pricing an untouched waiting row on a blank-load line", () => {
     }
     const withBackoff = price({ reps: 2, load: "@8", backoff: "2 x 90%" }, logged);
     expect(withBackoff.suggested).not.toBe(true);
+  });
+});
+
+describe("a bare percentage priced from the e1RM (Joey, 18 Dec 2026)", () => {
+  const asOf = new Date("2026-12-18T00:00:00.000Z");
+  const best = (valueKg: number) => new Map([["squat", { valueKg, asOf: "2026-12-01T00:00:00.000Z" }]]);
+  const training = (valueKg: number): ReferenceMaxEntry => ({
+    id: rowId(),
+    exerciseId: "squat",
+    kind: "training",
+    valueKg,
+    effectiveFrom: "2026-09-01T00:00:00.000Z",
+    recordedBy: "ruairi",
+  });
+  const plan = (load: string) => planDay([line({ id: "sq", setCount: 2, reps: 5, load })])[0];
+
+  it("prices, labels and prefills a line for an athlete who has only an e1RM", () => {
+    const targets = targetsFor(plan("80%"), basisMaxesFor("squat", [], best(161), asOf));
+    // 80% of 161 = 128.8, floored to 127.5.
+    expect(targets[0]).toMatchObject({
+      loadKg: 127.5,
+      unresolved: false,
+      synced: false,
+      display: "127.5 kg (80%, e1RM 161)",
+      snapshot: "5 reps · 127.5 kg (80%, e1RM 161)",
+      // The sighted label stays "80%"; a screen reader hears what really priced it.
+      percentLabel: { percent: 80, basis: "training max", pricedOff: "e1RM" },
+    });
+    expect(targets[1]).toMatchObject({ loadKg: 127.5, setNumber: 2 });
+    expect(lineSummaries(plan("80%"), targets)).toEqual(["2 × 5 · 127.5 kg (80%, e1RM 161)"]);
+    // The Log screen's KG box opens filled.
+    expect(prefillFrom(targets[0]).prescription).toMatchObject({ loadKg: 127.5 });
+  });
+
+  it("still offers the easy-set bump on such a line: the gate is 'priced off a stored number', not 'off the training max'", () => {
+    const [first] = targetsFor(plan("80%"), basisMaxesFor("squat", [], best(161), asOf));
+    expect(first.percent).toBe(80);
+  });
+
+  it("changes nothing for an athlete whose only max is a training max", () => {
+    const [first] = targetsFor(plan("80%"), basisMaxesFor("squat", [training(150)], new Map(), asOf));
+    expect(first).toMatchObject({ loadKg: 120, display: "120 kg (80%)", snapshot: "5 reps · 120 kg (80%)", percent: 80 });
+    expect(first.percentLabel).toEqual({ percent: 80, basis: "training max" });
+  });
+
+  it("prices off the e1RM for an athlete with both, which is the one behaviour change", () => {
+    const [first] = targetsFor(plan("80%"), basisMaxesFor("squat", [training(150)], best(161.2), asOf));
+    expect(first).toMatchObject({ loadKg: 127.5, display: "127.5 kg (80%, e1RM 161)" });
+  });
+
+  it("shows the percentage alone when the athlete has no max of any kind", () => {
+    const [first] = targetsFor(plan("80%"), basisMaxesFor("squat", [], new Map(), asOf));
+    expect(first).toMatchObject({ loadKg: null, unresolved: true, display: "80%", snapshot: "5 reps · 80%" });
+    expect(prefillFrom(first).prescription).toMatchObject({ loadKg: null });
+  });
+
+  it("keeps a named basis exactly as written: no e1RM stands in for a missing tested max", () => {
+    const maxes = basisMaxesFor("squat", [training(150)], best(161), asOf);
+    expect(targetsFor(plan("80% of tested"), maxes)[0]).toMatchObject({ loadKg: null, unresolved: true, display: "80%" });
+    expect(targetsFor(plan("80% of e1rm"), maxes)[0]).toMatchObject({ loadKg: 127.5, display: "127.5 kg (80%)" });
+    // A named number is not the easy-set offer's to move.
+    expect(targetsFor(plan("80% of e1rm"), maxes)[0].percent).toBeUndefined();
+  });
+
+  it("leaves a coach-written weight alone whatever maxes exist", () => {
+    const maxes = basisMaxesFor("squat", [training(150)], best(300), asOf);
+    expect(targetsFor(plan("100kg"), maxes)[0]).toMatchObject({ loadKg: 100, display: "100 kg" });
+  });
+
+  it("autoregulates against the resolved e1RM: up when today's set is higher, never down", () => {
+    const maxes = basisMaxesFor("squat", [], best(161), asOf);
+    // 5 @ RPE 8 on 170 estimates 204: higher, so it takes over.
+    expect(targetsFor(plan("80%"), maxes, [{ loadKg: 170, reps: 5, rpe: 8 }])[1]).toMatchObject({ loadKg: 162.5, synced: true });
+    // 100 x 2 @ RPE 6 estimates 116: lower, so the line stays on the e1RM.
+    expect(targetsFor(plan("80%"), maxes, [{ loadKg: 100, reps: 2, rpe: 6 }])[1]).toMatchObject({ loadKg: 127.5, synced: false });
+  });
+
+  it("prices a reference row from the reference lift's own e1RM, never the line's own lift", () => {
+    const bench = planDay([line({ id: "tb", exerciseId: "tempo", setCount: 1, reps: 5, load: "70%", referenceExerciseId: "bench" })])[0];
+    const estimated = new Map([
+      ["bench", { valueKg: 160, asOf: "2026-12-01T00:00:00.000Z" }],
+      ["tempo", { valueKg: 300, asOf: "2026-12-01T00:00:00.000Z" }],
+    ]);
+    const maxes = basisMaxesFor("tempo", [], estimated, asOf);
+    const lookup = referenceLookup([], estimated, asOf, () => "Bench Press");
+    expect(targetsFor(bench, maxes, [], lookup)[0]).toMatchObject({
+      loadKg: 110,
+      display: "110 kg (70% of Bench Press, e1RM 160)",
+      snapshot: "5 reps · 110 kg (70% of Bench Press, e1RM 160)",
+    });
   });
 });
