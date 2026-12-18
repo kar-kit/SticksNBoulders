@@ -202,6 +202,21 @@ describe("the current maxes grid and a self-reported max (v33)", () => {
     expect(withEstimate.usedForPercent).toBe("estimated");
   });
 
+  it("marks the number a bare percentage is priced from: the e1RM, then training, then tested", () => {
+    const estimate = new Map([[SQUAT.id, { valueKg: 190, asOf: "2026-09-14" }]]);
+    const training = entry({ id: "tr", kind: "training", valueKg: 180 });
+    const tested = entry({ id: "te", kind: "tested", valueKg: 200 });
+    expect(maxGrid([training, tested], LIBRARY, estimate, NOW)[0].usedForPercent).toBe("estimated");
+    expect(maxGrid([training, tested], LIBRARY, new Map(), NOW)[0].usedForPercent).toBe("training");
+    expect(maxGrid([tested], LIBRARY, new Map(), NOW)[0].usedForPercent).toBe("tested");
+    // The columns still show all three: only the marker moved.
+    expect(maxGrid([training, tested], LIBRARY, estimate, NOW)[0]).toMatchObject({
+      training: { valueKg: 180 },
+      tested: { valueKg: 200 },
+      estimated: { valueKg: 190 },
+    });
+  });
+
   it("keeps it beside a coach's tested number, which stays the tested one", () => {
     const [squat] = maxGrid([reported(), entry({ id: "t", kind: "tested", valueKg: 200 })], LIBRARY, new Map(), NOW);
     expect(squat.tested?.valueKg).toBe(200);

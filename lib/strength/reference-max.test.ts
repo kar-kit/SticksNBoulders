@@ -10,6 +10,8 @@ import {
   kindLabel,
   maxDateLabel,
   preferredMax,
+  pricingMax,
+  PRICING_ORDER,
   resolveMaxes,
   type ReferenceMaxEntry,
 } from "./reference-max";
@@ -159,6 +161,36 @@ describe("preferredMax", () => {
     expect(preferredMax(resolveMaxes(tested, asOf, estimate))?.valueKg).toBe(195);
     expect(preferredMax(resolveMaxes([], asOf, estimate))?.valueKg).toBe(191.5);
     expect(preferredMax(resolveMaxes([], asOf, null))).toBeNull();
+  });
+});
+
+describe("pricingMax: the number a bare percentage is priced from", () => {
+  const asOf = at("2026-09-15T10:00:00.000Z");
+  const estimate = { valueKg: 161.2, asOf: "2026-09-11T00:00:00.000Z" };
+  const training = entry({ id: "m", kind: "training", valueKg: 150 });
+  const tested = entry({ id: "t", kind: "tested", valueKg: 160 });
+
+  it("is the e1RM, then the training max, then the tested max", () => {
+    expect(PRICING_ORDER).toEqual(["estimated", "training", "tested"]);
+    expect(pricingMax(resolveMaxes([training, tested], asOf, estimate))).toMatchObject({ kind: "estimated", valueKg: 161.2 });
+    expect(pricingMax(resolveMaxes([training, tested], asOf, null))).toMatchObject({ kind: "training", valueKg: 150 });
+    expect(pricingMax(resolveMaxes([tested], asOf, null))).toMatchObject({ kind: "tested", valueKg: 160 });
+    expect(pricingMax(resolveMaxes([], asOf, null))).toBeNull();
+  });
+
+  it("skips a number that cannot price a line, as chooseBasis does", () => {
+    expect(pricingMax(resolveMaxes([training], asOf, { valueKg: 0, asOf: estimate.asOf }))).toMatchObject({ kind: "training" });
+  });
+
+  it("is not preferredMax: the panel order is untouched", () => {
+    const maxes = resolveMaxes([training, tested], asOf, estimate);
+    expect(preferredMax(maxes)?.kind).toBe("training");
+    expect(pricingMax(maxes)?.kind).toBe("estimated");
+  });
+
+  it("never offers a self-reported max", () => {
+    const reported = entry({ id: "r", kind: "tested", valueKg: 250, source: "self_reported" });
+    expect(pricingMax(resolveMaxes([reported], asOf, null))).toBeNull();
   });
 });
 

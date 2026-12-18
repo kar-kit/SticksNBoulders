@@ -204,6 +204,37 @@ export function preferredMax(maxes: ExerciseMaxes): ResolvedMax | null {
   return maxes.training ?? maxes.tested ?? maxes.estimated ?? null;
 }
 
+/**
+ * Which stored number a bare percentage ("80%", the default basis) is a
+ * percentage OF, highest first. This is load PRICING only (Joey, 18 Dec 2026):
+ *
+ *   estimated  the best e1RM on record, off the rollups. Measured from the
+ *              athlete's own logged sets, and a deload never lowers it.
+ *   training   what a coach set for percentages to be calculated against.
+ *   tested     a max attempt entered by coach or athlete.
+ *
+ * It is NOT `preferredMax`'s order and does not replace it: the CURRENT MAXES
+ * panels and the read API keep showing training, tested, estimated. A basis a
+ * coach WRITES on the line ("of tested", "of e1RM") never consults this: it is
+ * exactly that number or nothing.
+ */
+export const PRICING_ORDER: readonly MaxKind[] = ["estimated", "training", "tested"];
+
+/**
+ * The number a bare percentage is actually priced from: the first usable of
+ * `PRICING_ORDER`. What the maxes panel marks "used for %" and what the read
+ * API calls `preferred`, so neither points at a different row from the one
+ * pricing the load. "Usable" is `chooseBasis`'s own test: a finite number
+ * above zero. Not `preferredMax`, which orders a panel.
+ */
+export function pricingMax(maxes: ExerciseMaxes): ResolvedMax | null {
+  for (const kind of PRICING_ORDER) {
+    const max = maxes[kind as "tested" | "training" | "estimated"];
+    if (max && Number.isFinite(max.valueKg) && max.valueKg > 0) return max;
+  }
+  return null;
+}
+
 /** "tested" / "e1RM" / "training max", as the Athlete View panel labels them. */
 export function kindLabel(kind: MaxKind): string {
   if (kind === "estimated") return "e1RM";

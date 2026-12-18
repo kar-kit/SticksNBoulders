@@ -155,7 +155,7 @@ For a row with `reference_exercise_id = R` and load `p%` (percent or capped):
 | Question | Answer |
 | --- | --- |
 | Which exercise's maxes | `R`'s. `basisMaxesFor(R, entries, estimated, asOf)` — the same function, a different first argument. |
-| Which kind | As the load text says: `70%` → `training`, `70% of tested` → `tested`, `70% of e1rm` → `R`'s best e1RM in the rollups. `DEFAULT_BASIS` unchanged. |
+| Which kind | As the load text says: `70% of tested` → `tested`, `70% of e1rm` → `R`'s best e1RM in the rollups, each exactly that number or nothing. A bare `70%` (`DEFAULT_BASIS`, "training") is priced from `R`'s best e1RM first, then `R`'s training max, then `R`'s tested max (`PRICING_ORDER`, 18 Dec 2026); the record says which ("…, e1RM 160"). |
 | Effective date | Unchanged: `asOf` is render time, `currentMax` picks the newest entry already in effect, future-dated entries invisible. |
 | Own max | **Not consulted.** No fallback from `R` to the row's own exercise: the coach said "of bench"; a tempo max standing in for it is a wrong number on the bar, and silently so. Rows with a null reference behave exactly as today, so a variation's own max still wins for rows that do not opt in. |
 | `R` has no max | `loadKg: null`, `unresolved: true`; the athlete reads **"70% of Bench Press"** and picks a weight. A capped row keeps its ceiling. Same honest failure as today, with the lift named so the athlete knows *which* max is missing. |

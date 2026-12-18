@@ -5,7 +5,7 @@ export { LOADABLE_INCREMENT_KG, roundToLoadable } from "@/lib/strength/plates";
 import { roundToLoadable } from "@/lib/strength/plates";
 import { estimateOneRepMax } from "@/lib/strength/e1rm";
 import { isPrescribableRpe, type PrescribableRpe } from "@/lib/logging/set";
-import type { MaxKind } from "@/lib/strength/reference-max";
+import { PRICING_ORDER, formatMaxKg, type MaxKind } from "@/lib/strength/reference-max";
 import { loadLabel, loadNumber, type UnitPreference } from "@/lib/units";
 
 /**
@@ -345,35 +345,52 @@ const usable = (value: number | null | undefined): value is number =>
 /**
  * Which number a percentage resolves against, and why.
  *
- * Today's working set beats the stored training max whenever it is HIGHER.
- * That is the whole point of prescribing the first set at an RPE: the training
- * max is a number from weeks ago, and the set the athlete just did is a
+ * A bare percentage (the default basis) is priced from the first usable of the
+ * athlete's best e1RM, their training max, then their tested max
+ * (`PRICING_ORDER`, Joey 18 Dec 2026). A coach who writes `of tested` or
+ * `of e1RM` is naming one stored number and gets exactly that number, or
+ * nothing: no fallback, and no autoregulation either.
+ *
+ * Today's working set beats that number whenever it is HIGHER, on the default
+ * basis only. That is the whole point of prescribing the first set at an RPE:
+ * the stored number is from weeks ago, and the set the athlete just did is a
  * measurement from minutes ago. Preferring the stored number would leave a
  * coach's percentages priced against a max the athlete has already outgrown --
  * the exact complaint this ticket opens with.
- *
- * A coach who spells out `of tested` or `of e1RM` is naming a specific stored
- * number and gets it. Only the default basis autoregulates, so the escape
- * hatch is a word.
  */
 function chooseBasis(basis: MaxKind, maxes: BasisMaxes): { kg: number; used: BasisUsed } | null {
-  const stored = maxes[basis];
+  const stored = storedBasis(basis, maxes);
   if (basis === DEFAULT_BASIS && usable(maxes.session)) {
     // Upward only (Dec 2026, Joey's live test): a session estimate BELOW the
-    // stored training max never prices the line. 60 x 3 @ RPE 5 then 100 x 2
+    // stored number never prices the line. 60 x 3 @ RPE 5 then 100 x 2
     // @ RPE 6 estimates 116 against a stored 150, and used to drag 75% from
     // 112.5 to 85 -- the app arguing the coach's plan down off a warm-up-ish
     // set. A tired day is the athlete's to call, not an estimate's. The
-    // session max still lifts a line that was priced too low.
-    if (usable(stored) && maxes.session <= stored) return { kg: stored, used: basis };
+    // session max still lifts a line that was priced too low. The comparison
+    // is against whichever number the order above resolved, e1RM included.
+    if (stored && maxes.session <= stored.kg) return stored;
     return { kg: maxes.session, used: "session" };
   }
-  return usable(stored) ? { kg: stored, used: basis } : null;
+  return stored;
 }
 
-/** "training 150", "e1RM 160": the basis a reference row's snapshot records. */
-const basisNote = (used: BasisUsed, kg: number, unit: UnitPreference = "kg"): string =>
-  `${used === "estimated" ? "e1RM" : used} ${unit === "kg" ? trimZero(kg) : loadNumber(kg, unit)}`;
+/** The stored number a basis names: for the default basis, the first usable in `PRICING_ORDER`. */
+function storedBasis(basis: MaxKind, maxes: BasisMaxes): { kg: number; used: MaxKind } | null {
+  const kinds = basis === DEFAULT_BASIS ? PRICING_ORDER : [basis];
+  for (const kind of kinds) {
+    const kg = maxes[kind];
+    if (usable(kg)) return { kg, used: kind };
+  }
+  return null;
+}
+
+/**
+ * "training 150", "e1RM 160": the basis a snapshot records. A line that fell
+ * back to another number (`rounded`) prints an e1RM the way the maxes panel
+ * does, nearest half kilo: 161.37 is not that precise.
+ */
+const basisNote = (used: BasisUsed, kg: number, unit: UnitPreference = "kg", rounded = false): string =>
+  `${used === "estimated" ? "e1RM" : used} ${unit !== "kg" ? loadNumber(kg, unit) : rounded ? formatMaxKg(kg) : trimZero(kg)}`;
 
 /** A load in words in the given unit. Kilos keep their exact historical form. */
 const labelIn = (kg: number, unit: UnitPreference): string =>
@@ -454,15 +471,20 @@ export function resolvePrescription(
 
       const loadKg = roundToLoadable((spec.percent / 100) * chosen.kg, unit);
       const synced = chosen.used === "session";
+      // A bare percentage that was priced from something other than the
+      // training max it names (or today's set) says so: "e1RM 161", never an
+      // implied training max. A line priced from the basis it names reads
+      // exactly as it always has.
+      const fellBack = chosen.used !== "session" && chosen.used !== spec.basis;
       const withBasis = (u: UnitPreference) =>
-        `${labelIn(loadKg, u)} (${percentLabel}, ${basisNote(chosen.used, chosen.kg, u)})${capLabel}`;
+        `${labelIn(loadKg, u)} (${percentLabel}, ${basisNote(chosen.used, chosen.kg, u, fellBack)})${capLabel}`;
       return {
         // The resolved kilos lead, because that is what goes on the bar. The
         // percentage stays visible so an athlete can see what it was a
         // percentage of when their max moves next block.
         loadKg,
         rpe: cap,
-        display: `${labelIn(loadKg, unit)} (${percentLabel})${capLabel}`,
+        display: fellBack ? withBasis(unit) : `${labelIn(loadKg, unit)} (${percentLabel})${capLabel}`,
         unresolved: false,
         basisUsed: chosen.used,
         basisKg: chosen.kg,
@@ -470,10 +492,10 @@ export function resolvePrescription(
         // A reference row's set records the basis too: when the bench max
         // moves from 150 to 155, "105 kg (70%)" could not say what it was of.
         ...(reference
-          ? { record: withBasis("kg"), ...(inKilos ? {} : { shown: withBasis(unit) }) }
+          ? { record: withBasis("kg"), ...(inKilos || fellBack ? {} : { shown: withBasis(unit) }) }
           : inKilos
             ? {}
-            : { record: `${kgLabel(loadKg)} (${percentLabel})${capLabel}` }),
+            : { record: fellBack ? withBasis("kg") : `${kgLabel(loadKg)} (${percentLabel})${capLabel}` }),
       };
     }
   }

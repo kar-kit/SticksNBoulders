@@ -224,7 +224,9 @@ describe("rounding to something loadable", () => {
 });
 
 describe("resolving against a max", () => {
-  const maxes = { training: 180, tested: 195, estimated: 191.5 };
+  // No e1RM here: with one, a bare percentage prices from it first (see "a bare
+  // percentage: e1RM, then training max, then tested max" below).
+  const maxes = { training: 180, tested: 195 };
 
   it("puts kilos on the bar for a percentage", () => {
     const resolved = resolvePrescription(parse("75%")!, maxes);
@@ -238,7 +240,7 @@ describe("resolving against a max", () => {
     expect(resolvePrescription(parse("100% of tested")!, maxes).loadKg).toBe(195);
     // 191.5 is not loadable, and rounding down keeps the prescription at or
     // under the max rather than above a weight never lifted.
-    expect(resolvePrescription(parse("100% of e1rm")!, maxes).loadKg).toBe(190);
+    expect(resolvePrescription(parse("100% of e1rm")!, { ...maxes, estimated: 191.5 }).loadKg).toBe(190);
   });
 
   it("rounds a percentage to a weight that can be loaded", () => {
@@ -470,5 +472,196 @@ describe("a percentage of another lift (docs/reference-lift.md §2)", () => {
     const resolved = resolvePrescription(parse("70%")!, { training: 150 });
     expect(resolved.display).toBe("105 kg (70%)");
     expect(resolved).not.toHaveProperty("record");
+  });
+});
+
+/**
+ * How a bare percentage ("80%", the default basis) picks the number it is a
+ * percentage of, once the athlete's e1RM is allowed to inform it. Highest
+ * first: the best-ever e1RM, then the training max, then the tested max. A
+ * coach-written weight is never repriced, and a basis the coach WROTE ("of
+ * tested", "of e1RM") means exactly that number or nothing.
+ */
+describe("a bare percentage: e1RM, then training max, then tested max", () => {
+  it("is priced from the training max when that is all there is, with no basis note", () => {
+    const resolved = resolvePrescription(parse("80%")!, { training: 150 });
+    expect(resolved).toMatchObject({ loadKg: 120, basisUsed: "training", basisKg: 150, unresolved: false, synced: false });
+    // Byte-identical to what an athlete with only a training max has always read.
+    expect(resolved.display).toBe("120 kg (80%)");
+    expect(resolved).not.toHaveProperty("record");
+  });
+
+  it("is priced from the e1RM when that is all there is, and says so", () => {
+    const resolved = resolvePrescription(parse("80%")!, { training: null, tested: null, estimated: 161 });
+    // 80% of 161 = 128.8, floored to the 2.5 kg plate step.
+    expect(resolved).toMatchObject({ loadKg: 127.5, basisUsed: "estimated", basisKg: 161, unresolved: false, synced: false });
+    expect(resolved.display).toBe("127.5 kg (80%, e1RM 161)");
+  });
+
+  it("is priced from the tested max when that is all there is, and says so", () => {
+    const resolved = resolvePrescription(parse("80%")!, { tested: 160 });
+    // 80% of 160 = 128, floored to the 2.5 kg plate step.
+    expect(resolved).toMatchObject({ loadKg: 127.5, basisUsed: "tested", basisKg: 160 });
+    expect(resolved.display).toBe("127.5 kg (80%, tested 160)");
+  });
+
+  it("prefers the e1RM to a coach-set training max when both exist", () => {
+    // IMPACT: training 150, e1RM 161.2. Before: 80% of 150 = 120. After: 80% of 161.2 = 128.96, floored to 127.5.
+    const resolved = resolvePrescription(parse("80%")!, { training: 150, estimated: 161.2 });
+    expect(resolved).toMatchObject({ loadKg: 127.5, basisUsed: "estimated", basisKg: 161.2 });
+    expect(resolved.display).toBe("127.5 kg (80%, e1RM 161)");
+  });
+
+  it("prefers the e1RM to everything, then the training max to the tested max", () => {
+    expect(resolvePrescription(parse("80%")!, { training: 150, tested: 160, estimated: 170 })).toMatchObject({ loadKg: 135, basisUsed: "estimated" });
+    expect(resolvePrescription(parse("80%")!, { training: 150, tested: 160 })).toMatchObject({ loadKg: 120, basisUsed: "training" });
+  });
+
+  it("moves a line only when the e1RM prices it differently: equal numbers read the same kilos", () => {
+    const resolved = resolvePrescription(parse("80%")!, { training: 150, estimated: 150 });
+    expect(resolved.loadKg).toBe(120);
+  });
+
+  it("keeps a capped prescription's RPE ceiling on whichever number prices it", () => {
+    const resolved = resolvePrescription(parse("80% @8")!, { estimated: 161 });
+    expect(resolved).toMatchObject({ loadKg: 127.5, rpe: 8, basisUsed: "estimated" });
+    expect(resolved.display).toBe("127.5 kg (80%, e1RM 161), stop at RPE 8");
+  });
+
+  it("skips a number that is not usable and takes the next one down", () => {
+    expect(resolvePrescription(parse("80%")!, { training: 150, estimated: 0 })).toMatchObject({ loadKg: 120, basisUsed: "training" });
+    expect(resolvePrescription(parse("80%")!, { training: Number.NaN, tested: 160, estimated: null })).toMatchObject({ loadKg: 127.5, basisUsed: "tested" });
+  });
+
+  it("notes a fractional e1RM the way the maxes panel prints it, but prices off the exact number", () => {
+    // 75% of 161.37 = 121.03, floored to 120.
+    const resolved = resolvePrescription(parse("75%")!, { estimated: 161.37 });
+    expect(resolved).toMatchObject({ loadKg: 120, basisKg: 161.37 });
+    expect(resolved.display).toBe("120 kg (75%, e1RM 161.5)");
+  });
+
+  it("states the basis in the pounds record too, so the stored snapshot is the full line", () => {
+    const inLb = resolvePrescription(parse("80%")!, { estimated: 161 }, undefined, "lb");
+    // The record is in kilos whatever the athlete reads; the display carries the same note in pounds.
+    expect(inLb.record).toMatch(/^\d+(\.\d+)? kg \(80%, e1RM 161\)$/);
+    expect(inLb.display).toMatch(/ lb \(80%, e1RM \d+(\.\d+)?\)$/);
+    // Kilos need no separate record: display is it.
+    expect(resolvePrescription(parse("80%")!, { estimated: 161 }).record).toBeUndefined();
+  });
+
+  it("stays a bare percentage, unresolved, when there is no max of any kind", () => {
+    for (const maxes of [{}, { training: null, tested: null, estimated: null }, { estimated: 0, training: 0 }]) {
+      const resolved = resolvePrescription(parse("80%")!, maxes);
+      expect(resolved).toMatchObject({ loadKg: null, unresolved: true, basisUsed: null, basisKg: null, display: "80%" });
+    }
+    expect(resolvePrescription(parse("80% @8")!, {}).display).toBe("80%, stop at RPE 8");
+  });
+});
+
+describe("an explicit basis keeps its exact meaning", () => {
+  const all = { training: 150, tested: 160, estimated: 170 };
+
+  it("'of tested' and 'of e1RM' price from exactly that number, with no basis note", () => {
+    const tested = resolvePrescription(parse("80% of tested")!, all);
+    // 80% of 160 = 128 and 80% of 170 = 136, each floored to the 2.5 kg plate step.
+    expect(tested).toMatchObject({ loadKg: 127.5, basisUsed: "tested" });
+    expect(tested.display).toBe("127.5 kg (80%)");
+    expect(resolvePrescription(parse("80% of e1rm")!, all)).toMatchObject({ loadKg: 135, basisUsed: "estimated" });
+  });
+
+  it("'of tested' with no tested max stays unresolved, even with a training max and an e1RM", () => {
+    for (const maxes of [{ training: 150, estimated: 161 }, { estimated: 161 }, { training: 150 }, {}]) {
+      expect(resolvePrescription(parse("80% of tested")!, maxes)).toMatchObject({
+        loadKg: null,
+        unresolved: true,
+        basisUsed: null,
+        display: "80%",
+      });
+    }
+  });
+
+  it("'of e1RM' with no e1RM stays unresolved, even with a training and a tested max", () => {
+    expect(resolvePrescription(parse("80% of e1rm")!, { training: 150, tested: 160 })).toMatchObject({
+      loadKg: null,
+      unresolved: true,
+      basisUsed: null,
+    });
+  });
+
+  it("a coach-written weight is never repriced by any max", () => {
+    for (const text of ["100", "100kg"]) {
+      expect(resolvePrescription(parse(text)!, { ...all, session: 300 })).toMatchObject({ loadKg: 100, basisUsed: null, display: "100 kg" });
+    }
+    expect(resolvePrescription(parse("pause squat, slow")!, all)).toMatchObject({ loadKg: null, display: "pause squat, slow" });
+    expect(resolvePrescription(parse("@8")!, all)).toMatchObject({ loadKg: null, rpe: 8, display: "RPE 8" });
+  });
+});
+
+describe("session autoregulation with the e1RM order", () => {
+  /** 5 @ RPE 8 on 170: e1RM 204. */
+  const heavy = { loadKg: 170, reps: 5, rpe: 8 };
+  /** 100 x 2 @ RPE 6: estimates 116. */
+  const light = { loadKg: 100, reps: 2, rpe: 6 };
+
+  it("opens on the e1RM, unsynced, before any set is logged", () => {
+    expect(resolveExercise([parse("80%")!], { training: 150, estimated: 161 }, [])[0]).toMatchObject({
+      loadKg: 127.5,
+      basisUsed: "estimated",
+      synced: false,
+    });
+  });
+
+  it("lifts the line when today's best beats the number the order resolved, e1RM or not", () => {
+    // 80% of 204 = 163.2, floored to 162.5.
+    expect(resolveExercise([parse("80%")!], { training: 150, estimated: 161 }, [heavy])[0]).toMatchObject({
+      loadKg: 162.5,
+      basisUsed: "session",
+      synced: true,
+    });
+    expect(resolveExercise([parse("80%")!], { training: 150 }, [heavy])[0]).toMatchObject({ basisUsed: "session", synced: true });
+  });
+
+  it("never lowers it: a session estimate under the resolved number is ignored, whichever number that is", () => {
+    // Under the e1RM (161), though over the training max (150): still the e1RM's line.
+    const between = { loadKg: 128, reps: 5, rpe: 8 };
+    expect(sessionMaxFrom(between)).toBeGreaterThan(150);
+    expect(sessionMaxFrom(between)).toBeLessThan(161);
+    expect(resolveExercise([parse("80%")!], { training: 150, estimated: 161 }, [between])[0]).toMatchObject({
+      loadKg: 127.5,
+      basisUsed: "estimated",
+      synced: false,
+    });
+    expect(resolveExercise([parse("80%")!], { estimated: 161 }, [light])[0]).toMatchObject({ loadKg: 127.5, basisUsed: "estimated", synced: false });
+    expect(resolveExercise([parse("80%")!], { training: 150 }, [light])[0]).toMatchObject({ loadKg: 120, basisUsed: "training", synced: false });
+    expect(resolveExercise([parse("80%")!], { tested: 160 }, [light])[0]).toMatchObject({ loadKg: 127.5, basisUsed: "tested", synced: false });
+  });
+
+  it("still prices a line off today's best when the athlete has no max of any kind", () => {
+    expect(resolveExercise([parse("80%")!], {}, [light])[0]).toMatchObject({ basisUsed: "session", synced: true });
+  });
+
+  it("never lets the session max stand in for an explicit basis", () => {
+    expect(resolveExercise([parse("80% of tested")!], { estimated: 161 }, [heavy])[0]).toMatchObject({ loadKg: null, unresolved: true });
+    expect(resolveExercise([parse("80% of e1rm")!], { training: 150 }, [heavy])[0]).toMatchObject({ loadKg: null, unresolved: true });
+  });
+});
+
+describe("a percentage of another lift follows the same order inside the reference lift's maxes", () => {
+  const bench = { name: "Bench Press" };
+
+  it("prices from the reference lift's e1RM ahead of its training max, and records the basis", () => {
+    // 70% of 160 = 112, floored to 110.
+    const resolved = resolvePrescription(parse("70%")!, { training: 150, estimated: 160, session: null }, bench);
+    expect(resolved).toMatchObject({ loadKg: 110, basisUsed: "estimated", basisKg: 160, synced: false });
+    expect(resolved.display).toBe("110 kg (70% of Bench Press, e1RM 160)");
+    expect(resolved.record).toBe("110 kg (70% of Bench Press, e1RM 160)");
+  });
+
+  it("stays unresolved, and names the lift, when the reference lift has no max at all", () => {
+    expect(resolvePrescription(parse("70%")!, { session: null }, bench)).toMatchObject({
+      loadKg: null,
+      unresolved: true,
+      display: "70% of Bench Press",
+    });
   });
 });
