@@ -173,6 +173,18 @@ export interface EstimatedInput {
   asOf: string;
 }
 
+/**
+ * One week of one lift off the rollups: the best e1RM that week. The history
+ * behind `EstimatedInput` (which is only the best week of all), read for the
+ * Home best-lifts graph.
+ */
+export interface EstimatedWeek {
+  exerciseId: string;
+  /** The week's Monday, as stored on the rollup (a UTC-midnight label). */
+  weekStart: string;
+  valueKg: number;
+}
+
 export function resolveMaxes(
   entries: readonly ReferenceMaxEntry[],
   asOf: Date,

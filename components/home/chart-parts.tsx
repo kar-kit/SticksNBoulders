@@ -31,7 +31,7 @@ export function ChartStyles() {
  * A line with a dot on every point. With `animate`, the line draws left to
  * right and each dot fades in as the line reaches it; without, it is static.
  * With `dots="last"` only the final point gets a dot (a smoothed line over raw
- * readings drawn separately); the final dot is always the larger one. A single
+ * readings drawn separately, or a long run of weeks); the final dot is always the larger one. A single
  * point is a dot and no line.
  */
 export function AnimatedLine({
@@ -82,6 +82,34 @@ export function AnimatedLine({
           />
         ),
       )}
+    </g>
+  );
+}
+
+/**
+ * A diamond for each point, drawn over a line of a different shape so a proven
+ * max is never mistaken for a week of training: bigger than the line's dots,
+ * a quarter-turned square, ringed in the card colour. Fades in with the line
+ * when animated.
+ */
+export function Markers({ points, colour, animate }: { points: readonly Pt[]; colour: string; animate: boolean }) {
+  return (
+    <g>
+      {points.map((p, i) => (
+        <rect
+          key={i}
+          className={animate ? "home-fade" : undefined}
+          x={p.x - 4}
+          y={p.y - 4}
+          width={8}
+          height={8}
+          transform={`rotate(45 ${p.x} ${p.y})`}
+          fill={colour}
+          stroke="var(--surface)"
+          strokeWidth={1.5}
+          style={animate ? { animationDelay: `${DRAW_MS}ms` } : undefined}
+        />
+      ))}
     </g>
   );
 }

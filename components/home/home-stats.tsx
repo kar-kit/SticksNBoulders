@@ -28,14 +28,20 @@ export function HomeStats({
   libraryLoading: boolean;
   unit: UnitPreference;
 }) {
-  const { maxes, bodyweight } = stats;
-  const loading = maxes.status === "loading" || bodyweight.status === "loading" || libraryLoading;
+  const { maxes, estimates, bodyweight } = stats;
+  const loading =
+    maxes.status === "loading" || estimates.status === "loading" || bodyweight.status === "loading" || libraryLoading;
 
+  // The tested maxes and the e1RM history are read apart. Without the maxes there is nothing to
+  // trust (the failed card). Without the history the graph falls back to the tested maxes, and a
+  // failed history read with no tested max to show is the failed card too, never "no best lifts".
   const lifts = useMemo(() => {
     if (maxes.status !== "ready") return null;
     const now = new Date();
-    return bestLiftsFrame(bestLiftLines(maxes.rows, liftSlots(maxes.rows, exercises, now), unit, now), unit);
-  }, [maxes, exercises, unit]);
+    const weeks = estimates.status === "ready" ? estimates.rows : [];
+    return bestLiftsFrame(bestLiftLines(maxes.rows, liftSlots(maxes.rows, exercises, now), unit, now, weeks), unit);
+  }, [maxes, estimates, exercises, unit]);
+  const liftsFailed = maxes.status === "failed" || estimates.status === "failed";
 
   const weight = useMemo(
     () => (bodyweight.status === "ready" ? bodyweightFrame(bodyweight.rows, unit) : null),
@@ -44,7 +50,7 @@ export function HomeStats({
 
   if (loading) return <StatsSkeleton />;
 
-  const failed = maxes.status === "failed" || bodyweight.status === "failed";
+  const failed = (liftsFailed && !lifts) || bodyweight.status === "failed";
   if (!lifts && !weight && !failed) return <EmptyStats />;
 
   const slides: CarouselSlide[] = [
@@ -54,7 +60,7 @@ export function HomeStats({
       render: (animate) =>
         lifts ? (
           <BestLiftsSlide frame={lifts} unit={unit} animate={animate} />
-        ) : maxes.status === "failed" ? (
+        ) : liftsFailed ? (
           <FailedSlide title="Best lifts" href="/me/stats" />
         ) : (
           <EmptySlide

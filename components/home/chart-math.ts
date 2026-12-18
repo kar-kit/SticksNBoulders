@@ -1,7 +1,7 @@
 import { AVERAGE_DAYS, dayDate, rollingAverage, sortedByDay, type BodyweightEntry } from "@/lib/bodyweight/bodyweight";
 import type { LiftSlot } from "@/lib/onboarding/stats";
 import type { CompetitionLift } from "@/lib/strength/dots";
-import type { ReferenceMaxEntry } from "@/lib/strength/reference-max";
+import type { EstimatedWeek, ReferenceMaxEntry } from "@/lib/strength/reference-max";
 import { loadIn, type UnitPreference } from "@/lib/units";
 
 /**
@@ -62,22 +62,40 @@ export const xFor = (t: number, t0: number, t1: number): number =>
 
 // --- best lifts ---------------------------------------------------------------
 
+export interface LiftPoint {
+  t: number;
+  value: number;
+}
+
 export interface LiftLine {
   lift: CompetitionLift;
   label: string;
-  /** Oldest first, in the athlete's unit. */
-  points: { t: number; value: number }[];
-  /** What the legend says: the proven best, else the athlete's own word. */
+  /**
+   * The line, oldest first, in the athlete's unit: the best e1RM of each week.
+   * A lift with no e1RM history falls back to its tested bests, as it always
+   * has, so an athlete whose work is not logged here still sees their maxes.
+   */
+  points: LiftPoint[];
+  /** Tested bests drawn over the e1RM line as markers. Empty when they are the line. */
+  markers: LiftPoint[];
+  /** The highest e1RM on record (a deload week does not lower it), or null with no history. */
+  e1rm: number | null;
+  /** The proven best, else the athlete's own word: the legend's second figure. */
+  proven: { kind: "tested" | "reported"; value: number } | null;
+  /** The legend's headline: the e1RM, else the proven figure. */
   current: number | null;
 }
 
 const time = (iso: string) => new Date(iso).getTime();
 
 /**
- * One line per competition lift: every best the athlete has entered or tested,
- * dated from when it took effect. Coach training maxes are left out, because a
- * number a coach prices percentages against is not a best lift. A row dated in
- * the future is not drawn yet. Self-reported bests are drawn (they are the
+ * One line per competition lift. The line is the athlete's e1RM history, one
+ * point per week (the best e1RM that week, off the rollups), because the e1RM
+ * is the number percentages are priced from. Every best the athlete has
+ * entered or tested sits on it as a marker, dated from when it took effect.
+ * Coach training maxes are left out, because a number a coach prices
+ * percentages against is not a best lift. A row dated in the future is not
+ * drawn yet. Self-reported bests are drawn as tested ones (they are the
  * athlete's own word, which is what the Me screen shows them as), but the
  * legend leads with a proven figure when there is one.
  */
@@ -86,7 +104,11 @@ export function bestLiftLines(
   slots: readonly LiftSlot[],
   unit: UnitPreference,
   asOf: Date,
+  weeks: readonly EstimatedWeek[] = [],
 ): LiftLine[] {
+  // Whole-number-friendly: an e1RM is an estimate, so 161.37 kg is read as 161.4.
+  const e1rmIn = (kg: number) => Math.round(loadIn(kg, unit) * 10) / 10;
+
   return slots.map((slot) => {
     const rows = entries
       .filter(
@@ -100,12 +122,32 @@ export function bestLiftLines(
       .sort((a, b) => time(a.effectiveFrom) - time(b.effectiveFrom) || (a.id < b.id ? -1 : 1));
     const byInstant = new Map<number, ReferenceMaxEntry>();
     for (const row of rows) byInstant.set(time(row.effectiveFrom), row);
-    const currentKg = slot.proven?.valueKg ?? slot.reported?.valueKg ?? null;
+    const tested = [...byInstant.values()].map((row) => ({ t: time(row.effectiveFrom), value: loadIn(row.valueKg, unit) }));
+
+    // The best of each week, whatever order the rows were read in.
+    const bestOfWeek = new Map<number, number>();
+    for (const week of weeks) {
+      const t = time(week.weekStart);
+      if (week.exerciseId !== slot.exerciseId || !Number.isFinite(t) || t > asOf.getTime()) continue;
+      if (!Number.isFinite(week.valueKg) || week.valueKg <= 0) continue;
+      bestOfWeek.set(t, Math.max(bestOfWeek.get(t) ?? 0, week.valueKg));
+    }
+    const weekly = [...bestOfWeek.entries()].sort((a, b) => a[0] - b[0]).map(([t, kg]) => ({ t, value: e1rmIn(kg) }));
+    const e1rm = weekly.length === 0 ? null : Math.max(...weekly.map((p) => p.value));
+
+    const proven = slot.proven
+      ? { kind: "tested" as const, value: loadIn(slot.proven.valueKg, unit) }
+      : slot.reported
+        ? { kind: "reported" as const, value: loadIn(slot.reported.valueKg, unit) }
+        : null;
     return {
       lift: slot.lift,
       label: slot.label,
-      points: [...byInstant.values()].map((row) => ({ t: time(row.effectiveFrom), value: loadIn(row.valueKg, unit) })),
-      current: currentKg === null ? null : loadIn(currentKg, unit),
+      points: weekly.length > 0 ? weekly : tested,
+      markers: weekly.length > 0 ? tested : [],
+      e1rm,
+      proven,
+      current: e1rm ?? proven?.value ?? null,
     };
   });
 }
@@ -114,12 +156,12 @@ export interface BestLiftsFrame {
   axis: Axis;
   t0: number;
   t1: number;
-  lines: (LiftLine & { path: Pt[] })[];
+  lines: (LiftLine & { path: Pt[]; markerPath: Pt[] })[];
 }
 
 /** Null when no lift has a single point: the empty state, not a blank graph. */
 export function bestLiftsFrame(lines: readonly LiftLine[], unit: UnitPreference): BestLiftsFrame | null {
-  const all = lines.flatMap((l) => l.points);
+  const all = lines.flatMap((l) => [...l.points, ...l.markers]);
   if (all.length === 0) return null;
   const axis = axisFor(
     all.map((p) => p.value),
@@ -128,14 +170,12 @@ export function bestLiftsFrame(lines: readonly LiftLine[], unit: UnitPreference)
   );
   const t0 = Math.min(...all.map((p) => p.t));
   const t1 = Math.max(...all.map((p) => p.t));
+  const place = (p: LiftPoint): Pt => ({ x: xFor(p.t, t0, t1), y: yFor(axis, p.value) });
   return {
     axis,
     t0,
     t1,
-    lines: lines.map((l) => ({
-      ...l,
-      path: l.points.map((p) => ({ x: xFor(p.t, t0, t1), y: yFor(axis, p.value) })),
-    })),
+    lines: lines.map((l) => ({ ...l, path: l.points.map(place), markerPath: l.markers.map(place) })),
   };
 }
 
