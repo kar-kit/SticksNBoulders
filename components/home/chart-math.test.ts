@@ -169,6 +169,12 @@ describe("best lifts with e1RM history", () => {
     expect(lines[0].proven?.value).toBeCloseTo(220.5, 0);
   });
 
+  it("reads an e1RM the way the Today line does: kilos to the nearest half, not 161.37", () => {
+    const lines = bestLiftLines([], noProof, "kg", NOW, [week("sq", W1, 161.37), week("sq", W2, 88.74)]);
+    expect(lines[0].points.map((p) => p.value)).toEqual([161.5, 88.5]);
+    expect(lines[0].e1rm).toBe(161.5);
+  });
+
   it("orders weeks oldest first whatever order they were read in", () => {
     const lines = bestLiftLines([], noProof, "kg", NOW, [week("sq", W3, 161), week("sq", W1, 150), week("sq", W2, 155)]);
     expect(lines[0].points.map((p) => p.value)).toEqual([150, 155, 161]);

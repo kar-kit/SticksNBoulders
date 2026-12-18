@@ -106,8 +106,9 @@ export function bestLiftLines(
   asOf: Date,
   weeks: readonly EstimatedWeek[] = [],
 ): LiftLine[] {
-  // Whole-number-friendly: an e1RM is an estimate, so 161.37 kg is read as 161.4.
-  const e1rmIn = (kg: number) => Math.round(loadIn(kg, unit) * 10) / 10;
+  // An e1RM is an estimate, so it reads the way the same number does on the Today line and the
+  // maxes panel: kilos to the nearest half (161.37 is 161.5), pounds to a tenth.
+  const e1rmIn = (kg: number) => (unit === "lb" ? loadIn(kg, unit) : Math.round(kg * 2) / 2);
 
   return slots.map((slot) => {
     const rows = entries

@@ -87,7 +87,8 @@ export function BestLiftsSlide({ frame, unit, animate }: { frame: BestLiftsFrame
         </text>
       </svg>
 
-      <ul className="m-0 grid list-none grid-cols-3 gap-2 p-0">
+      {/* Room for the three lines a lift can have (name, e1RM, proven) so the card is the same height whatever is known. */}
+      <ul className="m-0 grid min-h-[63px] list-none grid-cols-3 gap-2 p-0">
         {frame.lines.map((line) => (
           <li key={line.lift} className="flex flex-col text-ui">
             <span className="flex items-center gap-1.5">
