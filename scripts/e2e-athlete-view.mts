@@ -429,7 +429,10 @@ try {
   check("shows the current week", await appears(block.getByText("Week 2 of 4"), 5000));
   const day1 = block.getByRole("listitem").filter({ hasText: "Week 2 · Day 1 — squat" });
   check("with its days", (await block.getByText(/Week 2 · Day \d/).count()) === 3);
-  check("and their exercises, loads resolved against the training max", /Squat\s*1 × 5 · RPE 8/.test(await textOf(day1)) && /3 × 5 · 142\.5 kg/.test(await textOf(day1)), await textOf(day1));
+  // Week 2's squat backoff is 77.5%. A bare percentage prices from the best e1RM ahead
+  // of the training max (185 here): the rollups hold 202.5 from 180 x 3 @ 8, so 155 kg,
+  // and the line says so. Before the e1RM order this read 142.5 kg off the 185.
+  check("and their exercises, loads resolved against the best e1RM, ahead of the training max", /Squat\s*1 × 5 · RPE 8/.test(await textOf(day1)) && /3 × 5 · 155 kg \(77\.5%, e1RM 202\.5\)/.test(await textOf(day1)), await textOf(day1));
   check("a day they started is marked logged", (await textOf(day1)).includes("Logged"));
   check(
     "Adjust program still opens their block",
