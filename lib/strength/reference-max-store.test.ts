@@ -1,5 +1,5 @@
 import { currentMax } from "./reference-max";
-import { fetchEstimatedMaxes, fetchReferenceMaxes, setReferenceMax } from "./reference-max-store";
+import { fetchEstimatedMaxes, fetchEstimatedWeeks, fetchReferenceMaxes, setReferenceMax } from "./reference-max-store";
 
 type Row = { $id: string } & Record<string, unknown>;
 
@@ -127,6 +127,36 @@ describe("fetchEstimatedMaxes", () => {
   it("has no estimate from weeks that produced none", async () => {
     db.tables.stats_rollups = [rollup("a", { best_e1rm_kg: null }), rollup("b", { best_e1rm_kg: 0 })];
     expect((await fetchEstimatedMaxes("joey")).size).toBe(0);
+  });
+});
+
+describe("fetchEstimatedWeeks", () => {
+  const rollup = (id: string, over: Record<string, unknown> = {}): Row => ({
+    $id: id,
+    athlete_id: "joey",
+    exercise_id: "squat",
+    week_start: "2026-09-07T00:00:00.000Z",
+    best_e1rm_kg: 150,
+    ...over,
+  });
+
+  it("reads every week of every lift for this athlete, across pages, and no one else's", async () => {
+    db.tables.stats_rollups = Array.from({ length: 150 }, (_, i) =>
+      rollup(`w-${pad(i)}`, { week_start: `week-${i}`, best_e1rm_kg: 100 + i }),
+    );
+    db.tables.stats_rollups.push(rollup("bench", { exercise_id: "bench", best_e1rm_kg: 120 }));
+    db.tables.stats_rollups.push(rollup("other", { athlete_id: "sam", best_e1rm_kg: 400 }));
+
+    const weeks = await fetchEstimatedWeeks("joey");
+    expect(weeks).toHaveLength(151);
+    expect(weeks.filter((w) => w.exerciseId === "squat").map((w) => w.valueKg)).toContain(249);
+    expect(weeks).toContainEqual({ exerciseId: "bench", weekStart: "2026-09-07T00:00:00.000Z", valueKg: 120 });
+    expect(weeks.some((w) => w.valueKg === 400)).toBe(false);
+  });
+
+  it("skips weeks that produced no e1RM", async () => {
+    db.tables.stats_rollups = [rollup("a", { best_e1rm_kg: null }), rollup("b", { best_e1rm_kg: 0 }), rollup("c", { best_e1rm_kg: 90 })];
+    expect(await fetchEstimatedWeeks("joey")).toEqual([{ exerciseId: "squat", weekStart: "2026-09-07T00:00:00.000Z", valueKg: 90 }]);
   });
 });
 
