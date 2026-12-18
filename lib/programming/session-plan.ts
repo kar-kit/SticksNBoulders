@@ -16,6 +16,7 @@ import {
   type TopSet,
 } from "./backoff";
 import {
+  DEFAULT_BASIS,
   parsePerSetList,
   parsePrescription,
   resolveExercise,
@@ -262,11 +263,15 @@ function percentLabelOf(
 ): { percentLabel: PrescribedPercent } | Record<string, never> {
   if (spec?.kind !== "percent" && spec?.kind !== "capped") return {};
   const basis = ofLift ?? BASIS_WORDS[spec.basis];
+  // What actually priced the load, when it is not the basis the line names:
+  // today's set, or the stored number a bare percentage resolved to (the e1RM
+  // ahead of the training max). A reference row says "of Bench Press" instead.
+  const pricedOff = used === "session" ? SESSION_BASIS_WORDS : used && !ofLift && used !== spec.basis ? BASIS_WORDS[used] : null;
   return {
     percentLabel: {
       percent: spec.percent,
       basis,
-      ...(used === "session" ? { pricedOff: SESSION_BASIS_WORDS } : {}),
+      ...(pricedOff ? { pricedOff } : {}),
     },
   };
 }
@@ -400,7 +405,10 @@ export function targetsFor(
       display,
       synced: r?.synced ?? false,
       unresolved: r?.unresolved ?? false,
-      ...(spec?.kind === "percent" && r?.basisUsed === "training" && r.loadKg !== null
+      // The easy-set offer's gate: a bare percentage priced off a stored
+      // number (whichever `PRICING_ORDER` picked), not today's set and not a
+      // basis the coach named.
+      ...(spec?.kind === "percent" && spec.basis === DEFAULT_BASIS && r?.basisUsed && r.basisUsed !== "session" && r.loadKg !== null
         ? { percent: spec.percent }
         : {}),
       anchor: r?.synced ? anchor : null,

@@ -63,10 +63,11 @@ session's tables; the API passes the owner's JWT client.
   `targetsFor` with the athlete's unit, `lineSummaries`. The unit changes the
   kilograms, not just the words: a derived weight is floored to loadable
   plates, 2.5 kg or 5 lb, so a pounds athlete's 75% of 200 kg is 149.685 kg,
-  not 150. `summary` is My Program's line verbatim, in the athlete's unit.
+  not 150 (before the best e1RM, where there is one, prices a bare percentage). `summary` is My Program's line verbatim, in the athlete's unit.
 - **Maxes:** `resolveMaxes` per lift (newest entry in effect by now; next
-  block's max dated ahead is not in effect yet) and `preferredMax` (training,
-  then tested, then e1RM). The e1RM is the best `best_e1rm_kg` across the
+  block's max dated ahead is not in effect yet) and `pricingMax` (best e1RM, then
+  training, then tested: the number a bare percentage is priced from, so
+  `preferred` names the same max the athlete's kilos came from). The e1RM is the best `best_e1rm_kg` across the
   rollups, never recomputed from sets. A **self-reported** max (the athlete's
   own word from onboarding, `source: "self_reported"`) is not in `tested`,
   `preferred` or anywhere else in this response: `currentMax` drops it

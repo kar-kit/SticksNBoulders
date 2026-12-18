@@ -388,9 +388,11 @@ describe("GET /api/v1/program/current", () => {
     expect(JSON.stringify(body)).not.toContain("Draft day");
 
     const [squat, bench] = weeks[0].days[0].exercises;
-    // 75% of the 200 kg training max in effect today; the 2099 one is not yet.
+    // 75% of the 190 kg best e1RM, which a bare percentage prices from ahead of
+    // the 200 kg training max in effect today (the 2099 one is not yet). 142.5.
     expect(squat.exercise.name).toBe("Squat");
-    expect(squat.lines[0].sets.map((s) => s.loadKg)).toEqual([150, 150, 150]);
+    expect(squat.lines[0].sets.map((s) => s.loadKg)).toEqual([142.5, 142.5, 142.5]);
+    expect(squat.lines[0].summary).toContain("(75%, e1RM 190)");
 
     // And every line, Bench included (no stored max, only an e1RM), is what
     // the app's own helpers say for the same rows: no arithmetic of the API's.
@@ -422,8 +424,8 @@ describe("GET /api/v1/program/current", () => {
     };
     expect(body.units).toBe("lb");
     const squat = body.program.blocks[0].weeks[0].days[0].exercises[0].lines[0];
-    // 150 kg is 330.7 lb, floored to 330 lb on 5 lb plates: 149.685 kg.
-    expect(squat.sets[0].loadKg).toBeCloseTo(149.685, 2);
+    // 142.5 kg is 314.2 lb, floored to 310 lb on 5 lb plates: 140.614 kg.
+    expect(squat.sets[0].loadKg).toBeCloseTo(140.614, 2);
     expect(squat.summary).toContain("lb");
   });
 
@@ -452,7 +454,8 @@ describe("GET /api/v1/maxes", () => {
         tested: { valueKg: 210, asOf: "2026-06-01T00:00:00.000Z" },
         // The best week, not the latest: a deload does not lower it.
         bestE1rm: { valueKg: 190, asOf: "2026-10-26T00:00:00.000Z" },
-        preferred: { kind: "training", valueKg: 200 },
+        // What a bare percentage is priced from: the e1RM, ahead of the training max.
+        preferred: { kind: "estimated", valueKg: 190 },
       },
     ]);
     expect(JSON.stringify(body)).not.toContain("300");
@@ -471,7 +474,7 @@ describe("GET /api/v1/maxes and a self-reported max (v33)", () => {
     const squat = body.lifts.find((l) => (l.exercise as { id: string }).id === SQUAT)!;
     const bench = body.lifts.find((l) => (l.exercise as { id: string }).id === BENCH)!;
     expect(squat.tested).toEqual({ valueKg: 210, asOf: "2026-06-01T00:00:00.000Z" });
-    expect(squat.preferred).toEqual({ kind: "training", valueKg: 200 });
+    expect(squat.preferred).toEqual({ kind: "estimated", valueKg: 190 });
     expect(bench.tested).toBeNull();
     expect(bench.preferred).toEqual({ kind: "estimated", valueKg: 115 });
     expect(JSON.stringify(body)).not.toContain("300");

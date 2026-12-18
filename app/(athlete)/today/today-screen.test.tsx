@@ -271,6 +271,29 @@ describe("Today, with a prescribed day", () => {
     expect(screen.getByText("4 × 6 · 190 lb (72.5%), stop at RPE 8")).toBeInTheDocument();
   });
 
+  it("shows kilos for a bare percentage when the athlete has only an e1RM, and says it is the e1RM", () => {
+    // Joey, 18 Dec 2026: no max rows at all, so "75%" showed no kilos. 75% of
+    // the best e1RM, 161 kg, is 120.75, floored to 120.
+    const state = ready() as Extract<Prescribed, { status: "ready" }>;
+    state.day.prescriptions.push(line({ id: "l4", exerciseId: "squat", position: 2, setCount: 3, load: "75%", loadKind: "percent" }));
+    state.maxes = {
+      entries: [],
+      estimated: new Map([["squat", { valueKg: 161, asOf: "2026-12-01T00:00:00Z" }]]),
+    };
+    prescribed.value = state;
+    setup();
+    expect(screen.getByText("3 × 5 · 120 kg (75%, e1RM 161)")).toBeInTheDocument();
+  });
+
+  it("still shows the percentage alone when there is no max of any kind", () => {
+    const state = ready() as Extract<Prescribed, { status: "ready" }>;
+    state.day.prescriptions.push(line({ id: "l4", exerciseId: "squat", position: 2, setCount: 3, load: "75%", loadKind: "percent" }));
+    state.maxes = { entries: [], estimated: new Map() };
+    prescribed.value = state;
+    setup();
+    expect(screen.getByText("3 × 5 · 75%")).toBeInTheDocument();
+  });
+
   it("prices a line referencing another lift off that lift's max, and names it", () => {
     // docs/reference-lift.md: 70% of the bench's 120 is 84, rounded down to
     // 82.5 -- on a squat line here only because the fixture library is small.

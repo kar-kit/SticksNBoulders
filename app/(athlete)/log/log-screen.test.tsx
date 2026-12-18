@@ -1352,6 +1352,37 @@ describe("a session started from a prescribed day (Order 22)", () => {
     });
   });
 
+  it("prefills the KG box from the e1RM when the athlete has no max row, so the first tap logs it", async () => {
+    // Joey, 18 Dec 2026: no max rows, so "75%" priced nothing and the KG box opened empty.
+    // 75% of the best e1RM, 200 kg, is 150.
+    const day = (prescribed.value as { maxes: unknown }).maxes as { entries: unknown[]; estimated: Map<string, unknown> };
+    day.entries = [];
+    day.estimated = new Map([["squat", { valueKg: 200, asOf: "2026-12-01T00:00:00Z" }]]);
+    const { user } = setup({ active: session({ programDayId: "d1" }) });
+    const row = await screen.findByRole("group", { name: "Set 1" });
+    expect(row).toHaveTextContent("150");
+    expect(within(row).getByText("75 percent of e1RM")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Log Set 1" }));
+    await waitFor(() => expect(logSet).toHaveBeenCalledTimes(1));
+    expect(logSet.mock.calls[0][0]).toMatchObject({
+      exerciseId: "squat",
+      loadKg: 150,
+      reps: 5,
+      prescriptionId: "sq",
+      prescribed: "5 reps · 150 kg (75%, e1RM 200)",
+    });
+  });
+
+  it("opens the KG box empty, as before, when the athlete has no max of any kind", async () => {
+    const day = (prescribed.value as { maxes: unknown }).maxes as { entries: unknown[]; estimated: Map<string, unknown> };
+    day.entries = [];
+    day.estimated = new Map();
+    setup({ active: session({ programDayId: "d1" }) });
+    const row = await screen.findByRole("group", { name: "Set 1" });
+    expect(within(row).getByText("75 percent of training max")).toBeInTheDocument();
+    expect(row).not.toHaveTextContent("150");
+  });
+
   it("lays out every prescribed set at once, so Set 2 is waiting with its target (F5)", async () => {
     const { user } = setup({ active: session({ programDayId: "d1" }) });
     await screen.findByRole("group", { name: "Set 1" });
